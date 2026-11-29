@@ -17,9 +17,230 @@ import { definitionInputKey } from "../core/definition-identity.js";
 import { definitionCellExecutionStageLimit } from "../core/definition-continuation.js";
 import { definitionRequestLimit } from "../core/definition-budget.js";
 import { answerGroupProgress, answerGroupPageCounts, type AnswerGroupProgressInput } from "../core/answer-group.js";
+import { timeRuntimePhase } from "../runtime/timings.js";
+import { databaseSchemaVersion } from "../storage/schema-version.js";
+
+test("processing diagnostics preserve old jobs and new numeric fields across interrupted 97 to 98 upgrade and repeated reopen", async () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "processing-diagnostics-upgrade-")), file = join(directory, "projects.sqlite");
+  let store = new ProjectStore(file);
+  try {
+    const p = create(store), old = store.beginJob(p.id, p.revision).job;
+    store.failJob(old.id, "interrupted", "PRIVATE old job");
+    const job = store.beginJob(p.id, p.revision).job;
+    let writes = 0;
+    const measurement = new DiscoveryMeasurement(value => { writes++; store.saveDiscoveryMetrics(job.id, value); });
+    const context = { data: {}, manifest: { revision: p.revision, focusEpicID: null, characters: 12, budget: 96000, includedIDs: [], omittedIDs: [] },
+      submissionPacket: { pinnedRecords: 2, pinnedRawCharacters: 100, otherRecords: 10, otherRawCharacters: 1000, draftRawCharacters: 200, envelopeRawCharacters: 300 } };
+    measurement.planned(context);
+    const before = writes;
+    await measurement.request(async () => {
+      await timeRuntimePhase("catalog", async () => {});
+      await timeRuntimePhase("completionWait", async () => {});
+      assert.equal(writes, before + 1, "Phase instrumentation performs no per-phase persistence");
+      return empty();
+    }, context, new AbortController().signal);
+    measurement.value.answerIntegration = { format: 1, reason: "context-budget", selectedResponses: 2, compatibleAnswers: 2, groupedAnswers: 0,
+      cohortSearch: { policy: "bounded-cohorts-v1", attemptedGroups: 1, pinnedInput: 0, evidenceUnit: 1, batchLimit: 0, unknownFit: 0,
+        higherEstimatedCost: 0, selectedAnswers: 0, searchLimitReached: false,
+        fitFailures: Array.from({ length: 16 }, () => ({ kind: "evidence-unit" as const, budget: 96000, packetCharacters: 80000, draftReserve: 24000,
+          pinnedRecords: 4, pinnedRawCharacters: 1000, unitRecords: 1, unitRawCharacters: 10000, supportRecords: 20, supportRawCharacters: 90000 })) } };
+    measurement.finish(); store.failJob(job.id, "interrupted", "PRIVATE retained measured job");
+    const saved = [old.id, job.id].map(id => store.getJob(id)); store.close();
+    let db = new Database(file);
+    db.exec("DELETE FROM migration_history WHERE version>=98; PRAGMA user_version=97; CREATE TRIGGER interrupt_processing_upgrade BEFORE INSERT ON migration_history WHEN NEW.version=98 BEGIN SELECT RAISE(ABORT, 'interrupted processing upgrade'); END;"); db.close();
+    assert.throws(() => new ProjectStore(file), /interrupted processing upgrade/);
+    db = new Database(file); assert.equal(db.pragma("user_version", { simple: true }), 97);
+    db.exec("DROP TRIGGER interrupt_processing_upgrade"); db.close();
+    for (let i = 0; i < 2; i++) {
+      store = new ProjectStore(file);
+      assert.deepEqual([old.id, job.id].map(id => store.getJob(id)), saved);
+      const report = store.discoveryDiagnostics(p.id, [old.id, job.id]);
+      assert.ok(!JSON.stringify(report).includes("PRIVATE"));
+      const measured = report.runs.find(r => r.measurements)?.measurements!;
+      assert.deepEqual(measured.requests[0]!.runtimeMs, measurement.value.requests[0]!.runtimeMs);
+      assert.deepEqual(measured.requests[0]!.context.submissionPacket, context.submissionPacket);
+      assert.deepEqual(measured.answerIntegration, measurement.value.answerIntegration);
+      const portable = JSON.stringify(continuationState(store.get(p.id), store.jobs(p.id), store.submissions(p.id), () => store.get(p.id)));
+      assert.ok(!portable.includes("runtimeMs") && !portable.includes("fitFailures") && !portable.includes("submissionPacket"));
+      store.close();
+    }
+    db = new Database(file); assert.equal(db.pragma("user_version", { simple: true }), databaseSchemaVersion); db.close();
+    for (const addition of [{ privateURL: "PRIVATE" }, { completionWait: -1 }, { replyRead: Infinity }])
+      assert.equal(discoveryMetricsSchema.safeParse({ ...measurement.value, requests: [{ ...measurement.value.requests[0], runtimeMs: addition }] }).success, false);
+    const diagnostic = measurement.value.answerIntegration!;
+    for (const extra of [{ sourceID: "PRIVATE" }, { unitRawCharacters: -1 }]) {
+      const search = diagnostic.cohortSearch!;
+      assert.equal(discoveryMetricsSchema.safeParse({ ...measurement.value, answerIntegration: { ...diagnostic, cohortSearch: { ...search,
+        fitFailures: [{ ...search.fitFailures![0], ...extra }] } } }).success, false);
+    }
+  } finally { try { store.close(); } catch { /* Failed startup closes itself. */ } rmSync(directory, { recursive: true, force: true }); }
+});
 
 const empty = (): Analysis => ({ summary: "PRIVATE model output", goals: [], actors: [], assumptions: [], questions: [], requirements: [], retireQuestions: [], organization: [], assessments: [] });
 const create = (store: ProjectStore) => store.create("PRIVATE project name", "PRIVATE initial human input", { providerID: "openai", modelID: "PRIVATE-model" });
+
+for (const cancelled of [false, true]) test(`failed adapter timings remain attached to their exact attempt (cancelled: ${cancelled})`, async () => {
+  const measurement = new DiscoveryMeasurement(() => {}), controller = new AbortController();
+  const context = { data: {}, manifest: { revision: 1, focusEpicID: null, characters: 2, budget: 96000, includedIDs: [], omittedIDs: [] } };
+  const failure = new Error("PRIVATE failure");
+  await assert.rejects(measurement.request(() => timeRuntimePhase("completionWait", async () => {
+    if (cancelled) controller.abort(failure);
+    throw failure;
+  }), context, controller.signal), error => error === failure);
+  measurement.finish();
+  assert.equal(measurement.value.requests[0]!.outcome, cancelled ? "cancelled" : "failed");
+  assert.ok(measurement.value.requests[0]!.runtimeMs!.completionWait! >= 0);
+  assert.ok(!JSON.stringify(measurement.value).includes("PRIVATE"));
+});
+
+test("record-stage work counters allow only bounded numeric metadata and do not fabricate historical measurements", () => {
+  const progress = { format: 1 as const, phase: "context" as const, examinedPackages: 4, contextPreparations: 434,
+    checkpoints: 500, revisionsLoaded: 0 };
+  assert.equal(planningProgressSchema.parse(progress).recordStagePacking, undefined);
+  const recordStagePacking = { probes: 412, detailedRecords: 2728, detailedCharacters: 23767956, oversizedProbes: 136 };
+  assert.deepEqual(planningProgressSchema.parse({ ...progress, recordStagePacking }).recordStagePacking, recordStagePacking);
+  for (const extra of [{ recordID: "PRIVATE evidence" }, { probes: -1 }, { detailedCharacters: 1.5 }, { oversizedProbes: Infinity }, { reusedOversizedProbes: -1 }])
+    assert.equal(planningProgressSchema.safeParse({ ...progress, recordStagePacking: { ...recordStagePacking, ...extra } }).success, false);
+  const row: DiagnosticSource = { id: "PRIVATE-job", revision: 10, status: "failed", packageID: null, policy: null,
+    metrics: JSON.stringify({ format: 1, state: "finished", elapsedMs: 1, planningMs: 1, planningDecisions: null,
+      initialContext: null, requests: [], planningProgress: { ...progress, recordStagePacking } }),
+    characters: null, budget: null, included: null, omitted: null, areas: null, sections: null, stages: null,
+    savedAttempts: null, reusedStages: null, reusedFinal: null, stagedBatches: null, stagedCompleted: null,
+    reviewed: null, pending: null, waiting: null, blocked: null, planningPartial: null };
+  const report = discoveryDiagnosticReport([row]);
+  assert.deepEqual(report.runs[0]!.measurements!.planningProgress!.recordStagePacking, recordStagePacking);
+  assert.ok(!JSON.stringify(report).includes("PRIVATE"));
+});
+
+test("individual planning diagnostics are allowlisted, absent on older work and preserved through a retryable 95 to 96 upgrade", () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "individual-planning-migration-")), file = join(directory, "projects.sqlite");
+  let store = new ProjectStore(file);
+  try {
+    const p = create(store), old = store.beginJob(p.id, p.revision).job;
+    store.failJob(old.id, "interrupted", "PRIVATE old job");
+    const job = store.beginJob(p.id, p.revision).job;
+    const measurement = new DiscoveryMeasurement(value => store.saveDiscoveryMetrics(job.id, value));
+    assert.equal(measurement.value.submissionPlanning, undefined);
+    const diagnostic = { policy: "scoped-check-first-v1" as const, origin: "fresh" as const, proposalPolicy: null, proposal: "draft-headroom" as const,
+      proposalRecords: 4, proposalCharacters: 82000, budget: 96000 as const, draftReserve: 18000 as const,
+      readSteps: null, checkSteps: null, contextProbes: 10 };
+    measurement.value.submissionPlanning = diagnostic; measurement.finish();
+    store.failJob(job.id, "interrupted", "PRIVATE no model requests");
+    for (const extra of [{ reason: "PRIVATE prompt" }, { policy: "future-individual-policy" }, { contextProbes: -1 }, { proposalCharacters: 1.5 }])
+      assert.equal(discoveryMetricsSchema.safeParse({ ...measurement.value, submissionPlanning: { ...diagnostic, ...extra } }).success, false);
+    const ids = [old.id, job.id], saved = ids.map(id => store.getJob(id)); store.close();
+    let db = new Database(file);
+    db.exec("DELETE FROM migration_history WHERE version>=96; PRAGMA user_version=95; CREATE TRIGGER interrupt_individual_upgrade BEFORE INSERT ON migration_history WHEN NEW.version=96 BEGIN SELECT RAISE(ABORT, 'interrupted individual upgrade'); END;"); db.close();
+    assert.throws(() => new ProjectStore(file), /interrupted individual upgrade/);
+    db = new Database(file); assert.equal(db.pragma("user_version", { simple: true }), 95);
+    db.exec("DROP TRIGGER interrupt_individual_upgrade"); db.close();
+    for (let i = 0; i < 2; i++) {
+      store = new ProjectStore(file); assert.deepEqual(ids.map(id => store.getJob(id)), saved);
+      const report = store.discoveryDiagnostics(p.id, ids), wire = JSON.stringify(report);
+      assert.ok(!wire.includes("PRIVATE"));
+      assert.deepEqual(report.runs.find(r => r.revision === p.revision && r.measurements)?.measurements?.submissionPlanning, diagnostic);
+      assert.equal(report.runs.filter(r => !r.measurements?.submissionPlanning).length, 1);
+      assert.equal(store.getJob(old.id).discoveryMetrics?.submissionPlanning, undefined);
+      if (i === 0) store.close();
+    }
+    assert.ok(!JSON.stringify(continuationState(store.get(p.id), store.jobs(p.id), store.submissions(p.id), revision => store.get(p.id, revision))).includes("submissionPlanning"),
+      "Local diagnostic metadata is not portable evidence");
+  } finally { try { store.close(); } catch { /* Failed startup closes itself. */ } rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("answer packing diagnostics aggregate bounded numeric work without extra writes or private cache keys", () => {
+  let writes = 0;
+  const measurement = new DiscoveryMeasurement(() => { writes++; });
+  assert.equal(measurement.value.answerGroupPacking, undefined, "Older/unmeasured work stays absent, not zero");
+  measurement.packing({ probes: 100, measuredPackets: 30, reusedMeasurements: 70, evictions: 3, peakEntries: 25, peakKeyCharacters: 3000 });
+  measurement.packing({ probes: 50, measuredPackets: 20, reusedMeasurements: 30, evictions: 1, peakEntries: 20, peakKeyCharacters: 4000 });
+  assert.equal(writes, 1, "Local packing instrumentation must not persist on every probe");
+  const expected = { probes: 150, measuredPackets: 50, reusedMeasurements: 100, evictions: 4, peakEntries: 25, peakKeyCharacters: 4000 };
+  assert.deepEqual(discoveryMetricsSchema.parse(measurement.value).answerGroupPacking, expected);
+  for (const addition of [{ key: "PRIVATE packet" }, { probes: -1 }, { measuredPackets: 0.5 }])
+    assert.equal(discoveryMetricsSchema.safeParse({ ...measurement.value, answerGroupPacking: { ...expected, ...addition } }).success, false);
+  const row: DiagnosticSource = { id: "PRIVATE-job", revision: 1, status: "completed", packageID: null, policy: null,
+    metrics: JSON.stringify(measurement.value), characters: null, budget: null, included: null, omitted: null, areas: null, sections: null,
+    stages: null, savedAttempts: null, reusedStages: null, reusedFinal: null, stagedBatches: null, stagedCompleted: null,
+    reviewed: null, pending: null, waiting: null, blocked: null, planningPartial: null };
+  const report = discoveryDiagnosticReport([row]);
+  assert.deepEqual(report.runs[0]!.measurements!.answerGroupPacking, expected);
+  assert.ok(!JSON.stringify(report).includes("PRIVATE"));
+});
+
+test("94 to 95 preserves both cost diagnostic policies across interrupted upgrade and repeated reopen without repricing", () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "headroom-migration-")), path = join(directory, "projects.sqlite");
+  let store = new ProjectStore(path);
+  try {
+    const p = create(store), legacy = { policy: "complete-evidence-estimate-v1" as const, sharedReadRequests: 1,
+      sharedVerificationProxyRequests: 4, individualRequests: 2, selected: "individual" as const, uncertainty: "draft-lookups-and-repairs-unknown" as const };
+    const current = { ...legacy, policy: "draft-headroom-estimate-v2" as const, headroom: { sharedCharacters: 24000 as const,
+      individualCharacters: 18000 as const, sharedWithoutDraft: 4, individualWithoutDraft: 2, basis: "draftless-fallback" as const } };
+    const ids: string[] = [];
+    for (const cost of [legacy, current]) {
+      const job = store.beginJob(p.id, p.revision).job; ids.push(job.id);
+      const measurement = new DiscoveryMeasurement(value => store.saveDiscoveryMetrics(job.id, value));
+      measurement.value.answerIntegration = { format: 1, reason: "estimated-cost", selectedResponses: 2, compatibleAnswers: 2, groupedAnswers: 0, cost };
+      measurement.finish(); store.failJob(job.id, "interrupted", "PRIVATE fixture; no model calls");
+    }
+    const jobs = ids.map(id => store.getJob(id)); store.close(); let db = new Database(path);
+    const rows = db.prepare("SELECT payload FROM jobs ORDER BY rowid").all();
+    db.exec("DELETE FROM migration_history WHERE version>=95; PRAGMA user_version=94; CREATE TRIGGER interrupt_headroom_upgrade BEFORE INSERT ON migration_history WHEN NEW.version=95 BEGIN SELECT RAISE(ABORT, 'interrupted headroom upgrade'); END;"); db.close();
+    assert.throws(() => new ProjectStore(path), /interrupted headroom upgrade/);
+    db = new Database(path); assert.equal(db.pragma("user_version", { simple: true }), 94);
+    assert.deepEqual(db.prepare("SELECT payload FROM jobs ORDER BY rowid").all(), rows);
+    db.exec("DROP TRIGGER interrupt_headroom_upgrade"); db.close();
+    for (let i = 0; i < 2; i++) {
+      store = new ProjectStore(path); assert.deepEqual(ids.map(id => store.getJob(id)), jobs);
+      assert.deepEqual(store.get(p.id), p); store.close();
+    }
+    store = new ProjectStore(path);
+    const report = store.discoveryDiagnostics(p.id, ids);
+    const costs = report.runs.map(r => r.measurements!.answerIntegration!.cost);
+    assert.ok(costs.some(c => c?.policy === "complete-evidence-estimate-v1"));
+    assert.ok(costs.some(c => c?.policy === "draft-headroom-estimate-v2"));
+    assert.ok(!JSON.stringify(report).includes("PRIVATE"));
+    assert.ok(report.runs.every(r => r.measurements!.requests.length === 0));
+    const old = jobs[0]!.discoveryMetrics!.answerIntegration!.cost!;
+    assert.equal("headroom" in old, false, "Missing historical headroom must not be invented");
+    db = new Database(path); const payload = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(ids[1]!) as { payload: string }).payload;
+    const future = JSON.parse(payload); future.discoveryMetrics.answerIntegration.cost.policy = "future-cost-policy";
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), ids[1]!);
+    assert.throws(() => store.getJob(ids[1]!));
+    assert.deepEqual(JSON.parse((db.prepare("SELECT payload FROM jobs WHERE id=?").get(ids[1]!) as { payload: string }).payload), future);
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(payload, ids[1]!); db.close();
+    assert.deepEqual(store.getJob(ids[1]!), jobs[1]);
+  } finally { try { store.close(); } catch { /* Failed startup closes itself. */ } rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("optional packing diagnostics preserve old jobs and survive repeated reopen without evidence or allowance changes", () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "packing-metrics-")), path = join(directory, "projects.sqlite");
+  let store = new ProjectStore(path);
+  try {
+    const p = create(store), old = store.beginJob(p.id, p.revision).job;
+    store.failJob(old.id, "interrupted", "Retain this old-shaped job");
+    const retained = store.getJob(old.id), current = store.beginJob(p.id, p.revision).job;
+    const measurement = new DiscoveryMeasurement(value => store.saveDiscoveryMetrics(current.id, value));
+    const stats = { probes: 429, measuredPackets: 143, reusedMeasurements: 286, evictions: 0, peakEntries: 143, peakKeyCharacters: 9061 };
+    measurement.packing(stats); measurement.finish();
+    store.failJob(current.id, "interrupted", "No model request was made");
+    const saved = store.getJob(current.id);
+    assert.deepEqual(saved.discoveryMetrics!.answerGroupPacking, stats);
+    assert.equal(saved.discoveryMetrics!.requests.length, 0);
+    for (let i = 0; i < 2; i++) {
+      store.close(); store = new ProjectStore(path);
+      assert.deepEqual(store.getJob(old.id), retained); assert.deepEqual(store.getJob(current.id), saved);
+      assert.deepEqual(store.get(p.id), p);
+    }
+    const exported = store.discoveryDiagnostics(p.id, [current.id, old.id]);
+    assert.deepEqual(exported.runs.find(r => r.measurements)?.measurements!.answerGroupPacking, stats);
+    assert.ok(!JSON.stringify(exported).includes("PRIVATE"));
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("continuation diagnostics allow only known modes/reasons and preserve missing historical measurements", () => {
   const progress = { format: 1, phase: "indexing", examinedPackages: 0, contextPreparations: 0, checkpoints: 0, revisionsLoaded: 0 };

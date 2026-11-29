@@ -213,6 +213,30 @@ test("bundle upgrade accepts old metadata manifests but never downgrades auth to
   if (process.platform === "win32" && process.arch === "x64") await assert.rejects(resolveHelperBundle(value.root, "chatgpt-auth-v1"), /older metadata bundle/);
 });
 
+test("SDK 2.1.4 to 2.4.2 reader fence preserves auth identity and evidence across failure and repeated reopen", async () => {
+  const value = await temporary();
+  const initial = await acquireHelperState(value.data, value.workspace, "chatgpt-auth-v1", async () => {});
+  const old = { ...initial.state, sdkVersion: "2.1.4" };
+  await initial.release();
+  await writeFile(join(value.data, helperStateFile), JSON.stringify(old));
+  await mkdir(join(value.data, "discovery-recovery-v1"));
+  const evidence = '{"format":1,"original":"exact retained SDK recovery evidence"}';
+  await writeFile(join(value.data, "discovery-recovery-v1", "evidence.fixture"), evidence);
+  await assert.rejects(acquireHelperState(value.data, value.workspace, "chatgpt-auth-v1", async () => { throw new Error("protection failed"); }), /protection failed/);
+  assert.equal(JSON.parse(await readFile(join(value.data, helperStateFile), "utf8")).sdkVersion, "2.1.4");
+  for (let index = 0; index < 2; index++) {
+    const reopened = await acquireHelperState(value.data, value.workspace, "chatgpt-auth-v1", async () => {});
+    try {
+      assert.deepEqual(reopened.state, { ...old, sdkVersion: "2.4.2" });
+      assert.equal(await readFile(join(value.data, "discovery-recovery-v1", "evidence.fixture"), "utf8"), evidence);
+    } finally { await reopened.release(); }
+  }
+  const future = JSON.stringify({ ...old, sdkVersion: "9.0.0" });
+  await writeFile(join(value.data, helperStateFile), future);
+  await assert.rejects(acquireHelperState(value.data, value.workspace, "chatgpt-auth-v1", async () => {}), /Unsupported or damaged/);
+  assert.equal(await readFile(join(value.data, helperStateFile), "utf8"), future);
+});
+
 test("auth helper creation and CLI demand explicit storage consent and local-removal acknowledgement", async () => {
   assert.deepEqual(parseAuthCLI(["--help"]), { help: true });
   assert.throws(() => parseAuthCLI(["login"]), /Explicit/);

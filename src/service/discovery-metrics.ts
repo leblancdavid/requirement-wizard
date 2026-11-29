@@ -1,6 +1,8 @@
 import { performance } from "node:perf_hooks";
 import type { ContextPack } from "../core/context.js";
 import { contextDiagnostics, type DiscoveryMetrics, type PlanningProgress } from "../core/discovery-diagnostics.js";
+import type { PackingSizeStats } from "../core/packing-sizes.js";
+import { captureRuntimeTimings } from "../runtime/timings.js";
 
 /** Bounded metadata only. Saved before inference so interruption cannot look like zero calls. */
 export class DiscoveryMeasurement {
@@ -35,6 +37,14 @@ export class DiscoveryMeasurement {
       this.value.submissionLocalMs[phase] = (this.value.submissionLocalMs[phase] ?? 0) + performance.now() - start;
     }
   }
+  /** Aggregate numeric work counts only; no extra writes or retained packet keys. */
+  packing(stats: PackingSizeStats) {
+    const total = this.value.answerGroupPacking ??= { probes: 0, measuredPackets: 0, reusedMeasurements: 0,
+      evictions: 0, peakEntries: 0, peakKeyCharacters: 0 };
+    for (const key of ["probes", "measuredPackets", "reusedMeasurements", "evictions"] as const) total[key] += stats[key];
+    total.peakEntries = Math.max(total.peakEntries, stats.peakEntries);
+    total.peakKeyCharacters = Math.max(total.peakKeyCharacters, stats.peakKeyCharacters);
+  }
   private checkpoint() {
     this.value.bookkeepingMs ??= {};
     // Completed earlier writes only. The final measurement write cannot include
@@ -59,7 +69,7 @@ export class DiscoveryMeasurement {
     const start = this.now();
     request.gapBeforeMs = start - (this.lastRequestEnd ?? this.started);
     try {
-      const raw = await run();
+      const raw = await captureRuntimeTimings(run, value => { request.runtimeMs = value; });
       request.outcome = "returned";
       request.response = raw && typeof raw === "object" ? "retrieveEvidence" in raw || "clarificationEvidence" in raw || "submissionEvidence" in raw || "answerGroupEvidence" in raw || "definitionEvidence" in raw ? "load" : "searchEvidence" in raw ? "search"
         : "reviewBlocked" in raw || "definitionBlocked" in raw || "clarificationBlocked" in raw || "submissionBlocked" in raw || "answerGroupBlocked" in raw ? "blocked"

@@ -5,7 +5,7 @@ import { logHistoryQuery, type JobLogEntry, type LogHistoryPage } from "../core/
  * was published when its own package has an explicit saved evidence blocker. */
 export const emptyCandidateScreenSQL = (payload: string) => `COALESCE(json_extract(${payload}, '$.status') = 'completed'
   AND json_type(${payload}, '$.result') IS NOT 'object' AND json_type(${payload}, '$.context.epicReview') = 'object'
-  AND json_extract(${payload}, '$.retrievalWork.epicStages.discoveryPolicy') = 'candidate-first-v1'
+  AND json_extract(${payload}, '$.retrievalWork.epicStages.discoveryPolicy') IN ('candidate-first-v1', 'candidate-frontiers-v2')
   AND json_extract(${payload}, '$.retrievalWork.epicStages.phase') = 'complete'
   AND json_extract(${payload}, '$.retrievalWork.epicStages.emptyCompletion') = 'no-surviving-proposals', 0)`;
 export const epicBlockedReasonSQL = (payload: string) => `CASE WHEN json_extract(${payload}, '$.status') = 'completed'

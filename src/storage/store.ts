@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { PublicationObjects } from "./publication-objects.js";
-import { portableArtifactLimit, portableProjectLimit } from "./staged-json.js";
-import { stageContinuation, discardContinuation, transferPublicationContinuation, type StagedContinuation } from "./continuation-parts.js";
+import { portableArtifactLimit, portableProjectLimit, stageJSON, discardStaged, type StagedArtifact } from "./staged-json.js";
+import { stageContinuation, discardContinuation, transferPublicationContinuation, createContinuationStage, type StagedContinuation } from "./continuation-parts.js";
 import { publicationFailureClassifier } from "./publication-failure.js";
 import { cleanWorkspaceTemps } from "./workspace-temporary.js";
 import { explorationProgress, explorationFingerprinter, type ExplorationRecord } from "../core/exploration.js";
@@ -44,7 +44,7 @@ import { extendRecoveryRevision, recoveryRevisionSchema, definitionRevisionSchem
 import { databaseSchemaVersion, migrateDatabase } from "./migrations.js";
 import { reportStartup, type StartupProgress } from "../core/startup.js";
 import { canonicalDirectory, directoryKey, checkWorkspace, managedDirectory, migrateWorkspaceDirectory, readPortableWorkspace, readArtifact, renderWorkspace, publishWorkspace, hash, requirementFingerprint, type Workspace, type PublicationProgress } from "./workspace.js";
-import { continuationState, decodePortable, portableDigest, portableFiles } from "./portable.js";
+import { continuationState, decodePortable, portableDigest, portableFiles, portableStateShape, portableExecution } from "./portable.js";
 import { dirname, join } from "node:path";
 import { workspaceScanKey } from "./scan.js";
 import { applyRound } from "../core/round.js";
@@ -725,6 +725,8 @@ export class ProjectStore {
     const publicationStarted = performance.now();
     let publicationMetrics: Workspace["publicationMetrics"];
     let stagedContinuation: StagedContinuation | undefined;
+    let earlyStage: ReturnType<typeof createContinuationStage> | undefined;
+    const stagedArtifacts: Record<string, StagedArtifact> = {};
     try {
       if ((binding.formatVersion ?? 1) > 3) throw new Error("Workspace conflict: unsupported future workspace format. Upgrade the app; files were not overwritten.");
       checkWorkspace(binding);
@@ -748,22 +750,42 @@ export class ProjectStore {
         serializedRecords: 0, digestComputations: 0, digestHits: 0, snapshotCache: snapshotCacheProfile() };
       const historicalRecords = createPortableSnapshotReader(this.db, id, (revision) => this.get(id, revision), this.db,
         metrics.continuationProfile.snapshotCache);
+      let consumedShape: ReturnType<typeof portableStateShape> | undefined, stagedJobs = 0;
       phase("continuation");
       let continuation: ReturnType<typeof continuationState> | undefined = continuationState(project, jobs, submissions, (revision) => this.get(id, revision),
         historicalRecords,
-        (revision) => readRefinementEvidence(this.db, id, revision), metrics.continuationProfile, { transferJobs: true });
+        (revision) => readRefinementEvidence(this.db, id, revision), metrics.continuationProfile,
+        { transferJobs: true, releaseHistory: () => shared.clear(), consumeJobs: retained => {
+          const partial = { formatVersion: 1 as const, jobs: retained, submissions: [], snapshots: {}, objects: {} };
+          if (!retained.length || !transferPublicationContinuation(partial)) return false;
+          consumedShape = portableStateShape(project, emptyExecution(), partial);
+          stagedJobs = retained.length;
+          earlyStage = createContinuationStage(directory, undefined, owner);
+          earlyStage.append("jobs", retained, true);
+          return true;
+        }, consumeObjects: (objects, shape) => {
+          if (!earlyStage) throw new Error("Continuation object staging requires consumed job ownership.");
+          if (!consumedShape || shape.formatVersion > consumedShape.formatVersion) consumedShape = shape;
+          earlyStage.append("objects", objects, true);
+        } });
       // These are private publication inputs, not store-owned records. The
       // continuation now owns everything selected for export. Release discarded
       // jobs and encoded lookup caches before staging/rendering grows its buffers.
       jobs.length = 0; submissions.length = 0; shared.clear(); historicalRecords.clear();
       metrics.continuationMs = performance.now() - started; started = performance.now();
-      metrics.selectedJobs = continuation.jobs.length; metrics.snapshots = Object.keys(continuation.snapshots).length;
+      metrics.selectedJobs = stagedJobs + continuation.jobs.length; metrics.snapshots = Object.keys(continuation.snapshots).length;
       const execution = this.execution(id);
       // Format/feature detection needs the intact graph; rendering does not.
-      const preparedPortableFiles = portableFiles(project, execution, continuation, true);
+      const transfer = transferPublicationContinuation(continuation), multipart = !!earlyStage || transfer;
+      stagedArtifacts["execution.json"] = stageJSON(directory, { formatVersion: 1, execution: portableExecution(execution) }, portableArtifactLimit, owner);
+      const preparedPortableFiles = portableFiles(project, execution, continuation, true, consumedShape, multipart, true);
       phase("continuation-staging");
-      const transfer = transferPublicationContinuation(continuation);
-      stagedContinuation = stageContinuation(directory, continuation, undefined, undefined, transfer, owner);
+      if (earlyStage) {
+        earlyStage.append("submissions", continuation.submissions, true);
+        earlyStage.append("snapshots", continuation.snapshots, true);
+        earlyStage.append("objects", continuation.objects, true);
+        stagedContinuation = earlyStage.finish(); earlyStage = undefined;
+      } else stagedContinuation = stageContinuation(directory, continuation, undefined, undefined, transfer, owner);
       const parts = Object.entries(stagedContinuation.parts ?? {});
       const continuationBytes = stagedContinuation.bytes + parts.reduce((sum, [, part]) => sum + part.bytes, 0);
       metrics.continuationBytes = continuationBytes;
@@ -772,11 +794,12 @@ export class ProjectStore {
       // Do not pin every historical receipt/snapshot while creating those strings.
       continuation = undefined;
       phase("workspace-render");
-      const files = renderWorkspace(project, execution, undefined, stagedContinuation, preparedPortableFiles);
-      const names = [...Object.keys(files), "continuation.json", ...parts.map(([name]) => name)];
+      const files = renderWorkspace(project, execution, undefined, stagedContinuation, preparedPortableFiles, multipart, stagedArtifacts);
+      const names = [...Object.keys(files), ...Object.keys(stagedArtifacts), "continuation.json", ...parts.map(([name]) => name)];
       const hashes = { ...Object.fromEntries(Object.entries(files).map(([name, content]) => [name, hash(content)])), "continuation.json": stagedContinuation.hash,
-        ...Object.fromEntries(parts.map(([name, part]) => [name, part.hash])) };
-      const sizes = Object.values(files).map(content => Buffer.byteLength(content, "utf8"));
+         ...Object.fromEntries(parts.map(([name, part]) => [name, part.hash])),
+         ...Object.fromEntries(Object.entries(stagedArtifacts).map(([name, part]) => [name, part.hash])) };
+      const sizes = [...Object.values(files).map(content => Buffer.byteLength(content, "utf8")), ...Object.values(stagedArtifacts).map(part => part.bytes)];
       metrics.artifactBytes = sizes.reduce((sum, bytes) => sum + bytes, continuationBytes);
       if (sizes.some(bytes => bytes > portableArtifactLimit) || metrics.artifactBytes > portableProjectLimit
         || names.length > 20000 || Buffer.byteLength(files["manifest.json"]!, "utf8") > 4 * 1024 * 1024)
@@ -796,7 +819,7 @@ export class ProjectStore {
       // Commit the intended hashes before touching files: partial writes can be recovered.
        if (!this.db.prepare("UPDATE workspaces SET payload = ? WHERE project_id = ? AND owner = ? AND publication_version = ?")
          .run(JSON.stringify(binding), id, owner, generation).changes) return this.workspace(id);
-      publishWorkspace(directory, files, binding.pendingRemovals, stagedContinuation);
+      publishWorkspace(directory, files, binding.pendingRemovals, stagedContinuation, stagedArtifacts);
       metrics.filesMs = performance.now() - started;
       binding.hashes = hashes; binding.pendingHashes = {};
       binding.pendingRemovals = []; binding.formatVersion = 3;
@@ -819,6 +842,8 @@ export class ProjectStore {
       // Temporary cleanup must never strand the publication lease or turn a
       // committed manifest into a failed save. Unreferenced temps are not authority.
       try { discardContinuation(stagedContinuation); } catch { /* A locked temp may remain after an OS/process failure. */ }
+      try { earlyStage?.discard(); } catch { /* Preserve the original failure; owned debris is reclaimable. */ }
+      for (const artifact of Object.values(stagedArtifacts)) try { discardStaged(artifact); } catch { /* Reclaim only owned staging files. */ }
       this.db.prepare("UPDATE workspaces SET owner = NULL, lease_until = NULL WHERE project_id = ? AND owner = ?").run(id, owner);
       if (binding.status === "saved" && this.workspace(id)?.status === "pending") {
         // Another process may have committed a newer revision during publication.
@@ -2023,7 +2048,11 @@ export class ProjectStore {
        json_extract(payload, '$.submissionWork.proposalRead.format') AS savedProposalReadFormat,
        json_extract(payload, '$.retrievalWork.epicStages.collectionBaseline.reads') AS reusedCollectionBatches,
        json_array_length(payload, '$.retrievalWork.epicStages.verification.groups') AS epicVerificationBatches,
-       json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') = 'candidate-first-v1' AS epicCandidateFirst,
+       json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') IN ('candidate-first-v1', 'candidate-frontiers-v2') AS epicCandidateFirst,
+       CASE WHEN json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') = 'candidate-frontiers-v2'
+         THEN MIN(3, json_extract(payload, '$.retrievalWork.epicStages.batches'))
+         WHEN json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') = 'candidate-first-v1' THEN 1
+         ELSE json_extract(payload, '$.retrievalWork.epicStages.batches') END AS epicReadBatches,
        json_extract(payload, '$.retrievalWork.epicStages.emptyCompletion') = 'no-surviving-proposals' AS epicEmptyCompletion,
        json_extract(payload, '$.context.answerGroupStage.phase') AS answerGroupPhase,
        COALESCE(json_extract(payload, '$.answerGroupWork.sourceSupport.recovery.additionalRequests'), json_extract(payload, '$.answerGroupWork.pageRecovery.additionalRequests')) AS groupRecoveryRequests,
@@ -2204,6 +2233,25 @@ export class ProjectStore {
     return Array.from(rows, row => readStoredJob(row.payload));
   }
 
+  /** Indexed metadata-only shortlist, loaded lazily at verification, never on
+   * startup/polling. Authentication still replays each selected original source. */
+  exactEpicCheckSources(projectID: string, packageID: string, beforeRevision: number): string[] {
+    const rows = this.db.prepare(`SELECT id FROM jobs INDEXED BY jobs_epic_check_sources
+      WHERE project_id = ? AND json_extract(payload, '$.context.epicReview.packageID') = ?
+        AND json_extract(payload, '$.expectedRevision') < ?
+        AND json_extract(payload, '$.status') = 'completed'
+        AND json_extract(payload, '$.retrievalWork.epicStages.checkPolicy') = 'exact-epic-check-v1'
+        AND json_extract(payload, '$.retrievalWork.epicStages.phase') = 'complete'
+        AND json_type(payload, '$.retrievalWork.final') = 'object'
+        AND json_type(payload, '$.retrievalWork.epicStages.discoveryPolicy') IS NULL
+        AND json_type(payload, '$.retrievalWork.epicStages.collectionBaseline') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM json_each(payload, '$.retrievalWork.epicStages.receipts') r
+          WHERE json_type(r.value, '$.reusedFrom') IS NOT NULL)
+      ORDER BY json_extract(payload, '$.expectedRevision') DESC, rowid DESC LIMIT 4`)
+      .all(projectID, packageID, beforeRevision) as { id: string }[];
+    return rows.map(row => row.id);
+  }
+
   private explorationViews = new Map<string, { stamp: string; value: ReturnType<typeof explorationProgress> }>();
   private explorationFingerprints = new Map<string, string>();
   private explorationDataVersion: unknown;
@@ -2291,7 +2339,7 @@ export class ProjectStore {
     z.string().regex(/^[a-f0-9]{64}$/).parse(inputKey); z.string().regex(/^[a-f0-9]{64}$/).parse(groupKey);
     const payload = JSON.stringify(epicPlanningCheckpointSchema.parse(value));
     this.db.transaction(() => {
-      if (this.get(projectID).revision !== expectedRevision) throw new StaleRevisionError();
+      if (this.projectRevision(projectID) !== expectedRevision) throw new StaleRevisionError();
       if (this.db.prepare("SELECT 1 FROM epic_planning_receipts WHERE project_id = ? AND format != 1").get(projectID))
         throw new Error("Unsupported local planning receipt format. Saved work was not overwritten.");
       if (this.db.prepare(`SELECT 1 FROM epic_planning_receipts WHERE project_id = ? AND
@@ -2323,6 +2371,27 @@ export class ProjectStore {
       if (row.input_key === inputKey) rememberEpicContext(contexts, row.context_key, value);
     }
     return contexts;
+  }
+
+  /** One explicit planning action may probe several historical namespaces. Read
+   * and validate the cache once, retaining only the existing bounded CPU pools.
+   * A returned loader must not be shared across actions or used as authority. */
+  epicPlanningContextReader(projectID: string): (inputKey: string) => Map<string, EpicContextCheckpoint> {
+    this.assertPlanningContextFormats(projectID);
+    const pool = new Map<string, EpicContextCheckpoint>();
+    for (const row of this.db.prepare(`SELECT input_key, context_key, payload FROM epic_planning_contexts
+      WHERE project_id = ? ORDER BY rowid`).iterate(projectID) as Iterable<{ input_key: string; context_key: string; payload: string }>) {
+      const value = epicContextCheckpointSchema.parse(JSON.parse(row.payload)) as EpicContextCheckpoint;
+      rememberEpicContext(pool, JSON.stringify([row.input_key, row.context_key]), value);
+    }
+    return inputKey => {
+      const result = new Map<string, EpicContextCheckpoint>();
+      for (const [identity, value] of pool) {
+        const [namespace, key] = JSON.parse(identity) as [string, string];
+        if (namespace === inputKey) result.set(key, structuredClone(value));
+      }
+      return result;
+    };
   }
 
   private assertPlanningContextFormats(projectID: string) {
@@ -2372,9 +2441,14 @@ export class ProjectStore {
       const work = retrievalWorkSchema.parse(input);
       const originalStages = job.retrievalWork?.epicStages;
       if (originalStages && (originalStages.proposalPolicy !== work.epicStages?.proposalPolicy || originalStages.discoveryPolicy !== work.epicStages?.discoveryPolicy
+        || originalStages.checkPolicy !== work.epicStages?.checkPolicy
         || (originalStages.verification || originalStages.phase === "validate" && job.retrievalWork!.attempts > 0 || originalStages.receipts.some(receipt => receipt.phase === "validate"))
           && JSON.stringify(originalStages.verification ?? null) !== JSON.stringify(work.epicStages?.verification ?? null)))
         throw new Error("Discovery verification cannot replace paid checks, frozen drafts or the original proposal policy.");
+      if (originalStages?.checkPolicy && work.epicStages && (canonicalJSON(originalStages.receipts)
+        !== canonicalJSON(work.epicStages.receipts.slice(0, originalStages.receipts.length))
+        || job.retrievalWork!.attempts > 0 && work.epicStages.receipts[originalStages.receipts.length]?.reusedFrom))
+        throw new Error("Exact check reuse cannot replace saved receipts or an already charged attempt.");
       if (job.retrievalWork && (job.retrievalWork.research !== work.research
         || JSON.stringify(job.retrievalWork.epicStages?.collectionBaseline ?? null) !== JSON.stringify(work.epicStages?.collectionBaseline ?? null)
         || job.retrievalWork.epicStages?.planKey !== work.epicStages?.planKey

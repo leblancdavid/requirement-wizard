@@ -17,14 +17,24 @@ export const answerIntegrationReasons = {
   ineligible: "The saved answer does not meet the current exact-source eligibility checks for shared integration.",
 } as const;
 const requests = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-export const answerIntegrationCostSchema = z.object({ policy: z.literal("complete-evidence-estimate-v1"),
+const legacyCost = z.object({ policy: z.literal("complete-evidence-estimate-v1"),
   sharedReadRequests: requests, sharedVerificationProxyRequests: requests, individualRequests: requests,
   selected: z.enum(["shared", "individual"]), uncertainty: z.literal("draft-lookups-and-repairs-unknown") }).strict();
+export const answerIntegrationCostSchema = z.discriminatedUnion("policy", [legacyCost,
+  legacyCost.extend({ policy: z.literal("draft-headroom-estimate-v2"),
+    headroom: z.object({ sharedCharacters: z.union([z.literal(24000), z.literal(48000)]), individualCharacters: z.literal(18000),
+      sharedWithoutDraft: requests, individualWithoutDraft: requests,
+      basis: z.enum(["reserved-draft", "draftless-fallback"]) }).strict() }).strict()]);
 export type AnswerIntegrationCost = z.infer<typeof answerIntegrationCostSchema>;
+export const answerFitBreakdownSchema = z.object({ kind: z.enum(["pinned-input", "evidence-unit"]),
+  budget: requests, packetCharacters: requests, draftReserve: requests,
+  pinnedRecords: requests, pinnedRawCharacters: requests, unitRecords: requests, unitRawCharacters: requests,
+  supportRecords: requests, supportRawCharacters: requests }).strict();
+export type AnswerFitBreakdown = z.infer<typeof answerFitBreakdownSchema>;
 export const answerCohortSearchSchema = z.object({ policy: z.literal("bounded-cohorts-v1"),
   attemptedGroups: z.number().int().min(0).max(16), pinnedInput: requests, evidenceUnit: requests, batchLimit: requests,
   unknownFit: requests, higherEstimatedCost: requests, selectedAnswers: z.number().int().min(0).max(5), searchLimitReached: z.boolean(),
-  elapsedMs: z.number().finite().nonnegative().optional() }).strict();
+  elapsedMs: z.number().finite().nonnegative().optional(), fitFailures: z.array(answerFitBreakdownSchema).max(16).optional() }).strict();
 export type AnswerCohortSearch = z.infer<typeof answerCohortSearchSchema>;
 export const answerIntegrationSchema = z.object({ format: z.literal(1), reason: z.enum(Object.keys(answerIntegrationReasons) as [keyof typeof answerIntegrationReasons, ...(keyof typeof answerIntegrationReasons)[]]),
   selectedResponses: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), compatibleAnswers: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),

@@ -11,12 +11,15 @@ import { submissionCitationRepair, submissionScopedRepair } from "../core/submis
 import { replanUnansweredSubmission } from "../core/submission-stages.js";
 import { submissionOriginalSupportGap } from "../core/submission-stages.js";
 import { currentSavedResponseResolution, resolutionKey } from "../core/submission-resolution.js";
+import type { SubmissionPlanningDiagnostic } from "../core/submission-planning-diagnostics.js";
 
 export async function runSubmissionStages(store: ProjectStore, adapter: DiscoveryAdapter, project: Project, job: Job, item: Submission, task: ContextTask,
   options: { signal: AbortSignal; continuous?: boolean; research: boolean; overflow?: ContextBudgetError; limits?: { requests: number; durationMs: number };
     onProgress?: (message: string) => void; measurement?: DiscoveryMeasurement }) {
   if (options.research) throw new Error("Large saved-response follow-up requires research disabled. No permission was silently changed and no request was made.");
   const local = <T>(phase: Parameters<DiscoveryMeasurement["submissionLocal"]>[0], run: () => T): T => options.measurement ? options.measurement.submissionLocal(phase, run) : run();
+  const recordPlan = (value: SubmissionPlanningDiagnostic) => { if (options.measurement) options.measurement.value.submissionPlanning = value; };
+  const freshPlan = (material: Parameters<typeof planSubmissionStages>[0]) => planSubmissionStages(material, { proposalFirst: true, answerFirst: true, onPlanning: recordPlan });
   const previous = local("history", () => store.latestSubmissionWorkJob(project.id, item.id, job.id));
   // Browsing another feature does not redefine an unfinished saved submission.
   // Reconstruct its original scope, then revalidate all current mandatory evidence.
@@ -24,35 +27,44 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
     previous?.submissionWork?.supportPolicy));
   if (!previous && submissionOriginalSupportGap(m).length)
     m = local("preparation", () => submissionMaterials(project, item, task, undefined, "target-originals-v1"));
-  let w = local("preparation", () => previous?.submissionWork ? structuredClone(previous.submissionWork) : planSubmissionStages(m, { proposalFirst: true }));
+  let w = local("preparation", () => previous?.submissionWork ? structuredClone(previous.submissionWork) : freshPlan(m));
+  if (previous?.submissionWork && options.measurement) options.measurement.value.submissionPlanning = {
+    policy: "retained-explicit-layout", origin: "retained", proposalPolicy: w.proposalRead?.policy ?? null,
+    proposal: w.proposalRead ? "retained-selected" : "retained-all-read",
+    proposalRecords: w.proposalRead?.recordIDs.length ?? null, proposalCharacters: null, budget: 96000, draftReserve: 18000,
+    readSteps: w.proposalRead ? 1 : w.batches.length, checkSteps: w.verification?.batches.length ?? w.batches.length, contextProbes: 0 };
   const resolution = currentSavedResponseResolution(project, item);
   if (previous && resolution?.blockedJobID === previous.id && resolution.blockedWorkKey === resolutionKey(previous.submissionWork)) {
     const original = local("preparation", () => submissionMaterials(store.get(project.id, previous.expectedRevision), item, previous.submissionWork!.task, undefined, previous.submissionWork!.supportPolicy));
     local("replay", () => replaySubmissionStages(original, previous.submissionWork!));
     m = local("preparation", () => submissionMaterials(project, item, { ...previous.submissionWork!.task,
       recordIDs: [...new Set([...previous.submissionWork!.task.recordIDs, resolution.sourceID])] }, undefined, "target-originals-v1"));
-    w = { ...local("preparation", () => planSubmissionStages(m, { proposalFirst: true })), humanResolution: { format: 1,
+    w = { ...local("preparation", () => freshPlan(m)), humanResolution: { format: 1,
       resolutionID: resolution.id, sourceJobID: previous.id, sourceID: resolution.sourceID } };
     options.onProgress?.("Your explicit conflict decision is saved. Checking a new draft against that decision; original answers, rejected drafts, completed calls and spent attempts remain in their original jobs. No partial change is approved.");
   }
   if (previous && !w.receipts.length && !w.supportPolicy && submissionOriginalSupportGap(m).length) {
     const original = local("preparation", () => submissionMaterials(store.get(project.id, previous.expectedRevision), item, w.task));
     m = local("preparation", () => submissionMaterials(project, item, w.task, undefined, "target-originals-v1"));
-    w = local("preparation", () => replanUnansweredSubmission(m, original, w));
+    w = local("preparation", () => replanUnansweredSubmission(m, original, w, recordPlan));
     options.onProgress?.("Loaded the target’s exact original supporting records, including historical reviews previously omitted from the lookup inventory. Earlier attempts remain charged; no historical record became current decision authority.");
   }
   if (previous && w.materialKey !== m.materialKey && !w.receipts.length) {
     const original = local("preparation", () => submissionMaterials(store.get(project.id, previous.expectedRevision), item, w.task, undefined, w.supportPolicy));
-    w = local("preparation", () => replanUnansweredSubmission(m, original, w));
+    w = local("preparation", () => replanUnansweredSubmission(m, original, w, recordPlan));
     options.onProgress?.("Mandatory evidence changed before any response was accepted. Updated the unpaid stage layout; every spent attempt and explicit allowance grant is retained. No completed call was repeated or additional requests granted.");
   }
-  if (!previous && w.proposalRead) options.onProgress?.("Preparing one scoped update from your saved answer, linked requirements and their original support. Every mandatory evidence batch will check the frozen proposal; omitted reads are not credited. Existing approvals and unrelated requirements remain protected.");
+  if (!previous && w.proposalRead) options.onProgress?.(w.proposalRead.policy === "saved-answer-first-v1"
+    ? "Preparing one draft from your exact saved answer and target support. Missing originals remain requestable, and every mandatory record must check the frozen draft. No scope, approval or partial publication is inferred."
+    : w.proposalRead.policy === "scoped-review-target-v1"
+    ? "Preparing one targeted update from your saved change request, reviewed requirement and its complete original support. Every mandatory evidence batch will check the frozen proposal. No broader permission or approval is inferred."
+    : "Preparing one scoped update from your saved answer, linked requirements and their original support. Every mandatory evidence batch will check the frozen proposal; omitted reads are not credited. Existing approvals and unrelated requirements remain protected.");
   if (previous?.submissionWork) {
     const history = local("history", () => store.submissionRecoveryJobs(project.id, item.id));
     const reconciliation = local("replay", () => submissionReconciliation(project, item.id, w, history));
     if (reconciliation) {
       m = local("preparation", () => submissionMaterials(project, item, { ...w.task, recordIDs: [...new Set([...w.task.recordIDs, reconciliation.questionID, reconciliation.answerSourceID])] }));
-      w = local("preparation", () => ({ ...planSubmissionStages(m), reconciliation }));
+      w = local("preparation", () => ({ ...planSubmissionStages(m, { onPlanning: recordPlan }), reconciliation }));
       options.onProgress?.("Your explicit reconciliation answer changed the evidence. Reviewing a new draft against that answer; the rejected draft, earlier completed steps and spent attempts remain in the original job. No unchanged work or allowance was reset.");
     }
   }
@@ -129,7 +141,7 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
         } finally { signal.removeEventListener("abort", abort); }
       }
     }
-    const context = local("context", () => done ? submissionStageContext(m, { ...w, receipts: w.receipts.slice(0, -1) }, draft) : submissionStageContext(m, w, draft));
+    const context = local("context", () => done ? submissionStageContext(m, { ...w, receipts: w.receipts.slice(0, -1) }, draft) : submissionStageContext(m, w, draft, !!options.measurement));
     if (lookupCorrection) context.submissionLookupCorrection = lookupCorrection;
     context.manifest.reviewSourceIDs = item.input.type === "review" ? [item.appliedSourceID!] : [];
     context.manifest.scopedAnswerSourceIDs = item.answerScope ? [item.appliedSourceID!] : [];

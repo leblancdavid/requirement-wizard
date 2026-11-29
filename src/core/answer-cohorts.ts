@@ -1,17 +1,21 @@
 import type { Project, Submission } from "./model.js";
 import { ContextBudgetError } from "./context.js";
-import { answerGroupMaterials, planAnswerGroup, AnswerGroupCapacityError, AnswerGroupFitError } from "./answer-group.js";
-import { estimateAnswerIntegrationCost } from "./answer-integration-cost.js";
+import { answerGroupMaterials, planFreshAnswerGroup, AnswerGroupCapacityError, AnswerGroupFitError } from "./answer-group.js";
+import { withAnswerIntegrationCosts, type AnswerCostOptions } from "./answer-integration-cost.js";
 import type { AnswerCohortSearch, AnswerIntegrationCost } from "./answer-integration-diagnostics.js";
 
 /** Local routing only for already filtered, unstarted concrete answers. No model
  * calls, grants, independence judgments or persisted group plans. Larger preferred
  * cohorts are tried first, then bounded adjacent pairs and smaller prefixes so a
  * single large member cannot hide a fitting later pair. */
-export function selectAnswerCohort(project: Project, candidates: Submission[], probe = (items: Submission[]) => {
-  const material = answerGroupMaterials(project, items), work = planAnswerGroup(material, true);
-  return estimateAnswerIntegrationCost(project, items, material, work);
-}) {
+export function selectAnswerCohort(project: Project, candidates: Submission[], probe?: (items: Submission[]) => AnswerIntegrationCost | undefined, options: AnswerCostOptions = {}) {
+  if (probe) return searchAnswerCohorts(project, candidates, probe);
+  return withAnswerIntegrationCosts(project, estimate => searchAnswerCohorts(project, candidates, items => {
+    const material = answerGroupMaterials(project, items), work = planFreshAnswerGroup(material);
+    return estimate(items, material, work);
+  }), options);
+}
+function searchAnswerCohorts(project: Project, candidates: Submission[], probe: (items: Submission[]) => AnswerIntegrationCost | undefined) {
   if (candidates.some(s => !!s.jobID)) throw new Error("Started answers cannot enter fresh cohort selection.");
   const started = performance.now();
   const search: AnswerCohortSearch = { policy: "bounded-cohorts-v1", attemptedGroups: 0, pinnedInput: 0, evidenceUnit: 0,
@@ -47,6 +51,7 @@ export function selectAnswerCohort(project: Project, candidates: Submission[], p
     } catch (error) {
       if (error instanceof AnswerGroupFitError) {
         if (error.kind === "pinned-input") search.pinnedInput++; else search.evidenceUnit++;
+        if (error.breakdown) (search.fitFailures ??= []).push(error.breakdown);
       } else if (error instanceof AnswerGroupCapacityError && error.kind === "evidence batches") search.batchLimit++;
       else if (error instanceof ContextBudgetError) search.unknownFit++;
       else throw error;

@@ -7,6 +7,8 @@ import { answerIntegrationSchema } from "./answer-integration-diagnostics.js";
 import { workflowStopSchema } from "./workflow-stop.js";
 import { epicResumeReasons } from "./epic-continuation-reason.js";
 import { answerGroupProgress, answerGroupPageCounts, answerGroupLimits, answerGroupPageStepLimit } from "./answer-group.js";
+import { submissionPlanningSchema } from "./submission-planning-diagnostics.js";
+import { runtimeTimingsSchema } from "./runtime-timings.js";
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const duration = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -20,6 +22,10 @@ export const diagnosticContextSchema = z.object({ characters: count, budget: cou
   traversal: z.object({ visitedRecords: count, examinedEdges: count, missingRecords: count }).strict().nullable(),
   sharedAnswer: z.object({ originalStep: count, phase: z.enum(["read", "check", "repair"]),
     pageFormat: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13)]).nullable(), page: count.nullable(), pages: count.nullable() }).strict().optional(),
+  savedResponse: z.object({ originalStep: count, phase: z.enum(["read", "check"]),
+    proposalFirst: z.boolean() }).strict().optional(),
+  submissionPacket: z.object({ pinnedRecords: count, pinnedRawCharacters: count, otherRecords: count, otherRawCharacters: count,
+    draftRawCharacters: count, envelopeRawCharacters: count }).strict().optional(),
 }).strict();
 const groupProgressSchema = z.object({ batches: z.object({ length: count }).strict(),
   proposalRead: z.literal(true).nullable().optional().transform(value => value ?? undefined),
@@ -51,6 +57,8 @@ export const planningProgressSchema = z.object({ format: z.literal(1), phase: z.
   examinedStates: z.object({ reviewed: count, waiting: count, blocked: count, pending: count }).strict().optional(),
   blockerSummary: planningBlockersSchema.optional(), closureRenderAttempts: count.optional(), reusedClosures: count.optional(),
   completedEquivalenceChecks: count.optional(), equivalentCompletedPackages: count.optional(),
+  recordStagePacking: z.object({ probes: count, detailedRecords: count, detailedCharacters: count, oversizedProbes: count,
+    reusedOversizedProbes: count.optional() }).strict().optional(),
   memory: z.object({ heapUsedBytes: count, heapPeakBytes: count, heapLimitBytes: count }).strict().optional(),
   continuation: z.object({ mode: z.enum(["direct", "catalog"]), reason: z.enum(epicResumeReasons) }).strict().optional(),
 }).strict();
@@ -60,6 +68,9 @@ export const discoveryMetricsSchema = z.object({ format: z.literal(1), state: z.
   planningDecisions: planningDecisionsSchema.nullable(),
   planningProgress: planningProgressSchema.optional(),
   answerIntegration: answerIntegrationSchema.optional(),
+  submissionPlanning: submissionPlanningSchema.optional(),
+  epicCheckReuse: z.object({ policy: z.literal("exact-completed-check-v1"), examinedSources: count.max(4), eligibleSources: count.max(1),
+    availableChecks: count.max(16), reusedChecks: count.max(16), preparationMs: duration.optional() }).strict().optional(),
   epicProposals: z.object({ questions: count, requirements: count, phase: z.enum(["discover", "validate", "complete"]),
     checksNotRequested: count, emptyCompletion: z.boolean(),
     draftedQuestions: count.optional(), draftedRequirements: count.optional(), removedQuestions: count.optional(), removedRequirements: count.optional() }).strict().optional(),
@@ -77,9 +88,12 @@ export const discoveryMetricsSchema = z.object({ format: z.literal(1), state: z.
   submissionLocalMs: z.object({ history: duration.optional(), preparation: duration.optional(), replay: duration.optional(),
     context: duration.optional(), checkpoint: duration.optional(), validation: duration.optional(), publication: duration.optional(),
     progress: duration.optional(), revisionChecks: duration.optional() }).strict().optional(),
+  answerGroupPacking: z.object({ probes: count, measuredPackets: count, reusedMeasurements: count, evictions: count,
+    peakEntries: count, peakKeyCharacters: count }).strict().optional(),
   initialContext: diagnosticContextSchema.nullable(),
    requests: z.array(z.object({ durationMs: duration.nullable(), gapBeforeMs: duration.optional(), outcome: z.enum(["in-flight", "returned", "failed", "cancelled"]),
-    response: z.enum(["analysis", "search", "load", "blocked", "other"]).nullable(), context: diagnosticContextSchema }).strict()).max(definitionCellExecutionStageLimit * definitionRequestLimit),
+     response: z.enum(["analysis", "search", "load", "blocked", "other"]).nullable(), context: diagnosticContextSchema,
+     runtimeMs: runtimeTimingsSchema.optional() }).strict()).max(definitionCellExecutionStageLimit * definitionRequestLimit),
 }).strict();
 export type DiscoveryMetrics = z.infer<typeof discoveryMetricsSchema>;
 
@@ -87,10 +101,14 @@ export function contextDiagnostics(context: ContextPack): z.infer<typeof diagnos
   return { characters: context.manifest.characters, budget: context.manifest.budget,
     includedRecords: context.manifest.includedIDs.length, omittedRecords: context.manifest.omittedIDs.length,
     areas: context.manifest.epicIDs?.length ?? null,
+    ...(context.submissionPacket ? { submissionPacket: context.submissionPacket } : {}),
     sections: Object.fromEntries(diagnosticSections.flatMap((key) => {
       const value = context.manifest.sectionCharacters?.[key];
       return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : [];
     })), traversal: context.traversal ?? null,
+    ...(context.manifest.submissionStage ? { savedResponse: { originalStep: context.manifest.submissionStage.step,
+      phase: context.manifest.submissionStage.phase,
+      proposalFirst: !!(context.data as { submissionStage?: { proposalRead?: unknown } } | null)?.submissionStage?.proposalRead } } : {}),
     ...(context.manifest.answerGroupStage ? { sharedAnswer: { originalStep: context.manifest.answerGroupStage.step,
       phase: context.manifest.answerGroupStage.phase, pageFormat: context.answerGroupPagingAdvice?.format ?? null,
       page: context.answerGroupPagingAdvice?.number ?? null, pages: context.answerGroupPagingAdvice?.total ?? null } } : {}) };
@@ -113,6 +131,7 @@ export type DiagnosticSource = {
   reusedCollectionBatches?: number | null;
   epicVerificationBatches?: number | null;
   epicCandidateFirst?: number | null;
+  epicReadBatches?: number | null;
   epicEmptyCompletion?: number | null;
   answerGroupPhase?: string | null;
   groupRecoveryRequests?: number | null;
@@ -162,9 +181,10 @@ export function discoveryDiagnosticReport(rows: DiagnosticSource[], workspacePub
            ? count.parse(row.savedVerificationBatches) : count.parse(row.stagedBatches)) + Number(row.savedDraftRepairFormat === 1) : null;
       const group = row.groupProgress ? groupProgressSchema.parse(JSON.parse(row.groupProgress)) : null;
        const groupProgress = group ? answerGroupProgress(group) : null;
+       const epicReads = row.epicReadBatches ?? (row.epicCandidateFirst === 1 ? 1 : row.stagedBatches);
         const totalSteps = groupProgress?.total ?? (row.epicCandidateFirst === 1 && row.stagedBatches != null
-          ? 1 + count.parse(row.epicVerificationBatches ?? row.stagedBatches) : row.epicVerificationBatches != null && row.stagedBatches != null
-          ? (row.epicCandidateFirst === 1 ? 1 : count.parse(row.stagedBatches)) + count.parse(row.epicVerificationBatches) : legacyTotalSteps);
+           ? count.parse(epicReads) + count.parse(row.epicVerificationBatches ?? row.stagedBatches) : row.epicVerificationBatches != null && row.stagedBatches != null
+           ? count.parse(epicReads) + count.parse(row.epicVerificationBatches) : legacyTotalSteps);
       const completedSteps = groupProgress?.completed ?? nullableCount(row.stagedCompleted);
       return { id: `run-${index + 1}`, revision: count.parse(row.revision),
         status: z.enum(["pending", "running", "completed", "blocked", "failed", "cancelled", "interrupted", "stale"]).parse(row.status),
@@ -186,7 +206,7 @@ export function discoveryDiagnosticReport(rows: DiagnosticSource[], workspacePub
           additionalRecoveryRequestsGranted: nullableCount(row.groupRecoveryRequests ?? null), originalSupportRecords: nullableCount(row.groupSupportRecords ?? null),
           reusedFinal: row.reusedFinal === null ? null : !!row.reusedFinal, stagedBatches: nullableCount(row.stagedBatches), completedBatches: completedSteps,
             totalSteps, remainingSteps: row.epicEmptyCompletion === 1 ? 0 : totalSteps !== null && completedSteps !== null ? Math.max(0, totalSteps - completedSteps) : null,
-              phase: row.epicEmptyCompletion === 1 ? "complete" : groupProgress?.phase ?? (totalSteps !== null && completedSteps !== null ? completedSteps >= totalSteps ? "complete" : row.answerGroupPhase === "repair" ? "repair" : completedSteps < (row.epicCandidateFirst === 1 ? 1 : readSteps!) || row.savedDraftRepairFormat === 1 && completedSteps === readSteps ? "read" : "check" : null),
+              phase: row.epicEmptyCompletion === 1 ? "complete" : groupProgress?.phase ?? (totalSteps !== null && completedSteps !== null ? completedSteps >= totalSteps ? "complete" : row.answerGroupPhase === "repair" ? "repair" : completedSteps < (row.epicCandidateFirst === 1 ? epicReads! : readSteps!) || row.savedDraftRepairFormat === 1 && completedSteps === readSteps ? "read" : "check" : null),
             ...(group && groupProgress ? { pageAccounting: { ...answerGroupPageCounts(group), budgetScope: answerGroupPageStepLimit(group) === answerGroupLimits.completedPages ? "shared-group" as const : "original-step" as const,
               currentPage: groupProgress.evidencePage ? groupProgress.evidencePage.completed + 1 : null,
               currentPages: groupProgress.evidencePage?.total ?? null, limits: { pagesPerStep: answerGroupPageStepLimit(group),

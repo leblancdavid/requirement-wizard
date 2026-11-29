@@ -6,6 +6,7 @@ import { epicStageContext } from "./epic-stage-context.js";
 import { canonicalJSON } from "./assessment-identity.js";
 import { questionAnswerUnitIDs } from "./epic-linked-evidence.js";
 import { shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure } from "./working-set.js";
+import { epicCandidateFrontiers } from "./epic-candidate-frontiers.js";
 
 type Verification = NonNullable<EpicStages["verification"]>;
 type VerificationPolicy = Verification["policy"];
@@ -88,7 +89,7 @@ export function epicVerificationContexts(project: Project, contexts: ContextPack
   return work.verification.groups.map(ids => render(ids));
 }
 export const epicCheckBatches = (work: EpicStages) => work.verification?.groups.length ?? work.batches;
-export const epicReadBatches = (work: EpicStages) => work.discoveryPolicy ? 1 : work.batches;
+export const epicReadBatches = (work: EpicStages) => epicCandidateFrontiers(work).length;
 export const epicTotalStages = (work: EpicStages) => epicReadBatches(work) + epicCheckBatches(work);
 
 // Frozen v2 replay semantics: changing tokenization, weights or tie-breaking

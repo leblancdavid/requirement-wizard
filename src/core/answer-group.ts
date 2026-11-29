@@ -6,6 +6,7 @@ import { submissionDraftSchema, submissionMaterials } from "./submission-stages.
 import { specificationAuthorizationSources, assertSpecificationAuthorization } from "./specification.js";
 import { shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure } from "./working-set.js";
 import { answerScopeMatches, effectiveAnswerScope, validateScopedAnswerResult } from "./input-scope.js";
+import { PackingSizes, type PackingSizeStats } from "./packing-sizes.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const key = z.string().regex(/^[a-f0-9]{64}$/);
@@ -33,7 +34,8 @@ export class AnswerGroupCapacityError extends Error {
   }
 }
 export class AnswerGroupFitError extends ContextBudgetError {
-  constructor(manifest: ContextPack["manifest"], public readonly kind: "pinned-input" | "evidence-unit") { super(manifest); }
+  constructor(manifest: ContextPack["manifest"], public readonly kind: "pinned-input" | "evidence-unit",
+    public readonly breakdown?: import("./answer-integration-diagnostics.js").AnswerFitBreakdown) { super(manifest); }
 }
 /** The historical queue surfaced this local planner overflow as a raw Zod issue.
  * Classification alone grants nothing: callers must independently prove that no
@@ -123,6 +125,7 @@ export const answerGroupWorkSchema = z.object({ format: z.literal(1), policy: z.
     .refine(ids => new Set(ids).size === ids.length) }).strict().optional(),
   verificationPolicy: z.literal("union-v1").optional(),
   packingPolicy: z.literal("lossless-v1").optional(),
+  verificationPacking: z.literal("support-units-v1").optional(),
   unionPageCapacity: z.object({ format: z.literal(1), fromReceipt: z.number().int().min(0).max(1024), prefixKey: key }).strict().optional(),
   submissionIDs: z.array(z.string().uuid()).min(2).max(answerGroupLimits.answers).refine(ids => new Set(ids).size === ids.length), epicID: z.string().min(1),
   materialKey: key, planKey: key, batches: z.array(z.array(z.string()).min(1)).min(1).max(answerGroupLimits.batches),
@@ -290,8 +293,8 @@ export function adoptAnswerGroupUnionPageCapacity(w: AnswerGroupWork) {
 }
 const answerGroupBatch = (w: AnswerGroupWork, step: number) => w.verificationPolicy && step >= answerGroupReadSteps(w)
   ? w.batches.flat() : w.proposalRead ? w.proposalRead.recordIDs : w.batches[step % w.batches.length]!;
-const answerGroupPlanKey = (w: Pick<AnswerGroupWork, "policy" | "materialKey" | "submissionIDs" | "batches" | "verificationPolicy" | "packingPolicy" | "proposalRead">) =>
-  hash([w.policy, w.materialKey, w.submissionIDs, w.batches, ...(w.verificationPolicy ? [w.verificationPolicy] : []), ...(w.packingPolicy ? [w.packingPolicy] : []), ...(w.proposalRead ? [w.proposalRead] : [])]);
+const answerGroupPlanKey = (w: Pick<AnswerGroupWork, "policy" | "materialKey" | "submissionIDs" | "batches" | "verificationPolicy" | "packingPolicy" | "proposalRead" | "verificationPacking">) =>
+  hash([w.policy, w.materialKey, w.submissionIDs, w.batches, ...(w.verificationPolicy ? [w.verificationPolicy] : []), ...(w.packingPolicy ? [w.packingPolicy] : []), ...(w.proposalRead ? [w.proposalRead] : []), ...(w.verificationPacking ? [w.verificationPacking] : [])]);
 /** Reads remain paid evidence; a changed draft invalidates every earlier check, not the reads. */
 export function answerGroupProgress(w: AnswerGroupProgressInput) {
   let completed = 0, repairs = 0, rejection = false;
@@ -710,6 +713,24 @@ function originalEvidenceClosure(catalog: AnswerGroupMaterials["records"], seed:
 function verificationRecords(m: AnswerGroupMaterials, w: AnswerGroupWork, draft?: AnswerGroupDraft) {
   return verificationCatalogue([...m.records, ...supportRecords(m, w)], draft);
 }
+/** Name each requirement and its complete original support on the same check
+ * page. Support explicitly checked there needs no later stand-alone page. Shared
+ * support still accompanies every owner that needs it. No verdict is reused and
+ * indispensable joint comparisons stay first and atomic. Stream the closures. */
+function* supportVerificationUnits(catalog: AnswerGroupMaterials["records"], pins: Set<string>, joint: string[][], ordinary: string[][], requested: Set<string>) {
+  const byID = new Map(catalog.map(r => [r.record.id, r]));
+  const rank = { requirements: 0, questions: 1, sources: 2, research: 3 };
+  const priority = (unit: string[]) => unit.some(id => requested.has(id)) ? -1 : rank[byID.get(unit[0]!)!.field];
+  const ordered = [...ordinary].sort((a, b) => priority(a) - priority(b));
+  const assigned = new Set<string>();
+  for (const [index, seeds] of [...joint, ...ordered].entries()) {
+    // Previously separate checks never discharge another declared comparison.
+    if (index >= joint.length && seeds.every(id => assigned.has(id))) continue;
+    const unit = originalEvidenceClosure(catalog, seeds).map(r => r.record.id).filter(id => !pins.has(id));
+    for (const id of unit) assigned.add(id);
+    if (unit.length) yield unit;
+  }
+}
 function jointComparisonIDs(w: AnswerGroupWork, step: number) {
   const last = w.receipts.map(r => completes(r.response)).lastIndexOf(true);
   return w.receipts.slice(last + 1).flatMap((r, offset) => r.step === step && "answerGroupEvidence" in r.response && r.response.answerGroupEvidence.withRecordIDs
@@ -1067,21 +1088,55 @@ function renderAnswerGroupContext(m: AnswerGroupMaterials, w: AnswerGroupWork, d
 }
 /** Split only an unfinished overflowing read/check. The original schedule and paid
  * receipts never change. Each page must finish before the original step can finish. */
-export function planAnswerGroupEvidencePages(m: AnswerGroupMaterials, w: AnswerGroupWork, draft?: AnswerGroupDraft, format?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13) {
-  const progress = answerGroupProgress(w);
+export function planAnswerGroupEvidencePages(m: AnswerGroupMaterials, w: AnswerGroupWork, draft?: AnswerGroupDraft,
+  format?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13, onPacking?: (stats: PackingSizeStats) => void) {
+  const preparation: PagePreparation = { sizes: new PackingSizes() };
+  try { return prepareAnswerGroupEvidencePages(m, w, draft, format, preparation); }
+  finally { onPacking?.({ ...preparation.sizes.stats }); }
+}
+type PagePreparation = { sizes: PackingSizes; context?: ContextPack; forecast?: { draftCharacters: number; pages?: number } };
+/** Cost-only projection. No draft, receipts, paid layout or permission is
+ * fabricated. The full original inventory is measured in check-phase encoding,
+ * then an explicit uncompressed future-draft reserve is added to each packet. */
+export function forecastAnswerGroupVerification(m: AnswerGroupMaterials, w: AnswerGroupWork, draftCharacters: number = answerGroupLimits.draft) {
+  if (w.receipts.length || w.attempts || w.automation || w.evidencePages || !w.verificationPolicy)
+    throw new Error("Verification forecasting requires an unstarted union group.");
+  if (!Number.isSafeInteger(draftCharacters) || draftCharacters < 0 || draftCharacters > 48000)
+    throw new Error("Unsupported forecast draft reserve.");
+  replayAnswerGroup(m, w);
+  const preparation: PagePreparation = { sizes: new PackingSizes() };
+  const count = (reserve: number) => {
+    preparation.forecast = { draftCharacters: reserve };
+    try {
+      prepareAnswerGroupEvidencePages(m, w, undefined, 7, preparation);
+      return preparation.forecast.pages ?? 1;
+    } catch (error) {
+      if (error instanceof ContextBudgetError || error instanceof AnswerGroupCapacityError) return null;
+      throw error;
+    }
+  };
+  return { withoutDraft: count(0), withReserve: count(draftCharacters) };
+}
+/** Private to one synchronous planning action: no reuse across replies, repairs,
+ * material changes or another invocation. Saved plans are still replayed exactly. */
+function prepareAnswerGroupEvidencePages(m: AnswerGroupMaterials, w: AnswerGroupWork, draft: AnswerGroupDraft | undefined,
+  format: Parameters<typeof planAnswerGroupEvidencePages>[3], preparation: PagePreparation) {
+  const progress = preparation.forecast ? { ...answerGroupProgress(w), completed: answerGroupReadSteps(w), phase: "check" as const }
+    : answerGroupProgress(w);
+  const layout = preparation.forecast ? { completed: progress.completed, phase: "check" as const } : undefined;
   const prior = activeEvidencePages(w, progress.completed, progress.phase);
   format ??= prior?.format === 13 ? 13 : prior?.format === 12 ? 12 : prior?.format === 11 ? 11 : prior?.format === 10 ? 10 : progress.phase === "read" ? 9 : 7;
   if(format>=11&&!inputCapacityActive(w))throw new Error("Joint input capacity requires its exact Play adoption boundary.");
   if (format === 13 && (progress.phase !== "check" || answerGroupPageStepLimit(w) !== answerGroupLimits.completedPages))
     throw new Error("Group-budget layouts require the adopted union verification cursor.");
-  const context = renderAnswerGroupContext(m, w, draft, undefined, { unbounded: true });
+  const context = preparation.context ??= renderAnswerGroupContext(m, w, draft, layout, { unbounded: true });
   const scopedRead = format >= 8 && progress.phase === "read";
   const scoped = format >= 7 && progress.phase === "check";
   const originals = scoped ? verificationRecords(m, w, draft).map(r => r.record.id) : [];
   const needsUnits = (scopedRead && prior?.format !== format || scoped && prior?.format !== format) && [...answerGroupBatch(w, progress.completed), ...originals].some(id => !m.pins.has(id));
   if(format>=11&&prior?.format===format&&context.manifest.characters<=answerGroupJointCharacters
     && !w.receipts.slice(prior.fromReceipt).some(r=>r.step===progress.completed&&"answerGroupEvidence"in r.response))return undefined;
-  if (context.manifest.characters <= answerGroupLimits.characters && !(format !== 1 && prior?.format === 1)
+  if (context.manifest.characters + (preparation.forecast?.draftCharacters ?? 0) + (preparation.forecast ? 128 : 0) <= answerGroupLimits.characters && !(format !== 1 && prior?.format === 1)
     && !needsUnits && !(format >= 4 && !scoped && progress.phase === "check" && (prior && prior.format < 4
       || verificationRecords(m, w, draft).some(r => !context.manifest.includedIDs.includes(r.record.id))))) return undefined;
   if (progress.phase !== "read" && progress.phase !== "check") throw new ContextBudgetError(context.manifest);
@@ -1094,17 +1149,25 @@ export function planAnswerGroupEvidencePages(m: AnswerGroupMaterials, w: AnswerG
   const explicitJoint = format >= 8 ? [...jointComparisonIDs(w, progress.completed),...clarifiedLookupIDs(w,progress.completed),...comparisons.filter(unit=>!unit.originalIDs.every(id=>covered.has(id))).flatMap(unit=>unit.recordIDs)] : [];
   const ids = [...new Set([...requested, ...context.manifest.includedIDs, ...(prior?.pages.slice(evidencePageIndex(w, prior) + 1).flat() ?? []), ...originals])]
     .filter(id => !m.pins.has(id) && (!covered.has(id) || explicitJoint.includes(id)));
-  const reserve = progress.phase === "read" ? Math.max(0, answerGroupLimits.draft - JSON.stringify(draft ?? null).length) : 0;
+  const reserve = preparation.forecast?.draftCharacters ?? (progress.phase === "read" ? Math.max(0, answerGroupLimits.draft - JSON.stringify(draft ?? null).length) : 0);
   // Reserve page metadata too; every actual request still independently enforces the cap.
   const base = { format, fromReceipt: w.receipts.length, prefixKey: format === 1 ? hash(w.receipts) : receiptPrefixKey(w.receipts), step: progress.completed, phase: progress.phase };
-  const packet = (selected: string[]) => renderAnswerGroupContext(m, w, draft, undefined, { ids: selected, unbounded: true,
+  const packet = (selected: string[]) => renderAnswerGroupContext(m, w, draft, layout, { ids: selected, unbounded: true,
     ...(format !== 1 ? { pagePlan: { ...base, pages: [selected, ids.filter(id => !selected.includes(id))] } } : {}) });
-  const fits = (selected: string[]) => packet(selected).manifest.characters + reserve + (format === 1 ? 512 : 128) <= answerGroupLimits.characters;
+  // Formats 10–13 render identical packet DATA for the same ordered selection.
+  // Lossless-policy checks already use that encoder in formats 7–9 too. Only
+  // capacity/page limits and dispatch advice differ. Keep historical encoders and
+  // read semantics separate; never infer fit from lengths/compression ratios.
+  const sizePolicy = progress.phase === "check" && w.packingPolicy && format >= 7 ? 7 : format >= 10 ? 10 : format;
+  const inventoryKey = hash(ids); // Scheduled counterparts also contribute to the exact packet size.
+  const characters = (selected: string[]) => preparation.sizes.measure(JSON.stringify([sizePolicy, inventoryKey, selected]),
+    () => packet(selected).manifest.characters);
+  const fits = (selected: string[]) => characters(selected) + reserve + (format === 1 ? 512 : 128) <= answerGroupLimits.characters;
   // Preserve the ordinary full-growth reserve. An indivisible read unit with an
   // existing complete draft may instead stand alone at its measured current size.
   // This never splits a declared joint set or authorizes a later oversized input.
   const tightRead = format >= 9 && progress.phase === "read" && !!draft;
-  const fitsCurrent = (selected: string[]) => packet(selected).manifest.characters + 128 <= answerGroupLimits.characters;
+  const fitsCurrent = (selected: string[]) => characters(selected) + 128 <= answerGroupLimits.characters;
   const unfit = (selected: string[]) => {
     if (format < 3) return new ContextBudgetError(context.manifest);
     const actual = packet(selected).manifest, requiredReserve = format>=11?reserve:tightRead ? 0 : reserve;
@@ -1132,24 +1195,38 @@ export function planAnswerGroupEvidencePages(m: AnswerGroupMaterials, w: AnswerG
   const jointUnit = expandComparison(joint), jointSet = new Set(jointUnit);
   const units = [...(jointUnit.length ? [jointUnit] : []),...comparisonUnits.filter(unit=>!unit.recordIDs.every(id=>m.pins.has(id)||jointSet.has(id))).map(unit=>[...new Set(unit.recordIDs)].filter(id=>!m.pins.has(id)))];
   const scheduled = new Set(units.flat());
-  units.push(...ids.filter(id=>!scheduled.has(id)).map(id=>[id]));
-  for (const unit of units) {
-    if (!fits([...page, ...unit])) {
+  const ordinary = ids.filter(id=>!scheduled.has(id)).map(id=>[id]);
+  const supportUnits = w.verificationPacking && progress.phase === "check" && scoped;
+  const schedule = supportUnits ? supportVerificationUnits([...m.records, ...supportRecords(m, w)], m.pins, units, ordinary, new Set(requested))
+    : [...units, ...ordinary];
+  for (const unit of schedule) {
+    const candidate = supportUnits ? [...new Set([...page, ...unit])] : [...page, ...unit];
+    if (!fits(candidate)) {
       if (page.length) { pages.push(page); page = []; }
       if (!fits(unit)) {
         if(format>=11){
           // Exception pages contain ONE indivisible unit only. Never use the
           // ceiling to fill normal background batches or abandon draft growth.
-          if(packet(unit).manifest.characters+reserve+128<=answerGroupJointCharacters){pages.push([...unit]);continue;}
+          if(characters(unit)+reserve+128<=answerGroupJointCharacters){pages.push([...unit]);continue;}
           throw unfit(unit);
         }
         if (tightRead && fitsCurrent(unit)) { pages.push([...unit]); continue; }
         throw unfit(unit);
       }
     }
-    page.push(...unit);
+    if (supportUnits) page = [...new Set([...page, ...unit])];
+    else page.push(...unit);
+    if (preparation.forecast && pages.length > answerGroupLimits.completedPages)
+      throw new AnswerGroupCapacityError("pages in one layout", pages.length, answerGroupLimits.completedPages);
   }
   if (page.length) pages.push(page);
+  if (preparation.forecast) {
+    if (pages.length > answerGroupLimits.completedPages)
+      throw new AnswerGroupCapacityError("pages in one layout", pages.length, answerGroupLimits.completedPages);
+    if (!pages.length && context.manifest.characters + reserve + 128 > answerGroupLimits.characters) throw new ContextBudgetError(context.manifest);
+    preparation.forecast.pages = Math.max(1, pages.length);
+    return; // Numeric projection only: never return a persistable evidence plan.
+  }
   const layoutLimit = format === 13 ? answerGroupLimits.completedPages : format === 12 ? answerGroupLimits.pagesPerStep : 32;
   if (format >= 3 && pages.length > layoutLimit) throw new AnswerGroupCapacityError("pages in one layout", pages.length, layoutLimit);
   if (pages.length < (format === 1 ? 2 : 1) || pages.length > layoutLimit || format < 3 && (w.evidencePages?.reduce((n, p) => n + p.pages.length - 1, 0) ?? 0) + pages.length - 1 > 32)
@@ -1161,7 +1238,14 @@ export function planAnswerGroupEvidencePages(m: AnswerGroupMaterials, w: AnswerG
   }
   return evidencePagesSchema.parse({ ...base, pages });
 }
-export function boundAnswerGroupEvidence(m: AnswerGroupMaterials, w: AnswerGroupWork, draft?: AnswerGroupDraft, format?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13) {
+export function boundAnswerGroupEvidence(m: AnswerGroupMaterials, w: AnswerGroupWork, draft?: AnswerGroupDraft,
+  format?: Parameters<typeof planAnswerGroupEvidencePages>[3], onPacking?: (stats: PackingSizeStats) => void) {
+  const preparation: PagePreparation = { sizes: new PackingSizes() };
+  try { return boundPreparedAnswerGroupEvidence(m, w, draft, format, preparation); }
+  finally { onPacking?.({ ...preparation.sizes.stats }); }
+}
+function boundPreparedAnswerGroupEvidence(m: AnswerGroupMaterials, w: AnswerGroupWork, draft: AnswerGroupDraft | undefined,
+  format: Parameters<typeof planAnswerGroupEvidencePages>[3], preparation: PagePreparation): ContextPack {
   if (blockerReviewActive(w)?.fromReceipt === w.receipts.length) return answerGroupContext(m, w, draft);
   if(activeLookupInspection(w))return answerGroupContext(m,w,draft);
   if (activeLookupReview(w)) return answerGroupContext(m,w,draft);
@@ -1171,7 +1255,7 @@ export function boundAnswerGroupEvidence(m: AnswerGroupMaterials, w: AnswerGroup
     return answerGroupContext(m, w, draft);
   }
   let plan: ReturnType<typeof planAnswerGroupEvidencePages>;
-  try { plan = w.attempts < answerGroupRequestLimit(w) ? planAnswerGroupEvidencePages(m,w,draft,format) : undefined; }
+  try { plan = w.attempts < answerGroupRequestLimit(w) ? prepareAnswerGroupEvidencePages(m,w,draft,format,preparation) : undefined; }
   catch (error) {
     const layoutCapacity = error instanceof AnswerGroupCapacityError && error.kind === "pages in one layout";
     if (!(error instanceof ContextBudgetError) && !layoutCapacity) throw error;
@@ -1184,7 +1268,7 @@ export function boundAnswerGroupEvidence(m: AnswerGroupMaterials, w: AnswerGroup
         : inputCapacityActive(w) ? groupLayout ? [10,11,12,13] as const : [10,11,12] as const : [10] as const;
       for(const compactFormat of formats){
       try {
-        const compact = planAnswerGroupEvidencePages(m,w,draft,compactFormat);
+        const compact = prepareAnswerGroupEvidencePages(m,w,draft,compactFormat,preparation);
         if (compact) {
           const next = {...w,evidencePages:[...w.evidencePages??[],compact]};
           const context = answerGroupContext(m,next,draft);
@@ -1306,12 +1390,19 @@ function withScopedProposal(m: AnswerGroupMaterials, w: AnswerGroupWork): Answer
     return candidate;
   } catch (error) { if (!(error instanceof ContextBudgetError)) throw error; }
 }
-export function planAnswerGroup(m: AnswerGroupMaterials, unionVerification = false, compactPacking = unionVerification, measuredPacking = compactPacking, proposalFirst = true): AnswerGroupWork {
+/** Fresh dispatch and routing share one policy. Never call this to reconstruct
+ * saved work: unmarked ledgers must retain their historical schedules. */
+export function planFreshAnswerGroup(m: AnswerGroupMaterials): AnswerGroupWork {
+  return planAnswerGroup(m, true, true, true, true, true);
+}
+export function planAnswerGroup(m: AnswerGroupMaterials, unionVerification = false, compactPacking = unionVerification, measuredPacking = compactPacking, proposalFirst = true, supportVerification = false): AnswerGroupWork {
+  if (supportVerification && (!unionVerification || !compactPacking)) throw new Error("Support-unit verification requires a fresh lossless union schedule.");
   const w: AnswerGroupWork = { format: 1, policy: "exact-answer-group-v1", submissionIDs: m.items.map(s => s.id), epicID: m.epicID,
     ...(m.items[0]!.answerScope ? { scopePolicy: "per-answer-targets-v1" as const } : {}),
     ...(m.epicIDs.length > 1 ? { featurePolicy: { format: 1 as const, epicIDs: m.epicIDs } } : {}),
     ...(unionVerification ? { verificationPolicy: "union-v1" as const } : {}),
     ...(compactPacking ? { packingPolicy: "lossless-v1" as const } : {}),
+    ...(supportVerification ? { verificationPacking: "support-units-v1" as const } : {}),
     materialKey: m.materialKey, planKey: "0".repeat(64), batches: [], attempts: 0, receipts: [] };
   const support = originalSupport(m.project, new Set(m.evidenceIDs));
   let batch: string[] = [], characters = 0;
@@ -1335,12 +1426,27 @@ export function planAnswerGroup(m: AnswerGroupMaterials, unionVerification = fal
     if (direct) return direct;
   }
   const pinned = renderAnswerGroupContext(m, { ...w, batches: [[]] }, undefined, undefined, { unbounded: true });
+  // Capture only an actual rejection, not every speculative fit probe. Raw record
+  // sizes locate bulky originals; they are not additive encoded-packet sections.
+  const fitError = (context: ContextPack, kind: "pinned-input" | "evidence-unit", seeds: string[]) => {
+    const loaded = new Set(context.manifest.includedIDs), units = new Set(seeds);
+    const counts = { pinnedRecords: 0, pinnedRawCharacters: 0, unitRecords: 0, unitRawCharacters: 0, supportRecords: 0, supportRawCharacters: 0 };
+    const seen = new Set<string>();
+    for (const { record } of [...m.records, ...supportRecords(m, w)]) {
+      if (!loaded.has(record.id) || seen.has(record.id)) continue;
+      seen.add(record.id);
+      const group = m.pins.has(record.id) ? "pinned" : units.has(record.id) ? "unit" : "support";
+      counts[`${group}Records`]++; counts[`${group}RawCharacters`] += JSON.stringify(record).length;
+    }
+    return new AnswerGroupFitError({ ...context.manifest, characters: context.manifest.characters + answerGroupLimits.draft }, kind,
+      { kind, budget: answerGroupLimits.characters, packetCharacters: context.manifest.characters, draftReserve: answerGroupLimits.draft, ...counts });
+  };
   if (pinned.manifest.characters + answerGroupLimits.draft > answerGroupLimits.characters)
-    throw new AnswerGroupFitError({ ...pinned.manifest, characters: pinned.manifest.characters + answerGroupLimits.draft }, "pinned-input");
+    throw fitError(pinned, "pinned-input", []);
   const fit = (ids: string[]): string[][] => {
     const c = renderAnswerGroupContext(m, { ...w, batches: [ids] }, undefined, undefined, { unbounded: true });
     if (c.manifest.characters + answerGroupLimits.draft <= answerGroupLimits.characters) return [ids];
-    if (ids.length < 2) throw new AnswerGroupFitError({ ...c.manifest, characters: c.manifest.characters + answerGroupLimits.draft }, "evidence-unit");
+    if (ids.length < 2) throw fitError(c, "evidence-unit", ids);
     const middle = Math.ceil(ids.length / 2);
     return [...fit(ids.slice(0, middle)), ...fit(ids.slice(middle))];
   };
@@ -1549,6 +1655,8 @@ export function acceptAnswerGroup(m: AnswerGroupMaterials, w: AnswerGroupWork, d
 }
 export function replayAnswerGroup(m: AnswerGroupMaterials, w: AnswerGroupWork): { draft: AnswerGroupDraft | undefined; blocked: string | undefined } {
   answerGroupWorkSchema.parse(w);
+  if (w.verificationPacking && (!w.verificationPolicy || w.packingPolicy !== "lossless-v1"))
+    throw new Error("Support-unit verification requires its original lossless union schedule.");
   if (w.proposalRead && (!w.scopePolicy || !w.verificationPolicy || JSON.stringify(w.proposalRead.recordIDs) !== JSON.stringify(scopedGroupProposalRecords(m, w))))
     throw new Error("Scoped group proposal targets/support changed; original work and attempts were retained.");
   if (!!w.scopePolicy !== !!m.items[0]!.answerScope) throw new Error("Shared answer target permissions changed; paid work was retained.");

@@ -1,5 +1,10 @@
 # Opt-in embedded helper transport and packaging pilot
 
+2026-11-28 follow-up: the isolated helper now pins **SDK 2.4.2**, preserving its
+private Node 26.4.0 runtime and existing store/session identities through an explicit
+SDK reader fence. See [upgrade checks and the still-blocked live comparison](embedded-helper-discovery.md#sdk-242-upgrade-and-comparison-attempt-2026-11-28).
+The original 2.1.4 observations below remain historical measurements.
+
 Status, 2026-11-24: **implemented developer-only, offline metadata pilot**. A private
 Node 26.4.0 process hosts OpenCode SDK 2.1.4 and communicates over Node process IPC,
 not a loopback HTTP listener. Normal browser/terminal/desktop discovery and coding
@@ -8,6 +13,10 @@ still use their saved routes; the helper is not selectable in Settings or used b
 The later [explicit ChatGPT authentication profile](embedded-helper-auth.md) is a
 separate developer-only capability with storage consent and protected private roots;
 it does not widen the metadata protocol or change application selections.
+
+A later [separate SDK discovery pilot](embedded-helper-discovery.md) adds an
+explicit inference-only developer capability, not a default application route.
+Its live inference, recovery and latency remain unqualified.
 
 This follows the [compatibility investigation](embedded-opencode.md). It avoids an
 installed OpenCode executable and a machine-wide runtime upgrade, but retains an

@@ -7,6 +7,75 @@ import { expandedEvidence } from "./gap-retrieval.js";
 import { completedRecordStagesEquivalent, recordStageEvidenceKey, recordStagePolicy } from "./epic-stage-reuse.js";
 import { canonicalJSON } from "./assessment-identity.js";
 import { epicPlanningProjectKey } from "./epic-planning-input.js";
+import { epicStageContext, emptyEpicDraft } from "./epic-stage-context.js";
+import { mergeEpicDraft, applyGuardrailVerdict } from "./epic-stages.js";
+import { epicVerificationContexts } from "./epic-verification.js";
+import type { EpicStages } from "./gap-retrieval.js";
+import type { ContextPack } from "./context.js";
+
+export const exactEpicCheckRejections = ["incomplete", "no-checks", "legacy-contract", "candidate-screen", "unsupported-source", "scope-or-model", "changed-scan", "invalid-baseline"] as const;
+export type ExactEpicCheck = { contextKey: string; response: { guardrailVerdict: { keepQuestions: number[]; keepRequirements: number[] } };
+  reusedFrom: NonNullable<EpicStages["receipts"][number]["reusedFrom"]> };
+
+/** Equality of the complete decoded standalone check contract, not a graph-based
+ * independence guess. Ignore ONLY the top-level bookkeeping revision. */
+export function exactEpicCheckKey(context: ContextPack): string {
+  if (context.epicExactCheck !== "exact-epic-check-v1") throw new Error("Exact check identity requires its versioned standalone contract.");
+  const { revision: _revision, ...data } = expandedEvidence(context.data);
+  return digest(["exact-epic-check-v1", data, context.manifest.includedIDs, context.manifest.epicIDs,
+    context.manifest.focusEpicID, context.manifest.taskRecordIDs, context.manifest.epicReview?.contextPolicy]);
+}
+
+/** Authenticated full-review baseline only. No candidate/empty-screen baseline,
+ * transitive reused verdict, model-call permission or 'unaffected' assertion.
+ * The returned index retains only hashes, tiny verdicts and stable provenance. */
+export function prepareExactEpicChecks(previous: Project, current: Project, job: Job, review: EpicReview):
+  { eligible: true; checks: ExactEpicCheck[] } | { eligible: false; reason: typeof exactEpicCheckRejections[number] } {
+  const reject = (reason: typeof exactEpicCheckRejections[number]) => ({ eligible: false as const, reason });
+  const old = job.context?.epicReview, work = job.retrievalWork?.epicStages;
+  if (job.status !== "completed" || !job.result || !job.retrievalWork?.final || !old || !work || work.phase !== "complete") return reject("incomplete");
+  if (work.discoveryPolicy) return reject("candidate-screen");
+  if (!work.receipts.some(r => r.phase === "validate")) return reject("no-checks");
+  if (work.checkPolicy !== "exact-epic-check-v1" || old.contextPolicy !== "staged-dense-records-v5") return reject("legacy-contract");
+  if (job.retrievalWork.research || work.collectionBaseline || work.linkedEvidence?.length || work.citationCorrections?.length
+    || work.receipts.some(r => r.reusedFrom)) return reject("unsupported-source");
+  if (previous.id !== current.id || job.projectID !== current.id || previous.revision !== job.expectedRevision
+    || previous.revision >= current.revision || digest(scope(old)) !== digest(scope(review))
+    || job.model.providerID !== current.model.providerID || job.model.modelID !== current.model.modelID
+    || job.model.connectionID !== current.model.connectionID) return reject("scope-or-model");
+  if (digest(previous.scans.at(-1) ?? null) !== digest(current.scans.at(-1) ?? null)) return reject("changed-scan");
+  try {
+    const contexts = epicReviewBatches(previous, old);
+    if (!completedRecordStagesEquivalent(previous, previous, job, old, contexts)) return reject("invalid-baseline");
+    const checks = epicVerificationContexts(previous, contexts, work), result: ExactEpicCheck[] = [];
+    let draft = emptyEpicDraft();
+    for (const [index, receipt] of work.receipts.entries()) {
+      if (receipt.phase === "discover") draft = mergeEpicDraft(previous, contexts[receipt.batch]!, draft, receipt.response as import("./model.js").Analysis, receipt.batch);
+      else {
+        if (!("guardrailVerdict" in receipt.response) || receipt.attempts < 1) return reject("invalid-baseline");
+        const contextKey = exactEpicCheckKey(epicStageContext(checks[receipt.batch]!, { ...work,
+          phase: "validate", nextBatch: receipt.batch, candidates: draft }));
+        result.push({ contextKey, response: structuredClone(receipt.response), reusedFrom: { format: 1, policy: "exact-completed-check-v1",
+          sourceJobID: job.id, sourceRevision: previous.revision, sourceReceipt: index, sourcePlanKey: work.planKey,
+          sourceReceiptKey: digest(receipt), contextKey } });
+        draft = applyGuardrailVerdict(draft, receipt.response);
+      }
+    }
+    return { eligible: true, checks: result };
+  } catch { return reject("invalid-baseline"); }
+}
+
+/** Replay cannot accept a copied verdict on trust: its full original publisher,
+ * source snapshot, incoming draft, task and exact current packet must reproduce. */
+export function validateExactEpicCheck(context: ContextPack, receipt: EpicStages["receipts"][number], prepared: ReturnType<typeof prepareExactEpicChecks>) {
+  if (!receipt.reusedFrom || !prepared.eligible || receipt.phase !== "validate" || receipt.attempts !== 0)
+    throw new Error("Reused verification has no authenticated original completed check.");
+  const contextKey = exactEpicCheckKey(context);
+  const source = prepared.checks.find(check => check.reusedFrom.sourceReceipt === receipt.reusedFrom!.sourceReceipt);
+  if (!source || source.contextKey !== contextKey || digest(source.reusedFrom) !== digest(receipt.reusedFrom)
+    || digest(source.response) !== digest(receipt.response))
+    throw new Error("Reused verification differs from its original evidence, incoming draft or paid source receipt.");
+}
 
 const digest = (value: unknown) => createHash("sha256").update(canonicalJSON(value)).digest("hex");
 const scope = (review: EpicReview) => [review.packageID, review.epicID, review.epicIDs, review.kind, review.recordIDs, review.contextPolicy];

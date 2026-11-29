@@ -1,0 +1,163 @@
+# Processing improvement plan — 2026-11-28
+
+## Baseline and acceptance
+
+The latest supplied export has seven completed saved-response runs: 859.9 seconds,
+129 adapter attempts, 828.8 seconds inside requests (96.4%). Eleven discovery runs
+take 948.4 seconds, including 289.2 seconds of initial planning. These are different
+inputs, not a controlled before/after. No production content belongs in fixtures.
+
+Optimize the actual routes, not another convenient best-case fixture. Preserve
+exact originals, frozen-draft coverage, permissions, expected revisions, paid
+attempts and historical schedules. Never infer independence from missing links.
+
+## Delivery sequence
+
+**Planning-overhead slice:** revision-only progress/post-plan/checkpoint guards no
+longer reconstruct the whole project. Historical context namespace probes share
+one bounded validated reader for the action, released before long worker/model
+work. The fixture decodes 64 cached payloads instead of 512 across eight probes;
+200 checkpoint writes use zero full-project reads. All 224 relevant tests and
+type/desktop checks pass. No model calls, identity/migration changes or production
+wall-time claims. See
+[work counts and remaining planning costs](discovery-performance.md#planning-overhead-action-local-cache-reads-and-scalar-revision-checks-2026-11-28).
+Next qualification needs an updated build and comparable production diagnostics;
+remaining candidates include historical namespace hashing/packing and early access
+to indispensable linked originals. Do not assume the whole 206-second component
+was repeated validation or that a CPU cache can establish model freshness.
+
+**Portable-save correction:** the current-store isolated copy reproduced the
+continuation OOM at revision 4264. Phased paid-ledger/delta-object staging and
+streamed execution JSON now publish that copy under the unchanged 256 MiB cap.
+All exported continuation records and six authoritative database tables match
+exactly; 199 relevant tests and type/desktop checks passed. The measured save still
+takes 69.3 s. No installer activation, production workspace write or model calls;
+all-cold publication and real-export import memory remain unqualified. See
+[scope and remaining limits](storage-optimization.md#portable-save-memory-qualification-on-an-isolated-real-copy-2026-11-28).
+Next investigate repeated discovery planning and publication snapshot work; do not
+repeat already fixed allocation paths or claim a production speedup.
+
+**Latest live qualification:** the renewed, capped two-request SDK/HTTP pair
+passed JSON validation, matching wire-input hashes, priority/medium receipts and
+exact completed-result SDK recovery with zero new inference. Owned HTTP generation
+took 2.11 seconds versus SDK 4.47 seconds; the one synthetic SDK-first pair uses
+different routes/transports, and recorded startup intervals are not boundary-matched.
+No SDK speed advantage or production gain is established. Keep normal owned HTTP
+and action-scoped process reuse; no backend rollout is justified. See
+[live evidence](embedded-helper-discovery.md#live-end-to-end-pair-passed-2026-11-28).
+
+**Implemented request-reduction slice:** fresh individual unscoped overflow answers
+can bind `saved-answer-first-v1`: one exact-input proposal, indispensable original
+lookups as needed, then the complete frozen-draft check inventory. The 76-original
+same-input service fixture uses six requests instead of eleven, retaining five
+mandatory checks and identical output; context probes fall from 83 to 32.
+SQLite 101/conditional portable 69 preserve old paid schedules and completed
+work. This does not establish savings for the production thirteen-read run,
+shared groups, or model lookup/conflict frequency. See
+[measurement and limits](discovery-performance.md#saved-answer-collection-reduction-sqlite-101-2026-11-28).
+
+**Next performance slice:** qualify saved-answer lookup/rejection rates and address
+repeated discovery planning and bounded access to indispensable linked originals.
+Do not substitute concurrency, a larger call budget or automatic retries for
+request reduction. Keep the portable-save OOM an unresolved correctness priority.
+The portable-save memory failure is not resolved by this request-protocol change.
+
+**Owned runtime / SDK follow-up:** explicit queue processing and question batches
+now hold bounded owned processes across planning gaps instead of relying only on
+the ten-second idle timer. Fresh sessions, health admission, cancellation and
+attempt ledgers are unchanged. Deterministic tests exercise twenty requests with
+60-second local gaps and one startup, two-profile idle bounds and last-action
+cleanup; production latency has not been rerun. The separate
+[SDK discovery pilot](embedded-helper-discovery.md) is staged and passes empty-store
+startup. Its subsequent two-phase dispatch/read-only recovery safeguards now pass
+deterministic and offline packaged checks. The latest live pair above qualifies
+completed-result recovery only; in-flight interruption and production latency
+qualification remain open, and the SDK stays unregistered.
+The lifecycle implementation itself made no model calls or project routing changes;
+the subsequent explicit live pair used two requests.
+
+**Further follow-up:** the user-reported Terra/Fast batch still took eight minutes
+and 34 requests for three published questions. Planning was 43% of elapsed;
+startup/catalog alone totaled 75 seconds. Five packages blocked on missing linked
+originals. Portable continuation again exhausted the child's heap. See the
+[integration breakdown](discovery-performance.md#terrafast-reported-follow-up-integration-cost-is-material-not-the-whole-delay).
+The owned runtime's ten-second idle grace and effective Fast/effort settings need
+qualification, but bypassing OpenCode cannot eliminate local planning or the
+saved-answer route's 22–23 sequential calls. Do not treat the previous slice as a
+production speed or OOM fix.
+
+**Latest qualification:** the supplied production ten-package run still took
+8.4 minutes for one retained question, with zero exact-check reuse. It stopped at
+the package ceiling while retaining target 10. Saved-answer requests remain the
+dominant processing cost, and the latest portable save reported heap exhaustion.
+See the [new measured breakdown](discovery-performance.md#new-production-qualification-low-yield-ten-package-run-2026-11-28).
+Prioritize the save failure, repeated discovery planning, multi-frontier candidate
+yield and saved-answer collection requests over expanding this exact-reuse slice
+or automatically increasing the run budget. The follow-up now implements earlier
+release of publication-private discarded history, persistent exact negative CPU
+proofs, fresh-only three-frontier candidate sampling and truthful target-shortfall
+reporting. The original OOM/latency and live question yield remain unqualified;
+saved-answer request-protocol reduction was separate unfinished work at that
+point; the fresh individual-answer slice above now implements a bounded subset.
+
+Items 1–3 and an exact-check-only subset of item 4 are implemented; semantic
+impact-based skipping and item 5 remain planned, not enabled. See
+[measured implementation](discovery-performance.md#implemented-seventh-slice-historical-packet-reuse-and-processing-attribution).
+
+1. **Attribute requests and rejected sharing.** Add request-local numeric runtime
+   phase timings, including failures/cancellation, and bounded fit breakdowns for
+   rejected cohorts. Unknown older measurements stay absent. No probe/model call
+   or database write is added per phase. Completion wait is still not pure inference.
+2. **Reduce historical planning CPU.** Reuse exact oversized record-packet
+   measurements across compatible historical representations and lazy worker
+   retries. Bound retention, keep all historical algorithms and final accepted
+   contexts unchanged, and benchmark repeated historical policies, not just fresh
+   packing. This saves local encoding only, not mandatory model requests.
+3. **Measure the individual verifier.** Add numeric packet breakdowns distinguishing
+   pinned evidence, other originals, draft and envelope. Measure near-capacity
+    checks before selecting a new packing strategy; a flat inventory already checks
+    every original once, so shared support-unit packing is not automatically useful.
+    The same-input broad-answer fixture still uses eleven requests: changing that
+    requires a separately qualified protocol, not merely a different packer.
+4. **Validated incremental checking (exact-check subset implemented).** Establish an
+   authenticated completed baseline, exact old/new evidence, affected-scope
+   boundaries and broad-guidance/dependency invalidation. Persist change proposals,
+   paid attempts, original lookups and independent boundary-verification receipts.
+   Reuse only checks proven compatible with the exact new frozen draft; never use
+   an AI 'unaffected' assertion as authority. Missing/ambiguous provenance takes
+   the current full-check route. First measure baseline eligibility on a deliberately
+    selected isolated copy. Add transactional migrations, portable/reopen tests,
+    stale edits, interrupted repairs and failure recovery before production dispatch.
+     Start from `src/core/epic-change-impact.ts`, not a second competing impact
+     protocol. Its semantic-impact result remains an untrusted hypothesis, and
+    candidate-only/empty screens are not completed full-review baselines. Measure
+    rejections such as changed scope/global context before assuming broad eligibility.
+5. **Concurrency only after request reduction.** Prototype a cap of two independent
+   checks against one immutable draft, with durable per-attempt reservation,
+   cancellation and ordered result application. Reads, repairs and publication stay
+   sequential. Measure extra calls spent after early rejection and quota behavior
+   before enabling; no automatic provider switch or paid benchmark.
+
+## Qualification
+
+Deterministic tests compare exact tasks/contexts and work counts, verify cache
+bounds and changes invalidation, privacy, cancellation, upgrade retry/reopen and
+unchanged paid receipts. Report local improvements separately from requests saved.
+Use the existing answer-path matrix plus the historical-planning benchmark.
+
+Production latency qualification requires an updated backend/desktop build and
+comparable fresh jobs, including broad inputs and rejected cohorts. Existing paid
+layouts retain their old algorithms. Live provider tests must be explicit and
+bounded; production stores must not be reset or replayed for benchmarking.
+
+The first slice passed the targeted tests, type/desktop build and two focused
+browser checks recorded in the [implementation ledger](discovery-performance.md#implemented-seventh-slice-historical-packet-reuse-and-processing-attribution).
+The next slice implements exact authenticated checks only: the same portable
+synthetic input uses two requests instead of five (three checks reused), with
+identical retained/rejected results. New schedules use a versioned standalone
+check prompt; old paid schedules are unchanged. See the
+[incremental-check ledger](discovery-performance.md#implemented-eighth-slice-exact-completed-check-reuse).
+Production wall time/eligibility, shared saved-answer request reductions,
+semantic-impact skipping and concurrency remain open. Fresh individual broad-answer
+request reduction is measured only in the fixture above. No live probe or production
+restart was run for these request-reduction slices.

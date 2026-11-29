@@ -8,6 +8,7 @@ import { ContextBudgetError } from "../core/context.js";
 import type { EpicPlanningCheckpoint, EpicContextCheckpoint } from "../core/epic-planning-checkpoint.js";
 import type { PlanningActivity, PlanningProgress } from "../core/discovery-diagnostics.js";
 import type { PlanningBlockers } from "../core/discovery-diagnostics.js";
+import { EpicPacketOverflows } from "../core/epic-packet-overflows.js";
 
 // Pure local computation only. No database, credentials, provider or runtime ownership.
 const port = parentPort!;
@@ -20,13 +21,16 @@ const snapshots = new Map<number, Project>();
 const equivalenceSnapshots = new Map<number, Project>();
 const loadedRevisions = new Set<number>();
 const completedEquivalence = new Map<string, boolean>();
+const semanticRejections = new Map<string, boolean>();
 const contentPrefilterRevisions = new Set<number>();
 const unavailableContentRevisions = new Set<number>();
 const cache: NonNullable<EpicPlanningOptions["cache"]> = new Map();
+const recordPacketOverflows = new EpicPacketOverflows();
 let contextPreparations = 0, examinedPackages = 0, checkpoints = 0, reusedGroups = 0, resolvedGroups = 0;
 let reusedContexts = 0, preparedContexts = 0;
 let reusedClosures = 0, closureRenderAttempts = 0;
 let completedEquivalenceChecks = 0, equivalentCompletedPackages = 0;
+const recordStagePacking = { probes: 0, detailedRecords: 0, detailedCharacters: 0, oversizedProbes: 0, reusedOversizedProbes: 0 };
 let blockerSummary: PlanningBlockers = { contextLimit: 0, stagedTarget: 0, stagedSeed: 0, stageLimit: 0,
   savedBlocker: 0, attemptLimit: 0, unknown: 0, largestCharacters: null, smallestBudget: null };
 let activity: PlanningActivity = "catalog", lastActivity = performance.now();
@@ -44,7 +48,7 @@ const progress = (next: PlanningProgress["phase"]) => {
   port.postMessage({ type: "progress", value: { format: 1, phase, examinedPackages, contextPreparations,
     checkpoints: ++checkpoints, revisionsLoaded: loadedRevisions.size, reusedGroups, resolvedGroups,
     reusedContexts, preparedContexts, examinedStates, activity, activityMs, reusedClosures, closureRenderAttempts, blockerSummary,
-    completedEquivalenceChecks, equivalentCompletedPackages,
+    completedEquivalenceChecks, equivalentCompletedPackages, ...(!input.resumeJob ? { recordStagePacking } : {}),
     memory: { heapUsedBytes: memory.used_heap_size, heapPeakBytes, heapLimitBytes: memory.heap_size_limit }, continuation: input.continuation } });
 };
 class MissingRevision extends Error { constructor(readonly revision: number, readonly scope?: "equivalence" | "content") { super("Historical revision required."); } }
@@ -61,7 +65,7 @@ function run() {
       const snapshot = snapshots.get(revision);
       if (!snapshot) throw new MissingRevision(revision);
       return snapshot;
-    }, { firstPending: true, cache, completedEquivalence, contentPrefilterRevisions, resolved: input.resolved, contexts: input.contexts,
+    }, { firstPending: true, cache, recordPacketOverflows, completedEquivalence, semanticRejections, contentPrefilterRevisions, resolved: input.resolved, contexts: input.contexts,
       skippedPackageIDs: input.skippedPackageIDs, revisitReview: input.revisitReview, targetFirst: input.targetFirst,
       readEquivalenceRevision: revision => {
         if (revision === input.project.revision) return input.project;
@@ -71,7 +75,11 @@ function run() {
       },
       readContentRevision: revision => {
         if (unavailableContentRevisions.has(revision)) return undefined;
-        const source = equivalenceSnapshots.get(revision);
+        const source = equivalenceSnapshots.get(revision) ?? snapshots.get(revision);
+        // Negative-proof eviction must not cycle lazy retries through already
+        // evicted snapshots. Speculation reads a revision at most once; exact
+        // equivalence validation may still request it through its own path.
+        if (!source && loadedRevisions.has(revision)) return undefined;
         if (!source) throw new MissingRevision(revision, "content");
         return source;
       },
@@ -92,6 +100,12 @@ function run() {
         if (examined >= examinedPackages) { examinedPackages = examined; examinedStates = states; blockerSummary = blockers; }
         progress("package");
       },
+      onStageProbe: value => {
+        recordStagePacking.probes++; recordStagePacking.detailedRecords += value.records;
+        recordStagePacking.detailedCharacters += value.characters;
+        if (value.oversized) recordStagePacking.oversizedProbes++;
+      },
+      onStageReuse: () => { recordStagePacking.reusedOversizedProbes++; },
       onPrepare: () => { contextPreparations++; progress("context"); } });
     examinedPackages = Math.max(examinedPackages, result.report.total);
     progress("ready"); port.postMessage({ type: "result", value: result });

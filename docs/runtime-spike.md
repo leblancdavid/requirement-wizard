@@ -1,5 +1,141 @@
 # OpenCode runtime spike
 
+2026-11-28 latest: the approved two-request Terra/Fast end-to-end pair passed.
+Owned HTTP generation took 2.11 s; embedded SDK took 4.47 s. Both wire receipts
+show priority/medium and identical model-input hashes. Exact SDK completed-result
+recovery after inference-disabled reopen passed with zero extra calls.
+Different subscription routes/transports and one SDK-first synthetic pair prevent
+embedding-only or production speed conclusions; startup timing boundaries also
+differ. Normal routing is unchanged. See
+[latest live evidence and remaining limits](embedded-helper-discovery.md#live-end-to-end-pair-passed-2026-11-28).
+Subsequent older entries describe earlier attempts, not the latest gate status.
+
+2026-11-28 follow-up fix: native message cursors are terminal-page anchors, not
+has-more flags. Bounded setup-history validation now follows them correctly and
+is exercised in preparation as well as before dispatch. Terminal discovery
+rejections join owned-process cleanup, avoiding the close/exit race. All 83 helper
+tests, real zero-inference preflight and failed-session recovery/clean shutdown
+checks passed. No model calls or new live latency qualification. See
+[fix details](embedded-helper-discovery.md#dispatch-cursor-and-terminal-cleanup-fixes-2026-11-28).
+
+2026-11-28 end-to-end follow-up: user-approved different-route preflight passed.
+SDK generation then failed before its durable paid-dispatch claim; bounded
+session inspection found switch records only, no prompt. HTTP was not submitted.
+Read-only recovery rejected the session; shutdown also surfaced a stopped-helper
+rejection. No retries, valid live output or comparison timings. See
+[current attempt](embedded-helper-discovery.md#approved-end-to-end-attempt-sdk-dispatch-blocked-2026-11-28).
+
+2026-11-28 comparison redo: a proper local plugin package plus canonical refresh
+in the disposable test repository attests the HTTP guard active. The subsequent
+provider check exposes the installed connection's **Codex/WebSocket** route,
+different from the SDK profile's **token-sharing API/HTTP** route. The harness
+stops before either model submission; both approved calls remain unused. No
+credential/account/route fallback or normal project routing change was made.
+See [current redo findings](embedded-helper-discovery.md#comparison-redo-guard-active-subscription-routes-differ-2026-11-28).
+
+2026-11-28 SDK upgrade follow-up: the isolated helper now pins **SDK 2.4.2**,
+retains Node 26.4.0, and fences older native-store readers before admitting an
+upgrade. A real old metadata session and the existing signed-in connection survive
+reopen. Initial provider admission fixes the empty discovery catalog; Terra 6.1
+Fast is now listed. The root HTTP client remains 2.1.4. The comparison still stops
+at unverified HTTP custom-guard activation, **before either prompt**. No latency or
+live inference/recovery conclusion is available. See [current evidence](embedded-helper-discovery.md#sdk-242-upgrade-and-comparison-attempt-2026-11-28).
+
+2026-11-28 live-comparison preflight: the currently resolved owned CLI reports
+**2.4.2**, while the embedded helper remains pinned to SDK **2.1.4** and the root
+HTTP client remains pinned to **2.1.4**. Metadata catalogs worked, but this does
+not qualify general 2.4.2 adapter compatibility. HTTP lists Terra 6.1 Fast; the
+SDK's fixed ChatGPT model whitelist excludes it. The approved two-call comparison
+was stopped **before inference (zero calls used)**, without fallback, alias or
+credential copying. See [preflight evidence and next prerequisite](embedded-helper-discovery.md#approved-terrafast-comparison-preflight-2026-11-28).
+
+2026-11-28 follow-up: explicit queue actions can retain bounded owned discovery
+processes across planning gaps while still creating fresh sessions per request.
+The [separate embedded SDK discovery pilot](embedded-helper-discovery.md) is
+developer-only and not an application route; live inference/recovery/latency
+remain unqualified. See that document for checks actually run.
+
+## Standalone epic check contract (2026-11-28)
+
+Fresh dense epic schedules persist `exact-epic-check-v1`, reconstructed into the
+transient `ContextPack.epicExactCheck` marker for validation requests. Its standalone
+JSON-only prompt depends on the complete supplied packet/draft, not generic discovery
+question budgets or refinement candidates. It rejects research, scan and question-help
+profiles; normal owned runtime/provider/permissions/cancellation paths are unchanged.
+Historical schedules retain their previous prompt; no paid checks are relabelled.
+Deterministic tests verify prompt independence and exact reuse; this prompt has not
+been qualified by live inference. See [scope and migration](discovery-performance.md#implemented-eighth-slice-exact-completed-check-reuse).
+
+## Numeric request-phase timings (2026-11-28)
+
+Measured discovery adapter attempts now collect fixed-name numeric runtime phase
+durations, including failures/cancellation: startup/health admission, catalog,
+capacity metadata, session creation, lazy subscription creation, agent/model and
+permissions operations, prompt submission, completion wait, saved reply reads and
+cleanup. They use the same pinned V2 client calls, signals, ownership and one-GET
+post-wait reset recovery; no extra probe, request, credential read or retry is added.
+One async-local dictionary per attempt isolates overlapping requests and is saved
+through the existing metrics checkpoint. Earlier/direct uninstrumented work stays
+unknown. The completion wait includes server/provider/tools, not pure inference;
+event subscription creation does not measure actual stream connection establishment.
+
+This is attribution, not a fix for provider latency or transport reset causation.
+SQLite 98 fences optional local diagnostics; portable evidence and paid work remain
+unchanged. See [migration](migrations.md#processing-attribution-and-historical-packet-reuse-sqlite-97--98-portable-unchanged)
+and [processing plan](processing-improvement-plan.md).
+
+## Post-wait saved-reply reset recovery (2026-11-28)
+
+The user subsequently reported `operation: saved reply read; transport: ECONNRESET;
+owned server: running`. This locates the failure after prompt submission and the
+completion wait, during message-history retrieval. It does not prove successful
+model output (the saved terminal marker still needs validation), server health or
+the underlying cause of the socket reset.
+
+The queued-prompt adapter now permits **one additional message GET across the
+entire post-wait pagination traversal**, only for native Transport errors with a
+nested `ECONNRESET` or `UND_ERR_SOCKET` code. It repeats the identical session/cursor
+lookup without replaying successful pages. No prompt, wait, session mutation,
+provider switch, process replacement or inference is repeated. The caller's signal
+and deadline remain authoritative; cancellation is checked before reads and before
+accepting each returned page. Other errors and a second reset stop normally.
+General message reads and explicit completed-session recovery are unchanged.
+
+Exact queued-prompt text/identity, selected model, completion marker, intervening
+input and tool checks still gate acceptance. This can retain an already generated
+reply through a transient read reset; it does not recover earlier failed attempts
+automatically. Existing stored work/allowances are unchanged.
+
+Verification: type check and 56 targeted runtime/UI-message tests passed. Real HTTP
+fixtures recover first/later-page socket drops without repeating model work;
+deterministic cases cover persistent resets, cancellation, malformed/wrong replies,
+non-retryable errors and a 202-read traversal that permits only one extra GET.
+No live inference or user-data write was performed; live recovery and socket-reset
+causation remain unqualified. See [compatibility](migrations.md#post-wait-saved-reply-reset-recovery-2026-11-28).
+
+## Repeated discovery transport failure diagnostics (2026-11-26)
+
+User-supplied discovery diagnostics show two interrupted runs of the same retained
+individual submission schedule. The latest run returned three additional replies
+before failing on read step 12 after about 7.6 seconds; 12 stage receipts were saved.
+The exported log contains only the generic transport message, not the native cause.
+This does not establish a request timeout, provider rejection or owned-process crash.
+Read-only local log/event inspection did not identify the underlying failure.
+
+New transport errors distinguish agent/model selection, permissions read/update,
+prompt submission, completion wait and saved-reply read. Only allowlisted nested
+transport codes and the owned process's observed state/exit code enter the saved
+diagnostic; raw error prose, URLs, headers, stderr and prompts are not forwarded.
+The observation is taken before failed-runtime cleanup, not after an intentional
+shutdown. Unknown codes stay absent. Cancellation keeps the caller's original reason.
+No prompt/read retries, provider switches or shared-service restarts were added.
+
+Deterministic HTTP fixtures interrupt all seven operations and check one dispatch
+per failing operation, no replayed prompt, preserved cancellation and secret-safe
+diagnostics. These checks do not reproduce or fix the live failure. The next explicit
+continuation in an updated app is needed to capture its exact failing operation/code.
+See [compatibility](migrations.md#discovery-transport-operation-diagnostics-2026-11-26).
+
 ## Desktop startup crash report and build isolation (2026-11-24)
 
 The user reported OpenCode desktop stalling/eventually crashing when running

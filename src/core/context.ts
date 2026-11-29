@@ -3,6 +3,11 @@ import { organizationRecords } from "./epics.js";
 import type { GapReport } from "./gap-types.js";
 
 export type ContextPack = { data: unknown; manifest: NonNullable<Job["context"]>; gapReport?: GapReport;
+  /** Reconstructed from a saved staged policy, never evidence or UI authority. */
+  epicExactCheck?: "exact-epic-check-v1";
+  /** Numeric pre-encoding attribution only; never model-visible or a freshness input. */
+  submissionPacket?: { pinnedRecords: number; pinnedRawCharacters: number; otherRecords: number; otherRawCharacters: number;
+    draftRawCharacters: number; envelopeRawCharacters: number };
   /** Transient protocol correction only; never evidence, a receipt or a new allowance. */
   submissionLookupCorrection?: { unknown: number; duplicate: number; alreadyLoaded: number };
   answerGroupResponseCharacters?: number;

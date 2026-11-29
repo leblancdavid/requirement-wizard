@@ -29,11 +29,61 @@ helper diagnostics remain collapsed unless you open them.
 
 ## Project status
 
+Fresh question-batch discovery now samples up to three evidence frontiers before
+full mandatory verification and reports target shortfalls explicitly. Portable-save
+publication releases discarded private history before building snapshot deltas;
+exact negative CPU proofs survive appended planning history. Existing paid schedules
+are preserved. These are not yet production speed/OOM-resolution guarantees, and
+saved-answer request reduction remains unfinished. See the
+[latest changes and tradeoffs](docs/discovery-performance.md#implemented-ninth-slice-save-lifetimes-and-bounded-discovery-frontiers).
+
+Processing diagnostics now distinguish runtime setup/read overhead from completion
+wait and explain rejected shared-answer packet sizes. A repeated-history benchmark
+reuses 24 oversized packet measurements, rendering 32.2% fewer detailed record-array
+characters with identical tasks/contexts. This is a local work reduction, **not fewer
+AI requests or qualified production latency**. See the
+[implementation plan](docs/processing-improvement-plan.md) and
+[measured results](docs/discovery-performance.md#implemented-seventh-slice-historical-packet-reuse-and-processing-attribution).
+
+Fresh dense discovery now avoids repeatedly encoding oversized prefixes of the
+whole remaining inventory. A four-blocker fixture processed 72.3% fewer detailed
+record-array characters with identical blockers and no model calls; fitting cases
+kept eight pages. This is not a production latency claim. Paid layouts stay unchanged.
+See [local planning measurements](docs/discovery-performance.md#implemented-sixth-slice-bounded-prefix-discovery-packing).
+
+Fresh requirement change requests can now use one exact target/support proposal
+before full frozen-draft verification. A same-input deterministic comparison used
+6 requests instead of 11; scoped-answer request counts stayed unchanged despite
+less local planning. Run `npm run benchmark:answer-paths` for the repeatable matrix.
+Paid work stays unchanged; production latency is not yet qualified. See
+[performance evidence](docs/discovery-performance.md#implemented-fifth-slice-individual-path-benchmark-and-target-first-reviews).
+
+Discovery planning now avoids rebuilding historical staged layouts when their
+original fingerprint proves incompatible inputs, and reuses semantic calculations
+across packing policies. Large root/child fixtures avoided 26 historical context
+preparations with identical next tasks. Paid schedules and completed equivalence
+checks stay intact; production latency remains unqualified. See
+[performance findings](docs/discovery-performance.md#implemented-fourth-slice-negative-staged-semantic-proofs).
+
 Growing requirements can now receive **reviewable split proposals** through Continue
 specification or Improve requirements. Exact evidence checks precede publication;
 approval preserves the original and creates independently testable children together.
 Existing feature-organization checks can separately propose new epics. See
 [requirement decomposition](docs/browser-workspace.md#automatic-requirement-decomposition-2026-11-24).
+
+Fresh answer groups now check requirements together with their complete original
+support, avoiding separate checks of support already explicitly covered there.
+One portable fixture used 17 actual adapter requests versus 22 for the retained
+legacy schedule; a 502-original core fixture reduced checks from 13 to 6. Existing
+paid groups stay unchanged. Action-local sizing reuse also reduces duplicate local
+work; production latency/quality remain unqualified. See
+[performance findings and next work](docs/discovery-performance.md).
+
+Fresh-group cost routing now measures verification separately, including the
+ordinary/Play draft reserve and individual staged checks. A same-project fixture
+chose two individual answer-processing requests instead of five shared requests.
+Unknown headroom stays explicit, and started work is never regrouped. See
+[forecast scope and limits](docs/discovery-performance.md#implemented-third-slice-check-phase-cost-forecasts).
 
 An opt-in [lossless database compaction tool](docs/storage-optimization.md) stores
 historical records once and reconstructs exact revisions. `npm run db:compact --

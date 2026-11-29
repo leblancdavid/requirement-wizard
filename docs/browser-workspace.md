@@ -1,5 +1,31 @@
 # Browser workspace, epics, and estimated completeness
 
+## Bounded multi-frontier question batches (2026-11-28)
+
+Fresh explicit question batches now sample up to three distinct first/middle/last
+evidence packets before checking the resulting draft against every mandatory
+original. An empty first packet no longer prevents that package's later sampled
+packets from suggesting questions. This can cost up to two additional candidate
+requests per package; neither ten questions nor lower latency is guaranteed.
+Old paid schedules keep their original one-screen/full-review behavior.
+
+At the ten-package safety limit, progress distinguishes the actual pending/target
+counts and new pending questions from successful target completion. No automatic
+extra run or larger allowance is authorized. Failed, stopped or stale work cannot
+publish partially checked candidates. See [compatibility](migrations.md#bounded-candidate-frontiers-sqlite-99--100-conditional-portable-68).
+
+## Exact incremental discovery checks (2026-11-28)
+
+New dense discovery schedules can reuse a completed check only when its original
+evidence, incoming draft, scope, model and versioned check contract match exactly.
+Progress explicitly reports the reused check and no model request/allowance is
+spent for it. Changed packets still require checking; existing charged steps and
+old paid schedules keep their original attempts/prompts. Stop and stale-edit checks
+remain active during off-thread baseline authentication and before publication.
+This is not a completeness estimate or semantic 'unaffected' shortcut. Current
+legacy baselines cannot be relabelled just to save calls. See
+[measured results and limits](discovery-performance.md#implemented-eighth-slice-exact-completed-check-reuse).
+
 ## Conflict explanation omits the requirement ID (2026-11-24)
 
 An exact single-target saved review can now show **A saved answer needs your
@@ -186,7 +212,63 @@ afterward; a saved account can remain connected while its helper is stopped. Mer
 opening Settings never launches it or reads credentials. Existing project AI choices
 and coding routes are unchanged. See [setup, storage, lifecycle and limits](embedded-helper-auth.md#app-controls-2026-11-24).
 
+## Bounded local discovery preparation (2026-11-25)
+
+Fresh dense discovery now grows page-sized evidence prefixes instead of repeatedly
+encoding half the entire remaining project. A reproduced four-package blocked case
+processed 72.3% fewer detailed record-array characters during dense packing, while
+retaining the identical four blockers and making no model call. Fitting fixtures
+kept all eight pages. This is local work-count evidence, not a production latency
+guarantee or permission to omit checks.
+
+Diagnostics now distinguish render count from detailed evidence volume processed.
+Existing paid schedules keep their original grouping algorithm, receipts and spent
+attempts after restart/clone. Stop and the two-minute parent-owned preparation bound
+are unchanged; new schedules still stop at sixteen exact batches when necessary.
+See [measurements and remaining limits](discovery-performance.md#implemented-sixth-slice-bounded-prefix-discovery-packing).
+
+## Saved-answer collection reduction (2026-11-28)
+
+New large individual saved-answer tasks can now start one draft from your exact
+answer, question and available target support, rather than revising that draft
+once per evidence batch. Missing original bodies must still be requested before
+use, and every mandatory original must check the complete frozen draft before
+anything publishes. Broad answers do not acquire scoped permission; unresolved
+human conflicts still stop for review. Existing paid tasks continue their original
+schedules without repeating completed calls.
+
+A same-input deterministic fixture uses six requests instead of eleven, with all
+five verification checks retained. This is not yet a production speed measurement;
+lookups and conflicts can consume more requests. No UI setting or larger call
+allowance is needed. See [measurement and upgrade behavior](discovery-performance.md#saved-answer-collection-reduction-sqlite-101-2026-11-28).
+
+## Individual processing benchmark and targeted reviews (2026-11-25)
+
+Fresh requirement change requests can now propose once from the exact reviewed
+requirement and all original support, then check the frozen draft against every
+mandatory evidence batch. Unrelated actions are rejected before verification;
+reviews do not grant broader authority or automatic approval. Existing paid reviews
+keep their old schedules. Broad answers remain broad, not retrospectively scoped.
+
+Fresh scoped-answer planning also avoids preparing unused read layouts. Metadata
+diagnostics distinguish proposal fallback reasons, retained work and actual
+read/check requests so local preparation gains cannot be mistaken for fewer model
+calls. A same-input deterministic review comparison used 6 requests instead of 11;
+scoped-answer request counts were unchanged. Production latency remains unqualified.
+See [benchmark, results and limits](discovery-performance.md#implemented-fifth-slice-individual-path-benchmark-and-target-first-reviews).
+
+Restart the backend/rebuild the desktop to load the new routing. No data reset,
+repeat assessment, automatic model call or paid-work restart is required.
+
 ## Support-unit answer verification (2026-11-25)
+
+Fresh-group routing now also compares check-phase forecasts rather than treating
+another full-reserve read as a verification proxy. It accounts for the existing
+ordinary/Play draft allowance and individual staged verification; unknown reserve
+fit is disclosed, not a reason to block a fitting manual group. In a same-project
+fixture automatic routing used two individual answer calls versus five explicitly
+shared calls, producing the same target drafts. Started work is not repriced or
+regrouped. See [cost forecast design and limitations](discovery-performance.md#implemented-third-slice-check-phase-cost-forecasts).
 
 New shared answer groups check each requirement beside its complete original
 question/answer/source support. Covered non-pinned support originals are explicitly
@@ -5374,3 +5456,13 @@ browser preferences, and preservation of newer preference values. Existing
 Playwright installations can be reused by setting `PLAYWRIGHT_BROWSERS_PATH` to
 their installation directory.
 Routine checks: `npm run check`, `npm test`, `npm run build:ui`, `git diff --check`.
+## Processing performance diagnostics (2026-11-28)
+
+Updated backend diagnostics distinguish runtime setup, completion wait and saved
+reply reads per measured adapter attempt. Individual read/check packets expose raw
+pinned/background/draft/envelope sizes, and rejected shared cohorts expose numeric
+packet/reserve/original-support breakdowns. Older work stays unknown rather than
+receiving fabricated measurements. No new model calls, retries or grants are added.
+Historical packet reuse reduces repeated local encoding; it does not skip AI checks.
+See [delivery plan](processing-improvement-plan.md) and
+[measured scope](discovery-performance.md#implemented-seventh-slice-historical-packet-reuse-and-processing-attribution).

@@ -30,7 +30,7 @@ import { definitionMixedReviewMarkerSchema } from "../core/definition-mixed-revi
 import { definitionMixedSavedReviewBytes } from "../core/definition-mixed-publication.js";
 import { readMixedSavedReview, readMixedPublication } from "./definition-mixed-publication.js";
 import { reportStartup, type StartupProgress } from "../core/startup.js";
-import { epicStagesSchema, epicCollectionBaselineSchema, epicVerificationSchema } from "../core/gap-retrieval.js";
+import { epicStagesSchema, epicCollectionBaselineSchema, epicVerificationSchema, epicCheckPolicySchema, epicReusedCheckSchema } from "../core/gap-retrieval.js";
 import { epicReviewSchema } from "../core/epic-review-types.js";
 import { answerCohortSearchSchema } from "../core/answer-integration-diagnostics.js";
 import { databaseSchemaVersion } from "./schema-version.js";
@@ -483,6 +483,37 @@ const migrations = [{ version: 2, name: "execution-schema-and-assessment-identit
       WHERE json_type(payload, '$.context.refinementTarget') = 'object';
     CREATE INDEX IF NOT EXISTS jobs_refinement_pair ON jobs (project_id, json_extract(payload, '$.context.refinementPair.requirementIDs'))
       WHERE json_type(payload, '$.context.refinementPair') = 'object'`);
+} }, { version: 94, name: "support-unit-shared-verification", apply() {
+  // Reader fence only. Existing groups keep their original packing policy,
+  // exact layouts, receipts and charged usage; startup never adopts the new policy.
+} }, { version: 95, name: "draft-headroom-answer-cost-forecasts", apply() {
+  // Diagnostic reader fence only; old forecasts, groups, paid work and inputs
+  // remain unchanged. Repricing applies only to explicitly submitted fresh work.
+} }, { version: 96, name: "target-first-requirement-reviews-and-diagnostics", apply() {
+  // Reader fence for the explicit review-proposal policy and local diagnostics.
+  // Existing layouts/keys stay supported; never repack paid work on startup.
+} }, { version: 97, name: "bounded-prefix-discovery-packing", apply() {
+  // Reader fence only. Historical grouping markers and paid layouts retain their
+  // original algorithms; only fresh target-first schedules select bounded growth.
+} }, { version: 98, name: "processing-runtime-and-fit-diagnostics", apply() {
+  // Reader fence for optional numeric local diagnostics only. No job, receipt,
+  // schedule, attempt, assessment or portable evidence is rewritten.
+} }, { version: 99, name: "exact-completed-epic-check-reuse", apply(db: Database.Database) {
+  // Partial metadata index only; no saved work or assessment is rewritten.
+  db.exec(`CREATE INDEX IF NOT EXISTS jobs_epic_check_sources ON jobs
+    (project_id, json_extract(payload, '$.context.epicReview.packageID'), json_extract(payload, '$.expectedRevision') DESC)
+    WHERE json_extract(payload, '$.status') = 'completed'
+      AND json_extract(payload, '$.retrievalWork.epicStages.checkPolicy') = 'exact-epic-check-v1'
+      AND json_extract(payload, '$.retrievalWork.epicStages.phase') = 'complete'
+      AND json_type(payload, '$.retrievalWork.final') = 'object'
+      AND json_type(payload, '$.retrievalWork.epicStages.discoveryPolicy') IS NULL
+      AND json_type(payload, '$.retrievalWork.epicStages.collectionBaseline') IS NULL`);
+} }, { version: 100, name: "bounded-multi-frontier-candidate-schedules", apply() {
+  // Reader fence only: fresh schedules opt in; every historical paid plan,
+  // attempt, check, assessment and original input remains byte-identical.
+} }, { version: 101, name: "saved-answer-first-proposals", apply() {
+  // Reader fence only. New individual answer work may draft once before full
+  // frozen verification. Never rewrite old paid layouts, receipts or attempts.
 } }];
 
 /** Ordered, synchronous, transactional startup upgrades; never performs model calls
@@ -540,10 +571,21 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       json_type(payload, '$.retrievalWork.epicStages.proposalPolicy') AS hasPolicy,
       CASE WHEN length(CAST(json_extract(payload, '$.retrievalWork.epicStages.verification') AS BLOB)) <= 4194304
       THEN json_extract(payload, '$.retrievalWork.epicStages.verification') END AS verification,
-      json_type(payload, '$.retrievalWork.epicStages.verification') AS hasVerification FROM jobs
+      json_type(payload, '$.retrievalWork.epicStages.verification') AS hasVerification,
+      json_extract(payload, '$.retrievalWork.epicStages.checkPolicy') AS checkPolicy,
+      json_type(payload, '$.retrievalWork.epicStages.checkPolicy') AS hasCheckPolicy,
+      CASE WHEN json_type(payload, '$.retrievalWork.epicStages.checkPolicy') IS NOT NULL
+        THEN substr((SELECT json_group_array(json_extract(r.value, '$.reusedFrom'))
+          FROM json_each(payload, '$.retrievalWork.epicStages.receipts') r WHERE json_type(r.value, '$.reusedFrom') IS NOT NULL), 1, 16385)
+        ELSE '[]' END AS checkReuse FROM jobs
       WHERE json_type(payload, '$.retrievalWork.epicStages.proposalPolicy') IS NOT NULL
-        OR json_type(payload, '$.retrievalWork.epicStages.verification') IS NOT NULL`).iterate() as Iterable<{ policy: unknown; hasPolicy: string | null; verification: string | null; hasVerification: string | null }>) {
+        OR json_type(payload, '$.retrievalWork.epicStages.verification') IS NOT NULL
+        OR json_type(payload, '$.retrievalWork.epicStages.checkPolicy') IS NOT NULL`).iterate() as Iterable<{ policy: unknown; hasPolicy: string | null; verification: string | null; hasVerification: string | null; checkPolicy: unknown; hasCheckPolicy: string | null; checkReuse: string }>) {
       if (row.hasPolicy) z.literal("independent-frontier-v1").parse(row.policy);
+      if (row.hasCheckPolicy) epicCheckPolicySchema.parse(row.checkPolicy);
+      if (row.checkReuse.length > 16384) throw new Error("Unsupported or oversized exact check provenance. Saved work was not overwritten.");
+      const reused = z.array(epicReusedCheckSchema).max(16).parse(JSON.parse(row.checkReuse));
+      if (new Set(reused.map(r => r.sourceJobID)).size > 1) throw new Error("Exact checks must retain one authenticated baseline.");
       if (row.hasVerification) {
         if (!row.verification) throw new Error("Unsupported frozen discovery verification. Saved work was not overwritten.");
         epicVerificationSchema.parse(JSON.parse(row.verification));
@@ -571,7 +613,7 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       if (!row.proposal) throw new Error("Unsupported or oversized scoped group proposal schedule. Nothing was overwritten.");
       answerGroupWorkSchema.shape.proposalRead.unwrap().parse(JSON.parse(row.proposal));
     }
-    for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.discoveryMetrics.answerIntegration.cohortSearch') AS BLOB)) <= 4096
+    for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.discoveryMetrics.answerIntegration.cohortSearch') AS BLOB)) <= 16384
       THEN json_extract(payload, '$.discoveryMetrics.answerIntegration.cohortSearch') END AS search FROM jobs
       WHERE instr(payload, '"cohortSearch"') > 0 AND json_type(payload, '$.discoveryMetrics.answerIntegration.cohortSearch') IS NOT NULL`).iterate() as Iterable<{ search: string | null }>) {
       if (!row.search) throw new Error("Unsupported or oversized answer cohort diagnostic. Nothing was overwritten.");
@@ -646,7 +688,8 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       THEN json_extract(payload, '$.retrievalWork.epicStages') END AS work FROM jobs
       WHERE json_type(payload, '$.retrievalWork.epicStages.completionPolicy') IS NOT NULL
         OR json_type(payload, '$.retrievalWork.epicStages.emptyCompletion') IS NOT NULL
-        OR json_type(payload, '$.retrievalWork.epicStages.linkedEvidence') IS NOT NULL
+         OR json_type(payload, '$.retrievalWork.epicStages.linkedEvidence') IS NOT NULL
+         OR json_type(payload, '$.retrievalWork.epicStages.discoveryPolicy') IS NOT NULL
         OR json_type(payload, '$.retrievalWork.epicStages.citationCorrections') IS NOT NULL`).iterate() as Iterable<{ work: string | null }>) {
       if (!row.work) throw new Error("Unsupported empty-proposal checkpoint. Saved work was not overwritten.");
       epicStagesSchema.parse(JSON.parse(row.work));

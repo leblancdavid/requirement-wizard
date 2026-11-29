@@ -8,6 +8,8 @@ import { emptyEpicDraft, epicStageContext, epicDraftLimit } from "./epic-stage-c
 import { linkedEvidenceStageBase } from "./epic-linked-evidence.js";
 import { replayEpicCollectionBaseline, type EpicCollectionSource } from "./epic-collection-baseline.js";
 import { epicCheckBatches, epicReadBatches, epicTotalStages, epicVerificationContexts } from "./epic-verification.js";
+import { prepareExactEpicChecks, validateExactEpicCheck } from "./epic-change-impact.js";
+import { epicDiscoveryBatch } from "./epic-candidate-frontiers.js";
 export { emptyEpicDraft, epicStageContext } from "./epic-stage-context.js";
 
 const key = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -92,6 +94,7 @@ export function validateEpicStages(project: Project, review: EpicReview, work: E
   const reused = work.collectionBaseline?.reads ?? 0;
   const checks = epicVerificationContexts(project, contexts, work);
   let frozenChecked = false;
+  const checkSources = new Map<string, ReturnType<typeof prepareExactEpicChecks>>();
   const validateFrozen = () => {
     if (work.verification && !frozenChecked) {
       if (key(draft) !== key(work.verification.draft)) throw new Error("Discovery verification draft differs from its completed original read history.");
@@ -101,7 +104,17 @@ export function validateEpicStages(project: Project, review: EpicReview, work: E
   if (counts) Object.assign(counts, { draftedQuestions: draft.questions.length, draftedRequirements: draft.requirements.length, removedQuestions: 0, removedRequirements: 0 });
   for (const [index, receipt] of work.receipts.entries()) {
     if (receipt.phase === "validate") validateFrozen();
-    const base = linkedEvidenceStageBase(project, work, (receipt.phase === "discover" ? contexts : checks)[receipt.batch]!, index, draft);
+    const base = linkedEvidenceStageBase(project, work, receipt.phase === "discover"
+      ? contexts[epicDiscoveryBatch(work, receipt.batch)]! : checks[receipt.batch]!, index, draft);
+    if (receipt.reusedFrom) {
+      if (!readSource || !work.checkPolicy) throw new Error("Reused verification requires its original paid job and revision.");
+      const id = receipt.reusedFrom.sourceJobID;
+      if (!checkSources.has(id)) {
+        const source = readSource(id);
+        checkSources.set(id, prepareExactEpicChecks(source.project, project, source.job, review));
+      }
+      validateExactEpicCheck(epicStageContext(base, { ...work, phase: "validate", nextBatch: receipt.batch, candidates: draft }), receipt, checkSources.get(id)!);
+    }
     validateCitationCorrections(project, work, base, index, draft);
     if (receipt.evidenceKey !== retrievalEvidenceBasis(base).key) throw new Error("Staged receipt evidence does not match its exact batch.");
     const before = draft;
@@ -122,7 +135,8 @@ export function validateEpicStages(project: Project, review: EpicReview, work: E
   if (work.phase !== "discover") validateFrozen();
   if (key(draft) !== key(work.candidates)) throw new Error("Staged draft differs from its saved exact response history.");
   if (work.phase !== "complete") {
-    const base = linkedEvidenceStageBase(project, work, (work.phase === "discover" ? contexts : checks)[work.nextBatch]!, work.receipts.length, draft);
+    const base = linkedEvidenceStageBase(project, work, work.phase === "discover"
+      ? contexts[epicDiscoveryBatch(work, work.nextBatch)]! : checks[work.nextBatch]!, work.receipts.length, draft);
     validateCitationCorrections(project, work, base, work.receipts.length, draft);
   }
   return draft;

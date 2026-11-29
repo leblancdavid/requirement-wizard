@@ -6,6 +6,8 @@ import {ProjectStore} from "../storage/store.js";
 import {assertJointInputAdmission,needsJointInputAdmission,JointInputCapacityError} from "./input-capacity.js";
 import {OpenCodeDiscovery,discoveryPrompt} from "./discovery.js";
 import {ConnectedDiscovery} from "../providers/discovery.js";
+import { captureRuntimeTimings } from "./timings.js";
+import type { RuntimeTimings } from "../core/runtime-timings.js";
 
 const selected={providerID:"openai",modelID:"fixture"};
 const model={providerID:"openai",id:"fixture",modelID:"fixture",enabled:true,limit:{context:628000,input:500000,output:128000}};
@@ -72,8 +74,13 @@ for(const phase of ["read","check","group-check","repair"] as const)for(const ac
   event:{subscribe:async()=>({stream:(async function*(){})()})}
  }}) as never;
  const adapter=new OpenCodeDiscovery("fixture",bootstrap),options={context:f.context,signal:AbortSignal.timeout(5000),research:false,onSession:()=>{},onTelemetry:()=>{},onResearch:()=>{},onProgress:()=>{}};
- if(accepted){assert.deepEqual(await adapter.analyze(f.project,options),{});assert.deepEqual(calls,["capacity","create","prompt","close"]);}
- else{await assert.rejects(adapter.analyze(f.project,options),JointInputCapacityError);assert.deepEqual(calls,["capacity","close"]);}
+  let timings: RuntimeTimings | undefined;
+  const run = () => captureRuntimeTimings(() => adapter.analyze(f.project, options), value => { timings = value; });
+  if(accepted){assert.deepEqual(await run(),{});assert.deepEqual(calls,["capacity","create","prompt","close"]);}
+  else{await assert.rejects(run(),JointInputCapacityError);assert.deepEqual(calls,["capacity","close"]);}
+  assert.deepEqual(Object.keys(timings!).sort(), (accepted
+    ? ["startup", "catalog", "capacity", "sessionCreate", "progressConnect", "cleanup"] : ["startup", "catalog", "capacity", "cleanup"]).sort());
+  assert.ok(Object.values(timings!).every(ms => Number.isFinite(ms) && ms >= 0));
 });
 test("direct large requests reject before account/credential access and cannot fall back to OpenCode",()=>{
  const f=fixture();f.project.model.connectionID="direct";
@@ -112,7 +119,7 @@ test("reused owned servers still admit every large request, create fresh denied 
 
 for (const where of ["catalog", "prompt"] as const) test(`owned discovery transport failure at ${where} never replays a prompt; only catalog metadata can reconnect once`, async () => {
  const f=fixture(); let starts=0,closes=0,prompts=0;
- const bootstrap=async()=>{const number=++starts;return {directory:"fixture",close:async()=>{closes++;},client:{
+  const bootstrap=async()=>{const number=++starts;let closed=false;return {directory:"fixture",processStatus:()=>({state:closed?"closing":"running",exitCode:null}),close:async()=>{closed=true;closes++;},client:{
   provider:{list:async()=>{if(number===1&&where==="catalog")throw new ClientError("Transport",{detail:"fetch failed"});return {data:{connected:["openai"],all:[{id:"openai",models:{fixture:{name:"Fixture"}}}]}};}},
   native:{server:{info:async()=>({})},model:{list:async()=>({data:[model]})}},
   session:{create:async()=>({data:{id:`session-${number}`}}),prompt:async()=>{prompts++;if(number===1)throw new ClientError("Transport",{detail:"fetch failed"});return {data:{info:{providerID:"openai",modelID:"fixture"},parts:[{type:"text",text:"{}"}]}};}},
@@ -124,7 +131,11 @@ for (const where of ["catalog", "prompt"] as const) test(`owned discovery transp
     assert.deepEqual(await adapter.analyze(f.project,options),{});
     assert.equal(starts,2);assert.equal(closes,1);assert.equal(prompts,1,"The failed catalog lookup sent no prompt");
    } else {
-    await assert.rejects(adapter.analyze(f.project,options),/may have been accepted/);
+     await assert.rejects(adapter.analyze(f.project,options),error=>{
+      assert.ok(error instanceof Error);assert.match(error.message,/may have been accepted/);
+      assert.match(error.message,/owned server: running/);assert.doesNotMatch(error.message,/owned server: closing/);
+      return true;
+     });
     assert.equal(starts,1);assert.equal(closes,1);assert.equal(prompts,1);
    }
   assert.deepEqual(await adapter.analyze(f.project,options),{});

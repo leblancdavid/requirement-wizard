@@ -3,6 +3,12 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { validateDesktopDependencies } from "./desktop-package.mjs";
 
+test("URL-loaded owned CPU workers are explicit desktop TypeScript entry points", async () => {
+  const config = JSON.parse(await readFile(new URL("../tsconfig.desktop.json", import.meta.url), "utf8"));
+  for (const worker of ["src/service/epic-planning-worker.ts", "src/service/epic-check-worker.ts", "src/storage/workspace-publication-process.ts"])
+    assert.ok(config.include.includes(worker), `${worker} must be emitted even without a static import`);
+});
+
 test("desktop production graph is standalone, explicitly includes hashes and contains no repository self-link", async () => {
   const manifest = JSON.parse(await readFile(new URL("./desktop/package.json", import.meta.url), "utf8"));
   const lock = JSON.parse(await readFile(new URL("./desktop/package-lock.json", import.meta.url), "utf8"));

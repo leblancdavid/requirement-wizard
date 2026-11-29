@@ -21,12 +21,42 @@ import { ProjectWorkflow } from "./workflow.js";
 import { authorizeAnswerGroupVerification, answerGroupVerificationPreview, adoptAnswerGroupInputCapacity, adoptAnswerGroupRepairPolicy, adoptAnswerGroupUnionPageCapacity, answerGroupPageStepLimit } from "../core/answer-group.js";
 import { startApp } from "../web/server.js";
 import { workflowInputKey } from "../core/workflow.js";
-import { estimateAnswerIntegrationCost } from "../core/answer-integration-cost.js";
+import { estimateAnswerIntegrationCost, withAnswerIntegrationCosts } from "../core/answer-integration-cost.js";
+import { planFreshAnswerGroup, forecastAnswerGroupVerification } from "../core/answer-group.js";
+import { forecastSubmissionVerification, submissionReadSteps } from "../core/submission-stages.js";
+import { answerIntegrationCostSchema } from "../core/answer-integration-diagnostics.js";
 import { answerGroupClarificationPreview, adoptAnswerGroupPlay, answerGroupClarifications, legacyAnswerGroupBatchOverflow } from "../core/answer-group.js";
 import { selectAnswerCohort } from "../core/answer-cohorts.js";
 import { AnswerGroupFitError } from "../core/answer-group.js";
+import { PackingSizes, packingSizeLimits, type PackingSizeStats } from "../core/packing-sizes.js";
 
 const empty = (): Analysis => ({ summary: "Shared answer integration", goals: [], actors: [], assumptions: [], questions: [], requirements: [], retireQuestions: [] });
+
+test("packing measurements bound retained keys, distinguish ordered selections and never cache failures", () => {
+  const sizes = new PackingSizes(); let renders = 0;
+  const size = (key: string) => sizes.measure(key, () => ++renders);
+  assert.equal(size("ordered-a-b"), 1); assert.equal(size("ordered-a-b"), 1);
+  assert.equal(size("ordered-b-a"), 2); assert.equal(renders, 2);
+  for (let i = 0; i <= packingSizeLimits.entries; i++) size(`other-${i}`);
+  const before = renders; size("ordered-a-b"); assert.equal(renders, before + 1, "Evicted entries are measured again");
+  assert.equal(sizes.stats.peakEntries, packingSizeLimits.entries); assert.ok(sizes.stats.evictions > 0);
+  const large = "x".repeat(packingSizeLimits.keyCharacters + 1);
+  const largeBefore = renders; size(large); size(large); assert.equal(renders, largeBefore + 2);
+  for (let i = 0; i < 8; i++) size(`${i}${"x".repeat(100000)}`);
+  assert.ok(sizes.stats.peakKeyCharacters <= packingSizeLimits.keyCharacters);
+  let attempts = 0;
+  for (let i = 0; i < 2; i++) assert.throws(() => sizes.measure("failed", () => { attempts++; throw new Error("Incomplete packet"); }), /Incomplete packet/);
+  assert.equal(attempts, 2);
+  for (const bad of [-1, NaN, Infinity, 0.5]) assert.throws(() => sizes.measure("invalid", () => bad), /safe integer/);
+  assert.equal(sizes.measure("zero", () => 0), 0);
+  assert.equal(sizes.measure("zero", () => { assert.fail("Zero is a valid cached size"); }), 0);
+  assert.equal(sizes.stats.probes, sizes.stats.measuredPackets + sizes.stats.reusedMeasurements);
+  const hot = new PackingSizes(); hot.measure("hot", () => 0);
+  for (let i = 0; i <= packingSizeLimits.entries; i++) {
+    hot.measure(`cold-${i}`, () => i + 1);
+    assert.equal(hot.measure("hot", () => { assert.fail("Recently used measurements must survive LRU eviction"); }), 0);
+  }
+});
 
 test("bounded cohort search tries smaller later pairs, classifies failures and never mixes scoped/broad permissions", () => {
   const store = new ProjectStore(":memory:");
@@ -43,8 +73,11 @@ test("bounded cohort search tries smaller later pairs, classifies failures and n
     assert.equal(selected.search.batchLimit, 1); assert.equal(selected.search.pinnedInput, 1);
     assert.equal(selected.search.selectedAnswers, 2); assert.equal(store.jobs(p.id).filter(j => j.answerGroupWork).length, 0);
     let failures = 0;
-    const exhausted = selectAnswerCohort(p, items, () => { failures++; throw new AnswerGroupFitError(manifest, "evidence-unit"); });
+    const breakdown = { kind: "evidence-unit" as const, budget: 96000, packetCharacters: 80000, draftReserve: 24000,
+      pinnedRecords: 4, pinnedRawCharacters: 1000, unitRecords: 1, unitRawCharacters: 12000, supportRecords: 2, supportRawCharacters: 80000 };
+    const exhausted = selectAnswerCohort(p, items, () => { failures++; throw new AnswerGroupFitError(manifest, "evidence-unit", breakdown); });
     assert.equal(exhausted.items.length, 0); assert.equal(exhausted.search.evidenceUnit, failures); assert.ok(failures <= 16);
+    assert.equal(exhausted.search.fitFailures!.length, failures); assert.deepEqual(exhausted.search.fitFailures![0], breakdown);
     const mixed = items.map((s, i) => i % 2 ? { ...s, answerScope: { format: 1 as const, questionID: (s.input as { questionID: string }).questionID, requirementIDs: ["fixture-only"] } } : s);
     selectAnswerCohort(p, mixed, group => { assert.equal(new Set(group.map(s => !!s.answerScope)).size, 1); return undefined; });
     assert.throws(() => selectAnswerCohort(p, [{ ...items[0]!, jobID: "paid" }, items[1]!]), /Started/);
@@ -62,6 +95,98 @@ test("cohort routing continues after a higher-cost forecast without repricing pa
       sharedVerificationProxyRequests: 1, individualRequests: 2, selected: group.length > 2 ? "individual" : "shared", uncertainty: "draft-lookups-and-repairs-unknown" }));
     assert.equal(selected.search.higherEstimatedCost, 1); assert.equal(selected.items.length, 2); assert.equal(selected.costs.get(items[0]!.id)!.selected, "shared");
   } finally { store.close(); }
+});
+
+test("headroom forecasts measure complete check-phase support without fabricating paid reads, layouts or approvals", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const f = supportPackingFixture(store), m = answerGroupMaterials(f.p, f.items), w = planFreshAnswerGroup(m);
+    const original = structuredClone({ p: f.p, items: f.items, w }), forecast = forecastAnswerGroupVerification(m, w);
+    assert.ok(forecast.withoutDraft! > 0); assert.ok(forecast.withReserve! >= forecast.withoutDraft!);
+    const priced = scopedFixture(store, true), pricedMaterial = answerGroupMaterials(priced.p, priced.items), pricedWork = planFreshAnswerGroup(pricedMaterial);
+    const cost = estimateAnswerIntegrationCost(priced.p, priced.items, pricedMaterial, pricedWork)!;
+    assert.equal(cost.policy, "draft-headroom-estimate-v2");
+    if (cost.policy !== "draft-headroom-estimate-v2") assert.fail("Expected explicit headroom metadata");
+    assert.equal(cost.headroom.sharedWithoutDraft, forecastAnswerGroupVerification(pricedMaterial, pricedWork).withoutDraft);
+    assert.equal(cost.headroom.sharedCharacters, 24000); assert.equal(cost.headroom.individualCharacters, 18000);
+    assert.deepEqual({ p: f.p, items: f.items, w }, original); assert.equal(w.receipts.length, 0); assert.equal(w.evidencePages, undefined);
+    assert.deepEqual(replayAnswerGroup(m, w), { draft: undefined, blocked: undefined });
+    const item = f.items[0]!, task = { requiredEpicIDs: ["project"], recordIDs: [item.appliedSourceID!, (item.input as { questionID: string }).questionID], isolatedTask: true, submissionFollowup: true, expandMandatory: true };
+    const single = submissionMaterials(f.p, item, task), work = planSubmissionStages(single, { proposalFirst: true }), before = structuredClone(work);
+    const checks = forecastSubmissionVerification(single, work);
+    assert.ok(checks.withReserve! >= checks.withoutDraft!); assert.ok(submissionReadSteps(work) > 0);
+    assert.deepEqual(work, before); assert.equal(work.verification, undefined);
+    for (const reserve of [-1, 48001, NaN]) assert.throws(() => forecastAnswerGroupVerification(m, w, reserve), /reserve/);
+    assert.throws(() => forecastAnswerGroupVerification(m, { ...w, attempts: 1 }), /unstarted/);
+    const incomplete = { ...w, batches: w.batches.slice(1) };
+    assert.throws(() => estimateAnswerIntegrationCost(f.p, f.items, m, incomplete), /inputs changed|mandatory/);
+    assert.equal(store.jobs(f.p.id).filter(j => j.answerGroupWork || j.submissionWork).length, 0);
+    console.log(JSON.stringify({ fixtureOnly: true, headroomForecast: cost, sharedChecks: forecast, individualChecks: checks }));
+  } finally { store.close(); }
+});
+
+test("individual forecasts reuse exact numeric results across cohorts only inside one bounded synchronous action", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const { p, items } = fixture(store, 3);
+    let retained: ((group: Submission[]) => unknown) | undefined;
+    withAnswerIntegrationCosts(p, (estimate, stats) => {
+      const probe = (group: Submission[]) => { const m = answerGroupMaterials(p, group); return estimate(group, m, planFreshAnswerGroup(m)); };
+      probe(items.slice(0, 2)); probe(items); probe(items.slice(1));
+      assert.equal(stats.individualPreparations, 3); assert.equal(stats.individualHits, 4);
+      retained = probe;
+      // Even same-ID body edits cannot reuse a prior forecast domain.
+      p.sources[0]!.text += "Changed exact original context";
+      probe(items.slice(0, 2)); assert.equal(stats.individualPreparations, 5);
+      assert.equal(stats.individualHits, 4);
+      const input = items[0]!.input; if (input.type !== "answer") assert.fail("Expected an answer fixture");
+      input.questionText += "Changed saved question snapshot";
+      probe(items.slice(0, 2)); assert.equal(stats.individualPreparations, 6); assert.equal(stats.individualHits, 5);
+    });
+    assert.throws(() => retained!(items.slice(0, 2)), /scope has closed/);
+    withAnswerIntegrationCosts(p, (estimate, stats) => {
+      const m = answerGroupMaterials(p, items.slice(0, 2)); estimate(items.slice(0, 2), m, planFreshAnswerGroup(m));
+      assert.equal(stats.individualPreparations, 2); assert.equal(stats.individualHits, 0);
+    });
+  } finally { store.close(); }
+});
+
+test("cost diagnostic policies retain old missing headroom, reject private/future fields and cannot turn estimates into allowances", () => {
+  const legacy = { policy: "complete-evidence-estimate-v1", sharedReadRequests: 1, sharedVerificationProxyRequests: 2,
+    individualRequests: 2, selected: "shared", uncertainty: "draft-lookups-and-repairs-unknown" };
+  assert.deepEqual(answerIntegrationCostSchema.parse(legacy), legacy);
+  const current = { ...legacy, policy: "draft-headroom-estimate-v2", headroom: { sharedCharacters: 24000, individualCharacters: 18000,
+    sharedWithoutDraft: 1, individualWithoutDraft: 2, basis: "reserved-draft" } };
+  assert.deepEqual(answerIntegrationCostSchema.parse(current), current);
+  for (const bad of [{ ...current, headroom: undefined }, { ...current, policy: "future-cost-policy" },
+    { ...current, requestsGranted: 100 }, { ...current, headroom: { ...current.headroom, "PRIVATE body": "PRIVATE text" } },
+    { ...current, headroom: { ...current.headroom, sharedWithoutDraft: -1 } }])
+    assert.equal(answerIntegrationCostSchema.safeParse(bad).success, false);
+});
+
+test("Play routing forecasts its existing 48k shared output allowance without granting new capacity or repricing started groups", async () => {
+  const store = new ProjectStore(":memory:"); let workflow: ProjectWorkflow | undefined;
+  try {
+    const { p, items } = fixture(store, 2), m = answerGroupMaterials(p, items), w = planFreshAnswerGroup(m), before = structuredClone(w);
+    const cost = estimateAnswerIntegrationCost(p, items, m, w, { sharedDraftCharacters: 48000 })!;
+    assert.equal(cost.policy, "draft-headroom-estimate-v2");
+    if (cost.policy !== "draft-headroom-estimate-v2") assert.fail("Expected current forecast");
+    assert.equal(cost.headroom.sharedCharacters, 48000); assert.equal(cost.headroom.individualCharacters, 18000);
+    assert.deepEqual(w, before); assert.equal(w.responseCapacity, undefined); assert.equal(w.inputCapacity, undefined);
+    assert.throws(() => estimateAnswerIntegrationCost(p, items, m, w, { sharedDraftCharacters: 32000 } as never), /reserve/);
+    const selected = selectAnswerCohort(p, items, undefined, { sharedDraftCharacters: 48000 });
+    assert.equal(selected.items.length, 2); assert.deepEqual(selected.costs.get(items[0]!.id), cost);
+    workflow = new ProjectWorkflow(store, { async analyze(_p, { context }) {
+      if (!context.manifest.answerGroupStage) return empty();
+      return context.manifest.answerGroupStage.phase === "check" ? { answerGroupCheck: { valid: true, reason: "Complete original evidence agrees" } }
+        : { answerGroupDraft: output(items) };
+    } });
+    workflow.configure(p.id, p.revision, store.workflow(p.id).settingsVersion, "play"); await workflow.wait(p.id);
+    const done = store.jobs(p.id).find(j => j.answerGroupWork)!;
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.deepEqual(done.discoveryMetrics!.answerIntegration!.cost, cost);
+    assert.equal(done.answerGroupWork!.responseCapacity!.characters, 48000, "Only existing explicit Play dispatch, not forecasting, adopts the existing allowance");
+  } finally { await workflow?.close(); store.close(); }
 });
 
 function scopedFixture(store: ProjectStore, large = false, crossFeature = false, bulkyPins = false) {
@@ -90,6 +215,243 @@ function scopedFixture(store: ProjectStore, large = false, crossFeature = false,
   }) } }, answers: items.map(item => ({ submissionID: item.id, outcome: "integrated", explanation: "Preserved its individual target permission" })) };
   return { p, items, draft };
 }
+
+function supportPackingFixture(store: ProjectStore, count = 12, scale = 1) {
+  let p = store.create("Complete linked originals", "Retain every exact answer, question and requirement", { providerID: "openai", modelID: "fixture" });
+  for (let offset = 0; offset < count; offset += 4) {
+    const job = store.beginJob(p.id, p.revision).job; store.claimJob(job.id, Date.now() + 60000);
+    store.finishJob(job.id, { ...empty(), questions: Array.from({ length: Math.min(4, count - offset) }, (_, i) => ({ epicID: "project",
+      text: `Original question ${offset + i}: ${randomBytes(Math.round(2500 * scale)).toString("hex")}`, whyItMatters: "Preserve exact linked human support",
+      evidenceIDs: [p.sources[0]!.id], options: [{ label: "Keep", consequence: "Keep this rule" }, { label: "Change", consequence: "Review this rule" }] })) });
+    p = store.get(p.id);
+    for (const q of p.questions.filter(q => q.status === "pending"))
+      p = store.answer(p.id, p.revision, q.id, { kind: "answer", text: `Exact answer: ${randomBytes(Math.round(4500 * scale)).toString("hex")}` });
+  }
+  const originals = [...p.questions];
+  for (let offset = 0; offset < count; offset += 6) {
+    const job = store.beginJob(p.id, p.revision).job; store.claimJob(job.id, Date.now() + 60000);
+    store.finishJob(job.id, { ...empty(), requirements: originals.slice(offset, offset + 6).map((q, i) => ({ epicID: "project",
+      statement: `Original requirement ${offset + i}: ${randomBytes(Math.round(3000 * scale)).toString("hex")}`, rationale: "Exact original human choice",
+      acceptance: [`Preserve original behavior ${offset + i}`], sourceIDs: [q.sourceID!] })) });
+    p = store.get(p.id);
+  }
+  for (const r of p.requirements) p = store.review(p.id, p.revision, r.id, "accepted", "Keep the complete original rule");
+  p = store.note(p.id, p.revision, `Independent original: ${randomBytes(1500).toString("hex")}`, "project");
+  const job = store.beginJob(p.id, p.revision).job; store.claimJob(job.id, Date.now() + 60000);
+  store.finishJob(job.id, { ...empty(), questions: [0, 1].map(i => ({ epicID: "project", text: `Keep new report behavior ${i}?`,
+    whyItMatters: "Record a separate new choice", evidenceIDs: [p.sources[0]!.id],
+    options: [{ label: "Keep", consequence: "Keep the report" }, { label: "Change", consequence: "Review the report" }] })) });
+  p = store.get(p.id);
+  const saved = p.questions.filter(q => q.status === "pending").map(q => store.enqueue(p.id, { id: randomUUID(), auto: false, research: false,
+    input: { type: "answer", questionID: q.id, questionText: q.text, sourceID: null, answer: { kind: "answer", text: "Keep this new report exactly" } } }));
+  store.applyQueued(p.id, saved.map(s => s.id)); p = store.get(p.id);
+  const items = saved.map(s => store.submissions(p.id).find(item => item.id === s.id)!);
+  return { p, items, draft: answerGroupDraftSchema.parse(output(items)) };
+}
+
+for (const dense of [false, true]) test(`support-unit verification reduces actual checks while explicitly checking every original with its complete recursive support (dense: ${dense})`, () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const f = supportPackingFixture(store, dense ? 124 : 12, dense ? 0.1 : 1), m = answerGroupMaterials(f.p, f.items), counts: { reads: number; checks: number }[] = [];
+    if (dense) assert.ok(m.evidenceIDs.length >= 500);
+    for (const enabled of [false, true]) {
+      const w = planAnswerGroup(m, true, true, true, true, enabled), job = store.beginJob(f.p.id, f.p.revision).job;
+      const seen = new Set<string>(), units = new Set<string>(); let reads = 0, checks = 0;
+      while (answerGroupProgress(w).phase !== "complete") {
+        const phase = answerGroupProgress(w).phase, context = boundAnswerGroupEvidence(m, w, reads ? f.draft : undefined);
+        assert.ok(context.manifest.characters <= context.manifest.budget);
+        if (phase === "check") {
+          checks++; const decoded = unpackShared(context.data);
+          assert.deepEqual(decoded.draft, JSON.parse(JSON.stringify(f.draft)));
+          const scope = (decoded.answerGroup as { evidencePage?: { verificationScope?: { unitRecordIDs: string[] } } }).evidencePage?.verificationScope;
+          scope?.unitRecordIDs.forEach(id => units.add(id));
+          context.manifest.includedIDs.forEach(id => seen.add(id));
+          for (const r of f.p.requirements.filter(r => context.manifest.includedIDs.includes(r.id))) {
+            for (const id of r.sourceIDs) {
+              assert.ok(context.manifest.includedIDs.includes(id));
+              const source = f.p.sources.find(s => s.id === id)!;
+              if (source.questionID) assert.ok(context.manifest.includedIDs.includes(source.questionID));
+            }
+          }
+          for (const record of m.records.filter(r => context.manifest.includedIDs.includes(r.record.id)))
+            assert.deepEqual((decoded[record.field] as { id: string }[]).find(r => r.id === record.record.id), JSON.parse(JSON.stringify(record.record)));
+        }
+        w.attempts++;
+        acceptAnswerGroup(m, w, reads ? f.draft : undefined, phase === "check"
+          ? { answerGroupCheck: { valid: true, reason: "Every named original unit and complete support agree with the frozen draft" } }
+          : reads++ ? { answerGroupKeep: true } : { answerGroupDraft: f.draft }, job);
+      }
+      for (const id of m.evidenceIDs) assert.ok(seen.has(id), id);
+      if (enabled) for (const id of m.evidenceIDs.filter(id => !m.pins.has(id))) assert.ok(units.has(id), `Original must be explicitly named, not merely incidental support: ${id}`);
+      assert.deepEqual(replayAnswerGroup(m, w).draft, f.draft);
+      const stripped = structuredClone(w); delete stripped.verificationPacking;
+      if (enabled) assert.throws(() => replayAnswerGroup(m, stripped), /inputs changed/);
+      assert.deepEqual(store.get(f.p.id), f.p, "Core checks cannot publish partial changes");
+      counts.push({ reads, checks });
+      store.failJob(job.id, "interrupted", "Synthetic core-only comparison; no changes published");
+    }
+    assert.equal(counts[0]!.reads, counts[1]!.reads, "Reading evidence is not skipped");
+    assert.ok(counts[1]!.checks < counts[0]!.checks, JSON.stringify(counts));
+    console.log(JSON.stringify({ fixtureOnly: true, completeOriginals: m.evidenceIDs.length, legacy: counts[0], supportUnits: counts[1] }));
+  } finally { store.close(); }
+});
+
+function supportPackingPrefix(store: ProjectStore, f: ReturnType<typeof supportPackingFixture>, enabled: boolean) {
+  const m = answerGroupMaterials(f.p, f.items), w = planAnswerGroup(m, true, true, true, true, enabled);
+  const job = store.beginJob(f.p.id, f.p.revision).job; store.claimJob(job.id, Date.now() + 60000);
+  let draft: AnswerGroupDraft | undefined;
+  while (answerGroupProgress(w).phase === "read") {
+    boundAnswerGroupEvidence(m, w, draft); w.attempts++;
+    draft = acceptAnswerGroup(m, w, draft, draft ? { answerGroupKeep: true } : { answerGroupDraft: f.draft }, job).draft;
+  }
+  boundAnswerGroupEvidence(m, w, draft); w.attempts++;
+  acceptAnswerGroup(m, w, draft, { answerGroupCheck: { valid: true, reason: "This complete original/support page agrees" } }, job);
+  assert.equal(answerGroupProgress(w).phase, "check");
+  const context = boundAnswerGroupEvidence(m, w, draft);
+  store.checkpointAnswerGroup(job.id, w, context.manifest); store.failJob(job.id, "interrupted", "Preserve paid support-unit verification");
+  for (const item of f.items) { item.status = "needs-attention"; item.jobID = job.id; store.saveSubmission(item); }
+  return { m, w, job: store.getJob(job.id), context };
+}
+
+/** Model older saved schedules explicitly; production now marks only genuinely
+ * new groups, so historical-format tests must not create a new-policy group. */
+function retainLegacyGroupPlan(store: ProjectStore, p: Project, items: Submission[]) {
+  const m = answerGroupMaterials(p, items), w = planAnswerGroup(m, true), job = store.beginJob(p.id, p.revision).job;
+  store.claimJob(job.id, Date.now() + 60000);
+  const context = boundAnswerGroupEvidence(m, w);
+  store.checkpointAnswerGroup(job.id, w, context.manifest);
+  store.failJob(job.id, "interrupted", "Legacy schedule retained before its first paid call");
+}
+
+test("fresh support-unit groups use fewer actual adapter requests than a retained legacy schedule on the same portable project", async () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "support-unit-requests-")), store = new ProjectStore(":memory:"), clone = new ProjectStore(":memory:");
+  try {
+    const f = supportPackingFixture(store); store.connectWorkspace(f.p.id, f.p.revision, directory);
+    const adopted = clone.openWorkspace(directory, f.p.model); retainLegacyGroupPlan(store, f.p, f.items);
+    const counts: { reads: number; checks: number }[] = [];
+    for (const target of [store, clone]) {
+      const count = { reads: 0, checks: 0 };
+      const done = await new DiscoveryService(target, { async analyze(_p, { context }) {
+        if (context.manifest.answerGroupStage!.phase === "read") { count.reads++; return count.reads === 1 ? { answerGroupDraft: f.draft } : { answerGroupKeep: true }; }
+        assert.equal(context.manifest.answerGroupStage!.phase, "check"); count.checks++;
+        return { answerGroupCheck: { valid: true, reason: "Each original and complete support agrees with the same frozen draft" } };
+      } }).analyze(f.p.id, adopted.revision, { answerGroup: true, submissionIDs: f.items.map(s => s.id), research: false });
+      assert.equal(done.status, "completed", done.diagnostic); assert.deepEqual(done.result, f.draft.analysis);
+      assert.equal(target.getJob(done.id).discoveryMetrics!.requests.length, count.reads + count.checks);
+      assert.equal(done.answerGroupWork!.verificationPacking, target === clone ? "support-units-v1" : undefined);
+      counts.push(count);
+    }
+    assert.equal(counts[0]!.reads, counts[1]!.reads); assert.ok(counts[1]!.checks < counts[0]!.checks);
+    console.log(JSON.stringify({ fixtureOnly: true, actualAdapterRequests: counts.map(c => c.reads + c.checks), legacy: counts[0], supportUnits: counts[1] }));
+  } finally { clone.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("support-unit repair restarts every check, keeps paid reads and retains indispensable joint counterparts", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const f = supportPackingFixture(store), { m, w, job } = supportPackingPrefix(store, f, true);
+    const paid = structuredClone(w.receipts), context = boundAnswerGroupEvidence(m, w, f.draft);
+    const counterpart = f.p.requirements.find(r => context.manifest.includedIDs.includes(r.id))!.id;
+    const missing = f.p.requirements.find(r => !context.manifest.includedIDs.includes(r.id))!.id;
+    w.attempts++; acceptAnswerGroup(m, w, f.draft, { answerGroupEvidence: { recordIDs: [missing], withRecordIDs: [counterpart] } }, job);
+    const joint = boundAnswerGroupEvidence(m, w, f.draft);
+    for (const id of [missing, counterpart]) {
+      assert.ok(joint.manifest.includedIDs.includes(id));
+      for (const sourceID of f.p.requirements.find(r => r.id === id)!.sourceIDs) assert.ok(joint.manifest.includedIDs.includes(sourceID));
+    }
+    w.attempts++; acceptAnswerGroup(m, w, f.draft, { answerGroupCheck: { valid: false, reason: "A new acceptance scenario needs a faithful correction" } }, job);
+    const fixed = structuredClone(f.draft); fixed.analysis.requirements[0]!.acceptance.push("Keep all original evidence unchanged");
+    w.attempts++; acceptAnswerGroup(m, w, f.draft, { answerGroupRepair: fixed }, job);
+    assert.equal(answerGroupProgress(w).phase, "check");
+    const units = new Set<string>(); let checks = 0;
+    while (answerGroupProgress(w).phase !== "complete") {
+      const page = boundAnswerGroupEvidence(m, w, fixed), decoded = unpackShared(page.data);
+      const scope = (decoded.answerGroup as { evidencePage: { verificationScope: { unitRecordIDs: string[] } } }).evidencePage.verificationScope;
+      scope.unitRecordIDs.forEach(id => units.add(id));
+      assert.deepEqual(decoded.draft, JSON.parse(JSON.stringify(fixed)));
+      w.attempts++; checks++;
+      acceptAnswerGroup(m, w, fixed, { answerGroupCheck: { valid: true, reason: "Every detailed original agrees with the corrected full draft" } }, job);
+    }
+    for (const id of m.evidenceIDs.filter(id => !m.pins.has(id))) assert.ok(units.has(id), id);
+    assert.ok(checks >= 2, "The prior valid page cannot certify this repaired draft");
+    assert.deepEqual(w.receipts.slice(0, paid.length), paid); assert.deepEqual(replayAnswerGroup(m, w).draft, fixed);
+    const changed = structuredClone(f.p); changed.sources.find(s => s.id === f.p.requirements[0]!.sourceIDs[0])!.text += "Changed original";
+    assert.throws(() => replayAnswerGroup(answerGroupMaterials(changed, f.items), w), /inputs changed|support.*changed/i);
+  } finally { store.close(); }
+});
+
+test("support-unit checks bring an explicitly requested independent original forward without splitting its support", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const f = supportPackingFixture(store), { m, w, job } = supportPackingPrefix(store, f, true);
+    const page = boundAnswerGroupEvidence(m, w, f.draft), missing = f.p.sources.find(s => s.kind === "note" && !page.manifest.includedIDs.includes(s.id))!;
+    assert.ok(missing);
+    w.attempts++; acceptAnswerGroup(m, w, f.draft, { answerGroupEvidence: { recordIDs: [missing.id] } }, job);
+    const next = boundAnswerGroupEvidence(m, w, f.draft);
+    assert.ok(next.manifest.includedIDs.includes(missing.id));
+    const decoded = unpackShared(next.data);
+    assert.deepEqual((decoded.sources as { id: string }[]).find(s => s.id === missing.id), JSON.parse(JSON.stringify(missing)));
+    assert.deepEqual(replayAnswerGroup(m, w).draft, f.draft);
+  } finally { store.close(); }
+});
+
+test("93 to 94 preserves old paid layouts and new support policies across rollback, reopen, portable clone and cancelled continuation", async () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "support-verification-upgrade-")), path = join(directory, "state.sqlite"); let store = new ProjectStore(path);
+  try {
+    const old = supportPackingFixture(store), legacy = supportPackingPrefix(store, old, false), savedLegacy = structuredClone(legacy.job);
+    assert.equal(savedLegacy.answerGroupWork!.verificationPacking, undefined);
+    store.close(); let db = new Database(path);
+    db.exec("DELETE FROM migration_history WHERE version>=94; PRAGMA user_version=93; CREATE TRIGGER interrupt_support_upgrade BEFORE INSERT ON migration_history WHEN NEW.version=94 BEGIN SELECT RAISE(ABORT, 'interrupted support upgrade'); END;"); db.close();
+    assert.throws(() => new ProjectStore(path), /interrupted support upgrade/);
+    db = new Database(path); assert.equal(db.pragma("user_version", { simple: true }), 93);
+    assert.deepEqual(JSON.parse((db.prepare("SELECT payload FROM jobs WHERE id=?").get(savedLegacy.id) as { payload: string }).payload), savedLegacy);
+    db.exec("DROP TRIGGER interrupt_support_upgrade"); db.close();
+    for (let i = 0; i < 2; i++) { store = new ProjectStore(path); assert.deepEqual(store.getJob(savedLegacy.id), savedLegacy); if (!i) store.close(); }
+    const f = supportPackingFixture(store), fresh = supportPackingPrefix(store, f, true), saved = structuredClone(fresh.job);
+    store.close();
+    for (let i = 0; i < 2; i++) {
+      store = new ProjectStore(path); assert.deepEqual(store.getJob(saved.id), saved); assert.deepEqual(store.getJob(savedLegacy.id), savedLegacy);
+      assert.deepEqual(replayAnswerGroup(fresh.m, store.getJob(saved.id).answerGroupWork!).draft, f.draft); if (!i) store.close();
+    }
+    const files = renderWorkspace(f.p, undefined, continuationState(f.p, store.jobs(f.p.id), store.submissions(f.p.id), rev => store.get(f.p.id, rev)));
+    assert.equal(JSON.parse(files["state.json"]!).formatVersion, 64);
+    assert.doesNotThrow(() => decodePortable(files, f.p.model));
+    assert.throws(() => decodePortable({ ...files, "state.json": JSON.stringify({ ...JSON.parse(files["state.json"]!), formatVersion: 63 }) }, f.p.model), /format 64/);
+    const folder = join(directory, "clone");
+    for (const [name, text] of Object.entries(files)) { const target = join(folder, ".reqwizit", name); mkdirSync(resolve(target, ".."), { recursive: true }); writeFileSync(target, text); }
+    const clone = new ProjectStore(":memory:");
+    try {
+      const p = clone.openWorkspace(folder, f.p.model); assert.deepEqual(clone.getJob(saved.id).answerGroupWork, saved.answerGroupWork);
+      const controller = new AbortController(); let cancelledCalls = 0;
+      const cancelled = await new DiscoveryService(clone, { async analyze(_p, { context }) {
+        assert.equal(context.manifest.answerGroupStage!.phase, "check"); cancelledCalls++;
+        controller.abort(new DOMException("Cancelled", "AbortError")); return {};
+      } }).analyze(p.id, p.revision, { answerGroup: true, submissionIDs: f.items.map(s => s.id), signal: controller.signal });
+      assert.equal(cancelled.status, "cancelled"); assert.equal(cancelledCalls, 1);
+      assert.deepEqual(cancelled.answerGroupWork!.receipts, saved.answerGroupWork!.receipts);
+      assert.equal(cancelled.answerGroupWork!.attempts, saved.answerGroupWork!.attempts + 1);
+      let calls = 0;
+      const completed = await new DiscoveryService(clone, { async analyze(_p, { context }) {
+        assert.equal(context.manifest.answerGroupStage!.phase, "check"); calls++;
+        return { answerGroupCheck: { valid: true, reason: "Exact original support agrees with the frozen full draft" } };
+      } }).analyze(p.id, p.revision, { answerGroup: true, submissionIDs: f.items.map(s => s.id) });
+      assert.equal(completed.status, "completed", completed.diagnostic); assert.ok(calls > 0);
+      assert.deepEqual(completed.answerGroupWork!.receipts.slice(0, saved.answerGroupWork!.receipts.length), saved.answerGroupWork!.receipts);
+      assert.equal(completed.answerGroupWork!.verificationPacking, "support-units-v1");
+    } finally { clone.close(); }
+    store.close(); db = new Database(path);
+    const future = structuredClone(saved); (future.answerGroupWork as unknown as { verificationPacking: string }).verificationPacking = "future-support-policy";
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), saved.id);
+    db.exec("DELETE FROM migration_history WHERE version>=94; PRAGMA user_version=93"); db.close();
+    assert.throws(() => new ProjectStore(path), /Invalid literal/);
+    db = new Database(path); assert.equal(db.pragma("user_version", { simple: true }), 93);
+    assert.deepEqual(JSON.parse((db.prepare("SELECT payload FROM jobs WHERE id=?").get(saved.id) as { payload: string }).payload), future);
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(saved), saved.id); db.close();
+    store = new ProjectStore(path); assert.deepEqual(store.getJob(saved.id), saved);
+  } finally { try { store.close(); } catch { /* Rejected startup closes itself. */ } rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("scoped proposal cursor retains the complete check union, authenticates targets and restarts every check after repair", () => {
   const store = new ProjectStore(":memory:");
@@ -125,6 +487,46 @@ test("scoped proposal cursor retains the complete check union, authenticates tar
   } finally { store.close(); }
 });
 
+test("headroom-aware automatic routing uses two actual individual calls instead of five manual shared calls for the same target drafts", async () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "headroom-routing-")), store = new ProjectStore(":memory:"), clone = new ProjectStore(":memory:");
+  let workflow: ProjectWorkflow | undefined;
+  try {
+    const f = scopedFixture(store, false, false, true); let p = f.p;
+    for (let i = 0; i < 8; i++) p = store.note(p.id, p.revision, `Exact background ${i}: ${randomBytes(5900).toString("hex")}`, "inbox");
+    const m = answerGroupMaterials(p, f.items), legacy = estimateAnswerIntegrationCost(p, f.items, m, planAnswerGroup(m, true));
+    assert.equal(legacy, undefined, "The old read-phase proxy cannot price this fitting proposal-first group");
+    const current = estimateAnswerIntegrationCost(p, f.items, m, planFreshAnswerGroup(m))!;
+    assert.equal(current.policy, "draft-headroom-estimate-v2"); assert.equal(current.selected, "individual");
+    if (current.policy !== "draft-headroom-estimate-v2") assert.fail("Expected current forecast policy");
+    assert.equal(current.headroom.basis, "draftless-fallback", "Unknown reserve fit must remain explicit, not a fabricated guarantee");
+    store.connectWorkspace(p.id, p.revision, directory); clone.openWorkspace(directory, p.model);
+    let sharedCalls = 0, individualCalls = 0;
+    const shared = await new DiscoveryService(store, { async analyze(_p, { context }) {
+      sharedCalls++; return context.manifest.answerGroupStage!.phase === "read" ? { answerGroupDraft: f.draft }
+        : { answerGroupCheck: { valid: true, reason: "All complete original units agree with the same target drafts" } };
+    } }).analyze(p.id, p.revision, { answerGroup: true, submissionIDs: f.items.map(item => item.id), research: false });
+    assert.equal(shared.status, "completed", shared.diagnostic);
+    workflow = new ProjectWorkflow(clone, { async analyze(_p, { context }) {
+      const submissionID = context.manifest.submissionIDs?.[0];
+      if (!submissionID) return empty();
+      individualCalls++; assert.equal(context.manifest.answerGroupStage, undefined);
+      const item = f.items.find(s => s.id === submissionID)!;
+      return { ...empty(), specificationUpdates: { format: 1, changes: f.draft.analysis.specificationUpdates!.changes.filter(c => item.answerScope!.requirementIDs.includes(c.requirementID)) } };
+    } });
+    workflow.configure(p.id, clone.projectRevision(p.id), clone.workflow(p.id).settingsVersion, "continue-continuous"); await workflow.wait(p.id);
+    const jobs = clone.jobs(p.id).filter(j => j.context?.submissionIDs?.length);
+    assert.equal(jobs.length, 2); assert.ok(jobs.every(j => j.status === "completed"));
+    assert.equal(individualCalls, 2); assert.equal(sharedCalls, 5);
+    const changes = jobs.flatMap(j => j.result?.specificationUpdates?.changes ?? []).sort((a, b) => a.requirementID.localeCompare(b.requirementID));
+    assert.deepEqual(changes, [...f.draft.analysis.specificationUpdates!.changes].sort((a, b) => a.requirementID.localeCompare(b.requirementID)));
+    const diagnostic = jobs[0]!.discoveryMetrics!.answerIntegration!;
+    assert.equal(diagnostic.reason, "estimated-cost"); assert.deepEqual(diagnostic.cost, current);
+    assert.deepEqual(clone.submissions(p.id).map(s => s.input), f.items.map(s => s.input));
+    console.log(JSON.stringify({ fixtureOnly: true, manualSharedCalls: sharedCalls, automaticIndividualCalls: individualCalls, forecast: current }));
+  } finally { await workflow?.close(); clone.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
 for (const oversizedDraft of [false, true]) test(`direct scoped admission bypasses unused background reads, retaining actual frozen-draft verification bounds (oversized draft: ${oversizedDraft})`, async () => {
   const store = new ProjectStore(":memory:");
   try {
@@ -134,10 +536,19 @@ for (const oversizedDraft of [false, true]) test(`direct scoped admission bypass
       evidence.push(p.sources.at(-1)!.id);
     }
     const m = answerGroupMaterials(p, f.items);
-    assert.throws(() => planAnswerGroup(m, true, true, true, false), error => error instanceof AnswerGroupFitError && error.kind === "evidence-unit");
+    assert.throws(() => planAnswerGroup(m, true, true, true, false), error => {
+      assert.ok(error instanceof AnswerGroupFitError); assert.equal(error.kind, "evidence-unit");
+      const d = error.breakdown!;
+      assert.equal(d.kind, "evidence-unit"); assert.equal(d.unitRecords, 1);
+      assert.ok(d.packetCharacters + d.draftReserve > d.budget);
+      assert.ok(d.pinnedRecords > 0); assert.ok(d.unitRawCharacters > 0);
+      assert.ok(!JSON.stringify(d).includes(p.id)); return true;
+    });
     const w = planAnswerGroup(m, true); assert.ok(w.proposalRead); assert.equal(w.batches.length, 1);
     const selected = selectAnswerCohort(p, f.items);
-    assert.deepEqual(selected.items.map(item => item.id), f.items.map(item => item.id), "Queue routing must not reintroduce the unused read-size gate through its forecast");
+    assert.equal(selected.items.length, 0, "Automatic routing can choose two fitting individual calls instead of five shared calls; manual group admission still works below");
+    assert.equal(selected.search.higherEstimatedCost, 1);
+    assert.equal(selected.costs.get(f.items[0]!.id)!.individualRequests, 2);
     assert.equal(selected.search.evidenceUnit, 0);
     assert.ok(evidence.every(id => !w.proposalRead!.recordIDs.includes(id)), "Unrelated background is not silently pulled into proposal admission");
     const checked = new Set<string>(); let reads = 0, checks = 0;
@@ -161,6 +572,9 @@ for (const oversizedDraft of [false, true]) test(`direct scoped admission bypass
       assert.deepEqual(store.getJob(done.id), original); return;
     }
     assert.equal(done.status, "completed", done.diagnostic); assert.ok(checks > 0);
+    const packing = store.getJob(done.id).discoveryMetrics!.answerGroupPacking!;
+    assert.ok(packing.probes > 0); assert.equal(packing.probes, packing.measuredPackets + packing.reusedMeasurements);
+    assert.deepEqual(store.discoveryDiagnostics(p.id, [done.id]).runs[0]!.measurements!.answerGroupPacking, packing);
     for (const id of [...m.evidenceIDs, ...evidence]) assert.ok(checked.has(id), id);
     console.log(JSON.stringify({ fixtureOnly: true, rejectedUnusedAllReadSchedule: true, proposalRequests: reads, verificationRequests: checks }));
   } finally { store.close(); }
@@ -261,7 +675,8 @@ test("85 to 86 preserves scoped paid reads, rejects future permissions transacti
   const directory = mkdtempSync(join(root, "scoped-group-upgrade-")), file = join(directory, "state.sqlite");
   let store = new ProjectStore(file);
   try {
-    const { p, items, draft } = scopedFixture(store), job = store.beginJob(p.id, p.revision).job;
+    const { p, items, draft } = scopedFixture(store); retainLegacyGroupPlan(store, p, items);
+    const job = store.beginJob(p.id, p.revision).job;
     store.claimJob(job.id, Date.now() + 60000);
     const paused = await runAnswerGroup(store, { async analyze() { return { answerGroupDraft: draft }; } }, p, job, items,
       { signal: new AbortController().signal, limits: { requests: 1, durationMs: 60000 } });
@@ -338,7 +753,8 @@ test("87 upgrade retains target-first paid progress and usage across reopen/port
   const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
   const directory = mkdtempSync(join(root, "proposal-group-upgrade-")), file = join(directory, "state.sqlite"); let store = new ProjectStore(file);
   try {
-    const { p, items, draft } = scopedFixture(store, true), job = store.beginJob(p.id, p.revision).job; store.claimJob(job.id, Date.now() + 60000);
+    const { p, items, draft } = scopedFixture(store, true); retainLegacyGroupPlan(store, p, items);
+    const job = store.beginJob(p.id, p.revision).job; store.claimJob(job.id, Date.now() + 60000);
     const paused = await runAnswerGroup(store, { async analyze() { return { answerGroupDraft: draft }; } }, p, job, items,
       { signal: new AbortController().signal, limits: { requests: 1, durationMs: 60000 } });
     assert.equal(paused.status, "interrupted"); assert.ok(paused.answerGroupWork!.proposalRead);
@@ -496,7 +912,7 @@ test("legacy batch-overflow recovery cannot turn paid history with a missing sub
   } finally { await workflow?.close(); store.close(); }
 });
 
-test("fresh oversized shared cohorts try a smaller fitting group before individual fallback, without changing saved answers", async () => {
+test("fresh oversized shared cohorts can select cheaper one-proposal individuals without changing saved answers", async () => {
   const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
   const directory = mkdtempSync(join(root, "batch-overflow-")), file = join(directory, "state.sqlite");
   let store = new ProjectStore(file), workflow: ProjectWorkflow | undefined;
@@ -523,20 +939,20 @@ test("fresh oversized shared cohorts try a smaller fitting group before individu
     }
     let calls = 0;
     workflow = new ProjectWorkflow(store, { async analyze(_project, { context }) {
-      calls++; assert.ok(context.manifest.answerGroupStage);
-      assert.equal(context.manifest.submissionIDs?.length, 2);
-      throw new Error("Fixture transport stop after proving smaller-cohort dispatch");
+      calls++; assert.ok(context.manifest.submissionStage);
+      assert.equal(context.manifest.submissionIDs?.length, 1);
+      throw new Error("Fixture transport stop after proving cheaper individual dispatch");
     } });
     workflow.view(p.id);
     assert.equal(calls, 0); assert.ok(store.submissions(p.id).every(item => item.status === "needs-attention"), "Inspection/startup does not recover or start work");
     workflow.configure(p.id, p.revision, store.workflow(p.id).settingsVersion, "continue-continuous"); await workflow.wait(p.id);
     assert.equal(calls, 1);
     const jobs = store.jobs(p.id).filter(job => job.context?.submissionIDs?.length);
-    assert.equal(jobs.length, 1); assert.equal(jobs[0]!.answerGroupWork!.submissionIDs.length, 2);
-    assert.ok(jobs[0]!.answerGroupWork!.batches.length <= 32);
-    assert.equal(jobs[0]!.discoveryMetrics!.answerIntegration!.reason, "shared");
+    assert.equal(jobs.length, 1); assert.equal(jobs[0]!.submissionWork!.proposalRead!.policy, "saved-answer-first-v1");
+    assert.ok(jobs[0]!.submissionWork!.batches.length <= 32);
+    assert.equal(jobs[0]!.discoveryMetrics!.answerIntegration!.cost!.selected, "individual");
     assert.ok(jobs[0]!.discoveryMetrics!.answerIntegration!.cohortSearch!.batchLimit > 0);
-    assert.equal(jobs[0]!.discoveryMetrics!.answerIntegration!.cohortSearch!.attemptedGroups, 2);
+    assert.ok(jobs[0]!.discoveryMetrics!.answerIntegration!.cohortSearch!.higherEstimatedCost > 0);
     assert.deepEqual(store.submissions(p.id).map(item => item.input), items.map(item => item.input));
     assert.deepEqual(store.get(p.id).requirements, p.requirements);
   } finally { await workflow?.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
@@ -568,9 +984,9 @@ test("cross-feature answers share reads/checks but cannot exchange source author
     assert.deepEqual(store.get(p.id).requirements.map(r => r.epicID), ["inbox", "project"]);
     assert.deepEqual(store.get(p.id).sources, p.sources);
     const wire = renderWorkspace(store.get(p.id), undefined, continuationState(store.get(p.id), store.jobs(p.id), store.submissions(p.id), r => store.get(p.id, r)));
-    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 56);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 64);
     assert.deepEqual(decodePortable(wire, p.model).continuation.jobs.find(j => j.id === job.id)!.answerGroupWork, completed.answerGroupWork);
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 55 }) }, p.model), /format 56/);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 63 }) }, p.model), /format 64/);
   } finally { store.close(); }
 });
 
@@ -698,6 +1114,7 @@ test("workflow selects cheaper new individual work, exports honest cost metadata
     assert.deepEqual(store.submissions(p.id).map(s => s.input), items.map(s => s.input));
     const portable = continuationState(store.get(p.id), store.jobs(p.id), store.submissions(p.id), revision => store.get(p.id, revision));
     assert.ok(!JSON.stringify(portable).includes("complete-evidence-estimate-v1"), "Cost is diagnostic metadata, not portable evidence");
+    assert.ok(!JSON.stringify(portable).includes("draft-headroom-estimate-v2"), "Current routing forecasts also stay out of portable evidence");
     await workflow.close(); workflow = undefined;
     const before = store.getJob(jobs[0]!.id); store.close();
     const db = new Database(file);
@@ -1225,6 +1642,47 @@ function wideVerificationFixture(store: ProjectStore, summaryBytes = 1000) {
   }
   return { p, items, m, job, w, draft: draft!, owner, readContext: readContext! };
 }
+
+test("wide fallback packing reuses exact measurements, not layouts or verdicts, and retains historical packets", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const f = wideVerificationFixture(store, 5500); adoptAnswerGroupUnionPageCapacity(f.w);
+    const original = structuredClone(f.w), standalone: PackingSizeStats[] = [];
+    const report = (stats: PackingSizeStats) => standalone.push(stats);
+    for (const format of [7, 12] as const)
+      assert.throws(() => planAnswerGroupEvidencePages(f.m, f.w, f.draft, format, report),
+        error => error instanceof AnswerGroupCapacityError && error.kind === "pages in one layout");
+    const expected = planAnswerGroupEvidencePages(f.m, f.w, f.draft, 13, report)!;
+    assert.ok(expected.pages.length > 64);
+    let measured: PackingSizeStats | undefined;
+    const first = boundAnswerGroupEvidence(f.m, f.w, f.draft, undefined, stats => { measured = stats; });
+    assert.deepEqual(f.w.evidencePages!.at(-1), expected, "Shared sizing must select the exact independently reconstructed legacy layout");
+    const expectedWork = { ...original, evidencePages: [...original.evidencePages ?? [], expected] };
+    assert.deepEqual(first, answerGroupContext(f.m, expectedWork, f.draft), "Dispatch data, manifest and advice stay exact");
+    assert.deepEqual(f.w.receipts, original.receipts); assert.equal(f.w.attempts, original.attempts);
+    assert.deepEqual(f.w.automation, original.automation);
+    const separateMeasurements = standalone.reduce((sum, stats) => sum + stats.measuredPackets, 0);
+    assert.ok(measured!.reusedMeasurements > 0);
+    assert.ok(measured!.measuredPackets * 2 < separateMeasurements,
+      `Expected over 50% fewer measured packets: ${JSON.stringify({ measured, separateMeasurements })}`);
+    assert.ok(measured!.peakEntries <= packingSizeLimits.entries);
+    assert.ok(measured!.peakKeyCharacters <= packingSizeLimits.keyCharacters);
+    console.log(JSON.stringify({ fixtureOnly: true, packing: measured, separateMeasurements, pages: expected.pages.length }));
+    // A subsequent action has a fresh memo, even with identical inputs. Mutating a
+    // draft/evidence or accepting a reply can never hit a previous action's sizes.
+    let repeated: PackingSizeStats | undefined;
+    const another = structuredClone(original);
+    assert.deepEqual(boundAnswerGroupEvidence(f.m, another, f.draft, undefined, stats => { repeated = stats; }), first);
+    assert.deepEqual(repeated, measured);
+    const changed = structuredClone(f.draft); changed.analysis.summary += "Changed exact draft 🧾\r\n";
+    const changedPlan = planAnswerGroupEvidencePages(f.m, original, changed, 13)!;
+    const changedWork = structuredClone(original), changedContext = boundAnswerGroupEvidence(f.m, changedWork, changed);
+    assert.deepEqual(changedWork.evidencePages!.at(-1), changedPlan);
+    assert.notDeepEqual(changedContext.data, first.data);
+    const missing = { ...f.m, records: f.m.records.filter(r => r.field !== "sources" || !f.m.pins.has(r.record.id)) };
+    assert.throws(() => boundAnswerGroupEvidence(missing, structuredClone(original), f.draft), /authenticated evidence catalogue/);
+  } finally { store.close(); }
+});
 
 test("v12 fits more than 32 complete verification pages within the unchanged cumulative budget, preserves every exact original/draft and cannot publish early", () => {
   const store = new ProjectStore(":memory:");
@@ -3128,6 +3586,7 @@ test("shared saved stages survive repeated reopen, future-format rollback and ac
   let store = new ProjectStore(path);
   try {
     const { p, items } = fixture(store, 2, true);
+    retainLegacyGroupPlan(store, p, items);
     const job = store.beginJob(p.id, p.revision).job; store.claimJob(job.id, Date.now() + 60000);
     const paused = await runAnswerGroup(store, adapter(items), p, job, items, { signal: new AbortController().signal, limits: { requests: 1, durationMs: 60000 } });
     assert.equal(paused.status, "interrupted"); assert.equal(paused.answerGroupWork!.receipts.length, 1);

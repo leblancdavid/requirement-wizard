@@ -5,7 +5,7 @@ import type { Job } from "./model.js";
 export const emptyCandidateScreen = (job: Pick<Job, "status" | "result" | "context" | "retrievalWork" | "epicReviewReport">) => {
   if (job.status !== "completed" || job.result || !job.context?.epicReview) return false;
   const stages = job.retrievalWork?.epicStages, summary = job.epicReviewReport?.stagedProgress;
-  return stages ? stages.discoveryPolicy === "candidate-first-v1" && stages.phase === "complete" && stages.emptyCompletion === "no-surviving-proposals"
+  return stages ? !!stages.discoveryPolicy && stages.phase === "complete" && stages.emptyCompletion === "no-surviving-proposals"
     : summary?.candidateOnly === true && summary.phase === "complete" && summary.emptyCompletion === "no-surviving-proposals";
 };
 

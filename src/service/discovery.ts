@@ -28,6 +28,9 @@ import { runDefinitionStages, DefinitionEvidenceBlocked, definitionRequestReserv
 import { runReadinessStages } from "./readiness-stages.js";
 import { emptyEpicDraft, mergeEpicDraft, applyGuardrailVerdict, epicStageContext, epicStagePublicationContext, validateEpicStages, completeEmptyEpicStages, epicCitationCorrectionContext, epicCitationPrefixKey } from "../core/epic-stages.js";
 import { planEpicCollectionBaseline, type EpicCollectionSource } from "../core/epic-collection-baseline.js";
+import { exactEpicCheckKey, type ExactEpicCheck } from "../core/epic-change-impact.js";
+import { prepareExactEpicCheckSource } from "./epic-check-preparation.js";
+import { epicDiscoveryBatch } from "../core/epic-candidate-frontiers.js";
 import { planEpicVerification, epicVerificationContexts, epicCheckBatches, epicReadBatches, epicTotalStages } from "../core/epic-verification.js";
 import { planLinkedEvidenceRecovery, linkedEvidenceStageBase } from "../core/epic-linked-evidence.js";
 import { epicReviewBlockedSchema, epicReviewDiagnostic, guardrailVerdictSchema, isStagedPolicy } from "../core/epic-review-types.js";
@@ -48,6 +51,8 @@ import { stagedRunRequestLimit, stagedRunDurationMs, stagedRunLeaseMs } from "..
 import { definitionJointReviewLimits } from "../core/definition-joint-review.js";
 
 export interface DiscoveryAdapter {
+  /** Optional owned-process lifetime, not permission to create sessions/infer. */
+  beginAction?(signal: AbortSignal): () => Promise<void>;
   close?(): Promise<void>;
   /** Read completed text only. Must never prompt, retry or change providers. */
   recoverAnswerGroup?(project: Project, options: { sessionID: string; context: ContextPack; signal: AbortSignal }): Promise<{
@@ -83,8 +88,11 @@ function schemaDiagnostic(error: z.ZodError): string {
 
 /** Shared application boundary. No model or storage operations belong in UI components. */
 export class DiscoveryService {
+  beginRuntimeAction(signal: AbortSignal) { return this.adapter.beginAction?.(signal) ?? (async () => {}); }
   constructor(readonly store: ProjectStore, private readonly adapter: DiscoveryAdapter,
     private readonly navigation: { searchEvidence?: typeof searchSavedEvidence; stagedLimits?: { requests: number; durationMs: number }; definitionRequestMs?: number;
+      /** Conservative benchmark/control: never changes saved policy or receipts. */
+      epicCheckReuse?: false;
       workflow?: { owner: string; continuous?: boolean; play?: boolean; shouldPause?: () => boolean; cooperativeWindow?: boolean; resumeEpicJobID?: () => string | undefined; beforeJob: () => { requests: number; durationMs: number }; beforeRequest: (jobID: string) => void } } = {}) {
     if (navigation.stagedLimits) z.object({ requests: z.number().int().min(1).max(stagedRunRequestLimit),
       durationMs: z.number().int().min(1).max(stagedRunDurationMs) }).strict().parse(navigation.stagedLimits);
@@ -396,7 +404,7 @@ export class DiscoveryService {
   }
 
   async analyze(projectID: string, expectedRevision: number, options: {
-    signal?: AbortSignal; onProgress?: (message: string) => void; onJob?: (job: Job) => void; onRefinementRequest?: () => void; focusEpicID?: string; requiredEpicIDs?: string[]; recordIDs?: string[]; submissionIDs?: string[]; isolatedTask?: boolean; research?: boolean; refinementOnly?: boolean; refinementPair?: [string, string]; includeUnapproved?: boolean; resolutionTriggerSourceIDs?: string[]; savedOverlapSubmissionID?: string; helpRequest?: QuestionHelpRequest; savedEvidencePolicy?: SavedEvidencePolicy; continueGapJobID?: string; gapMode?: "epic"; questionTarget?: number; candidateFirst?: boolean; definitionEpicID?: string;
+    signal?: AbortSignal; onProgress?: (message: string) => void; onJob?: (job: Job) => void; onRefinementRequest?: () => void; focusEpicID?: string; requiredEpicIDs?: string[]; recordIDs?: string[]; submissionIDs?: string[]; isolatedTask?: boolean; research?: boolean; refinementOnly?: boolean; refinementPair?: [string, string]; includeUnapproved?: boolean; resolutionTriggerSourceIDs?: string[]; savedOverlapSubmissionID?: string; helpRequest?: QuestionHelpRequest; savedEvidencePolicy?: SavedEvidencePolicy; continueGapJobID?: string; gapMode?: "epic"; questionTarget?: number; candidateFirst?: boolean; candidateFrontiers?: boolean; definitionEpicID?: string;
     definitionLimits?: { requests: number; durationMs: number }; definitionSchedule?: DefinitionSchedule; continuousDefinition?: boolean; definitionRecoveryJobID?: string; onDefinitionRequest?: () => void;
     readinessQuestions?: ReadinessQuestionTask; automatic?: boolean; answerGroup?: boolean; answerIntegration?: AnswerIntegrationDiagnostic; revisitJobID?: string;
   } = {}): Promise<Job> {
@@ -407,6 +415,7 @@ export class DiscoveryService {
     const revisitReview = options.revisitJobID ? this.store.explorationRevisit(projectID, options.revisitJobID) : undefined;
     if (options.candidateFirst !== undefined) {
       z.boolean().parse(options.candidateFirst);
+      if (options.candidateFrontiers && !options.candidateFirst) throw new Error("Multi-frontier discovery requires explicit candidate-first epic exploration.");
       if (options.candidateFirst && (options.gapMode !== "epic" || options.research || options.helpRequest || options.refinementOnly
         || options.definitionEpicID || options.readinessQuestions || options.answerGroup || options.recordIDs || options.submissionIDs
         || options.isolatedTask || options.requiredEpicIDs || options.continueGapJobID || options.savedEvidencePolicy || options.savedOverlapSubmissionID))
@@ -568,17 +577,21 @@ export class DiscoveryService {
       const resumeJob = canResumePausedEpic(project, resumeCandidate, epicSubmissions, options.focusEpicID) ? resumeCandidate : undefined;
       const epicHistory = options.gapMode ? resumeJob ? [resumeJob] : this.store.epicReviewPlanningHistory(projectID)
         .filter(j => !revisitReview || j.context?.epicReview?.packageID !== revisitReview.packageID) : [];
+      let planningContexts: ReturnType<ProjectStore["epicPlanningContextReader"]> | undefined;
       const epicPlan = options.gapMode ? await prepareEpicReview(project, epicHistory, options.focusEpicID, epicSubmissions, {
         resumeJob: resumeCandidate,
         skippedPackageIDs: this.store.exploration(projectID).skippedPackageIDs, revisitReview, targetFirst: options.candidateFirst,
         signal: controller.signal, readRevision: (revision) => this.store.get(projectID, revision),
         loadReceipts: (inputKey) => this.store.epicPlanningReceipts(projectID, inputKey),
         saveReceipt: (inputKey, key, value) => this.store.saveEpicPlanningReceipt(projectID, project.revision, inputKey, key, value),
-        loadContexts: (inputKey) => this.store.epicPlanningContexts(projectID, inputKey),
+        loadContexts: (inputKey) => (planningContexts ??= this.store.epicPlanningContextReader(projectID))(inputKey),
         saveContext: (inputKey, key, value) => this.store.saveEpicPlanningContext(projectID, project.revision, inputKey, key, value),
         onProgress: (progress) => {
+          // Namespace probing is finished before the worker reports progress.
+          // Do not retain the private decoded pool during long CPU/model work.
+          planningContexts = undefined;
           controller.signal.throwIfAborted();
-          if (this.store.get(projectID).revision !== project.revision) throw new StaleRevisionError();
+          if (this.store.projectRevision(projectID) !== project.revision) throw new StaleRevisionError();
           measurement?.preparing(progress);
           if (progress.phase === "indexing" && progress.checkpoints === 0 && progress.continuation)
             options.onProgress?.(progress.continuation.mode === "direct" ? "Continuing the exact saved package directly; global history preparation is skipped."
@@ -588,9 +601,10 @@ export class DiscoveryService {
           options.onProgress?.(`Preparing workflow evidence…\n${progress.phase === "indexing" ? "Indexing saved checks" : progress.phase === "history" ? "Verifying historical evidence" : progress.phase === "ready" ? "Working package prepared" : "Preparing exact package context"} · ${progress.examinedPackages} packages examined${counts ? ` (${counts.reviewed} reviewed, ${counts.waiting} waiting, ${counts.blocked} blocked, ${counts.pending} eligible)` : ""} · ${progress.contextPreparations} context preparations · ${progress.reusedGroups ?? 0} saved local groups reused · ${progress.reusedContexts ?? 0} intermediate contexts reused · ${progress.reusedClosures ?? 0} exact-evidence renderings reused · ${Math.floor((measurement?.value.elapsedMs ?? 0) / 1000)}s elapsed. Local work only; no model request has started. Stop remains available.${blockers && counts?.blocked ? `\nExamined blockers: ${blockers.stagedTarget} target-size · ${blockers.stagedSeed} indivisible decision-size · ${blockers.stageLimit} batch-limit · ${blockers.contextLimit} context-limit · ${blockers.savedBlocker} saved evidence blockers · ${blockers.attemptLimit} attempt-limit · ${blockers.unknown} older causes unknown.` : ""}`);
         },
       }) : undefined;
+      planningContexts = undefined;
       if (epicPlan) {
         controller.signal.throwIfAborted();
-        if (this.store.get(projectID).revision !== project.revision) throw new StaleRevisionError();
+        if (this.store.projectRevision(projectID) !== project.revision) throw new StaleRevisionError();
         if (measurement && epicPlan.task) {
           const task = epicPlan.task;
           const completed = epicHistory.filter(j => j.status === "completed" && !!j.result && j.context?.epicReview?.packageID === task.review.packageID).at(-1);
@@ -803,7 +817,9 @@ export class DiscoveryService {
           const staged = work.epicStages ??= { format: 1, planKey: epicBatchKey(batches), batches: batches.length,
             ...(review.contextPolicy === "staged-headroom-v2" || review.contextPolicy === "staged-current-spec-v3" || review.contextPolicy === "staged-records-v4" || review.contextPolicy === "staged-dense-records-v5" ? { contextPolicy: review.contextPolicy } : {}),
             ...(!prior && review.contextPolicy === "staged-dense-records-v5" ? { proposalPolicy: "independent-frontier-v1" as const } : {}),
-            ...(!prior && options.candidateFirst && review.contextPolicy === "staged-dense-records-v5" ? { discoveryPolicy: "candidate-first-v1" as const } : {}),
+            ...(!prior && review.contextPolicy === "staged-dense-records-v5" ? { checkPolicy: "exact-epic-check-v1" as const } : {}),
+            ...(!prior && options.candidateFirst && review.contextPolicy === "staged-dense-records-v5"
+              ? { discoveryPolicy: options.candidateFrontiers ? "candidate-frontiers-v2" as const : "candidate-first-v1" as const } : {}),
             completionPolicy: "empty-proposals-v1", phase: "discover", nextBatch: 0, candidates: emptyEpicDraft(), receipts: [] };
           const readCollectionSource: EpicCollectionSource = sourceID => {
             const source = this.store.getJob(sourceID);
@@ -836,7 +852,7 @@ export class DiscoveryService {
               report("Checking more closely related evidence first to catch answered or conflicting drafts sooner. Word overlap only sets the order; the model still checks every batch before a surviving question publishes.");
           };
           prepareChecks();
-          const activeBatch = () => (staged.phase === "discover" ? batches : checkBatches)[staged.nextBatch]!;
+          const activeBatch = () => staged.phase === "discover" ? batches[epicDiscoveryBatch(staged, staged.nextBatch)]! : checkBatches[staged.nextBatch]!;
           // Carry the validated paid ledger before progress callbacks/cancellation
           // can leave a newer matching job without its original saved stages.
           context = staged.phase === "complete" && (!staged.discoveryPolicy || staged.candidates.questions.length) ? epicStagePublicationContext(batches, staged)
@@ -859,6 +875,33 @@ export class DiscoveryService {
           if (!this.navigation.workflow?.continuous && !this.navigation.workflow?.cooperativeWindow) timer = setTimeout(timeout, Math.max(0, started + limits.durationMs - Date.now()));
           if (work.stages.length || work.continuation) throw new Error("Staged decision review cannot reuse ordinary navigation work.");
           let callsThisRun = 0;
+          let reusableChecks: Map<string, ExactEpicCheck> | undefined;
+          const matchingCheck = async (current: ContextPack) => {
+            if (!staged.checkPolicy || staged.phase !== "validate" || work.attempts || staged.linkedEvidence?.length
+              || staged.citationCorrections?.length || this.navigation.epicCheckReuse === false) return;
+            if (!reusableChecks) {
+              reusableChecks = new Map();
+              const reuse = { policy: "exact-completed-check-v1" as const, examinedSources: 0, eligibleSources: 0, availableChecks: 0,
+                reusedChecks: staged.receipts.filter(r => r.reusedFrom).length, preparationMs: 0 };
+              if (measurement) measurement.value.epicCheckReuse = reuse;
+              const boundSource = staged.receipts.find(r => r.reusedFrom)?.reusedFrom?.sourceJobID;
+              const preparationStarted = performance.now();
+              try {
+                for (const id of boundSource ? [boundSource] : this.store.exactEpicCheckSources(project.id, review.packageID, project.revision)) {
+                  controller.signal.throwIfAborted(); reuse.examinedSources++;
+                  const source = readCollectionSource(id);
+                  const prepared = await prepareExactEpicCheckSource(source.project, project, source.job, review, controller.signal);
+                  if (!prepared.eligible) continue;
+                  reuse.eligibleSources++; reuse.availableChecks += prepared.checks.length;
+                  for (const check of prepared.checks) if (!reusableChecks.has(check.contextKey)) reusableChecks.set(check.contextKey, check);
+                  // One authenticated baseline per job bounds provenance, replay
+                  // and retained keys; never combine unrelated historical verdicts.
+                  break;
+                }
+              } finally { reuse.preparationMs = performance.now() - preparationStarted; }
+            }
+            return reusableChecks.get(exactEpicCheckKey(current));
+          };
           while (staged.phase !== "complete") {
             controller.signal.throwIfAborted();
             const stageBase = linkedEvidenceStageBase(project, staged, activeBatch(), staged.receipts.length, staged.candidates);
@@ -868,10 +911,31 @@ export class DiscoveryService {
                   || prior.diagnostic === "Question update targets must cite existing active requirements in the question's own feature."));
             if (review.contextPolicy === "staged-headroom-v2") report(`Staged headroom policy v2: ${context.manifest.characters.toLocaleString("en-US")} / 96,000 characters including stage instructions and current drafts. ${context.manifest.characters > 72000 ? "Above the 72,000-character preferred target; reduced headroom is explicit." : "Within the preferred target."} Exact evidence is unchanged; planning reserved the full 12,000-character draft allowance.`);
             if (review.contextPolicy === "staged-current-spec-v3") report(`Near-limit current-spec policy v3: ${context.manifest.characters.toLocaleString("en-US")} / 96,000 characters. Exact human evidence is retained; draft proposal capacity is bounded to 8,000 characters instead of 12,000. Fewer concise proposals may be returned; no evidence or drafts are silently truncated.`);
-            if (staged.discoveryPolicy) report("Candidate-first discovery: one bounded proposal pass, then checks against every mandatory evidence batch for surviving questions. Unrequested discovery reads are not credited; rejected candidates do not complete the scope review.");
+            if (staged.discoveryPolicy) report(staged.discoveryPolicy === "candidate-frontiers-v2"
+              ? `Multi-frontier discovery: ${epicReadBatches(staged)} bounded proposal passes from first/middle/last evidence packets, then checks against every mandatory evidence batch. Unsampled originals are not presumed read; no question quota is filled.`
+              : "Candidate-first discovery: one bounded proposal pass, then checks against every mandatory evidence batch for surviving questions. Unrequested discovery reads are not credited; rejected candidates do not complete the scope review.");
             else if (review.contextPolicy === "staged-records-v4" || review.contextPolicy === "staged-dense-records-v5") report("Questions-only exact-record fallback: linked evidence is distributed across saved batches, not dropped. All records must be read and every surviving question checked against every batch before publication. No new requirements, approvals or completeness claims are authorized. Unsafe comparisons still block.");
-            checkpoint();
-            if (work.attempts >= 3) return block("Three attempts spent on this exact decision stage. Earlier completed stages remain saved; unchanged work will not retry automatically.");
+             checkpoint();
+             if (work.attempts >= 3) return block("Three attempts spent on this exact decision stage. Earlier completed stages remain saved; unchanged work will not retry automatically.");
+            if (staged.phase === "validate" && (this.navigation.workflow?.continuous || Date.now() - started < limits.durationMs)) {
+              const reused = await matchingCheck(context);
+              controller.signal.throwIfAborted();
+              if (reused) {
+                const before = staged.candidates;
+                staged.candidates = applyGuardrailVerdict(before, reused.response);
+                proposalCounts.removedQuestions += before.questions.length - staged.candidates.questions.length;
+                proposalCounts.removedRequirements += before.requirements.length - staged.candidates.requirements.length;
+                staged.receipts.push({ phase: "validate", batch: staged.nextBatch, attempts: 0,
+                  evidenceKey: retrievalEvidenceBasis(stageBase).key, response: structuredClone(reused.response), reusedFrom: structuredClone(reused.reusedFrom) });
+                staged.nextBatch++;
+                if (staged.nextBatch === epicCheckBatches(staged)) staged.phase = "complete";
+                completeEmptyEpicStages(staged);
+                if (measurement?.value.epicCheckReuse) measurement.value.epicCheckReuse.reusedChecks++;
+                checkpoint();
+                report("Reused one authenticated completed check with the exact same originals, incoming draft and verification contract. No model request or allowance was spent; every changed packet still requires its own check.");
+                continue;
+              }
+            }
             if (!this.navigation.workflow?.continuous && (callsThisRun >= limits.requests || Date.now() - started >= limits.durationMs)) {
               const reason = callsThisRun >= limits.requests ? "request-limit" : "time-limit";
               return completeMeasurement(this.store.pauseEpicReview(job.id, reason));

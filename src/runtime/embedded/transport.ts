@@ -6,6 +6,13 @@ export class HelperCleanupError extends Error {
   constructor() { super("Embedded helper cleanup was not confirmed; retain its store lease until owner exit is confirmed."); }
 }
 
+/** Only closed-protocol classifications cross IPC, never native error text. */
+export class HelperOperationError extends Error {
+  constructor(readonly code: string, readonly phase: string | undefined, explanation: string) {
+    super(`Embedded helper rejected the operation (${code}${phase ? `; ${phase}` : ""}). ${explanation}`);
+  }
+}
+
 export type HelperDeadlines = { signal?: AbortSignal;
   startupTimeoutMs?: number; requestTimeoutMs?: number; shutdownTimeoutMs?: number };
 export type HelperLaunch = (bundle: { root: string; executable: string; entry: string }, env: NodeJS.ProcessEnv, workspace: string) => ChildProcess;
@@ -14,7 +21,7 @@ export function validateHelperDeadlines(options: HelperDeadlines) {
     if (!Number.isInteger(value) || value < 50 || value > 120_000) throw new Error("Embedded helper deadlines must be integers from 50 to 120000 ms.");
   options.signal?.throwIfAborted();
 }
-type Reply<D> = { id: number; ok: true; data: D } | { id: number; ok: false; code: string };
+type Reply<D> = { id: number; ok: true; data: D } | { id: number; ok: false; code: string; phase?: string };
 type Scope<D extends { kind: string }, C extends { op: string }> = {
   bundle: { root: string; executable: string; entry: string };
   store: { root: string; state: { storeID: string; workspace: string }; release(): Promise<void> };
@@ -22,6 +29,12 @@ type Scope<D extends { kind: string }, C extends { op: string }> = {
   parseRequest(value: unknown): { id: number; v: number; op: string };
   parseReply(value: unknown): Reply<D>;
   validateData(data: D): void;
+  /** Profile-specific bounds; metadata/auth retain their original 16-KiB fence. */
+  frameAllowed?(value: unknown): boolean;
+  rejectionMessage?: string;
+  /** Discovery workers terminate after a negative reply; close must join that
+   * cleanup, not race their exit with another IPC request. */
+  stopOnRejection?: boolean;
 };
 const launch: HelperLaunch = (bundle, env, workspace) => spawn(bundle.executable, [bundle.entry], {
   cwd: workspace, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "json",
@@ -82,11 +95,16 @@ export async function connectHelperTransport<D extends { kind: string }, C exten
   child.on("message", (value: unknown) => {
     if (ended) return;
     let reply: Reply<D>;
-    try { if (!boundedIPC(value)) throw new Error(); reply = scope.parseReply(value); }
+    try { if (!(scope.frameAllowed ?? boundedIPC)(value)) throw new Error(); reply = scope.parseReply(value); }
     catch { void stop(new Error("Embedded helper returned an invalid IPC reply.")).catch(() => {}); return; }
     const waiter = pending.get(reply.id);
     if (!waiter) { void stop(new Error("Embedded helper returned an unknown or duplicate request identity.")).catch(() => {}); return; }
-    if (!reply.ok) { waiter.reject(new Error(`Embedded helper rejected the operation (${reply.code}). No model request was made.`)); return; }
+    if (!reply.ok) {
+      const error = new HelperOperationError(reply.code, reply.phase, scope.rejectionMessage ?? "No model request was made.");
+      if (scope.stopOnRejection) void stop(error).catch(() => {});
+      else waiter.reject(error);
+      return;
+    }
     if (reply.data.kind !== waiter.kind) { void stop(new Error("Embedded helper reply belongs to a different operation.")).catch(() => {}); return; }
     try { scope.validateData(reply.data); }
     catch { void stop(new Error("Embedded helper returned data for a different store.")).catch(() => {}); return; }
@@ -101,7 +119,7 @@ export async function connectHelperTransport<D extends { kind: string }, C exten
     if (ended || (closing && !duringClose) || !child.connected) throw new Error("Embedded helper is not available.");
     if (pending.size >= 4 || nextID >= 10_000) throw new Error("Embedded helper request limit reached.");
     const message = scope.parseRequest({ ...command, v: scope.version, id: ++nextID });
-    if (!boundedIPC(message)) throw new Error("Embedded helper IPC request is too large.");
+    if (!(scope.frameAllowed ?? boundedIPC)(message)) throw new Error("Embedded helper IPC request is too large.");
     return await new Promise<D>((accept, reject) => {
       const onAbort = () => { void stop(new Error("Embedded helper request cancelled; no operation was replayed.")).catch(() => {}); };
       const timer = setTimeout(() => { void stop(new Error("Embedded helper request exceeded its deadline; no operation was replayed.")).catch(() => {}); }, timeout);

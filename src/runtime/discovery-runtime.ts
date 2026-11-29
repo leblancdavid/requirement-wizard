@@ -1,25 +1,50 @@
 import { startRuntime } from "./server.js";
 import { ClientError } from "@opencode/client";
+import { RuntimeTransportError, transportCode } from "./http.js";
 
 export type DiscoveryTransportPhase = "server startup" | "model catalog" | "input-capacity check" | "session creation" | "progress connection" | "model request" | "research evidence";
-export function discoveryTransportFailure(error: unknown, phase: DiscoveryTransportPhase, promptStarted: boolean) {
+export function discoveryTransportFailure(error: unknown, phase: DiscoveryTransportPhase, promptStarted: boolean, process?: ReturnType<NonNullable<Awaited<ReturnType<typeof startRuntime>>["processStatus"]>>) {
   if (!(error instanceof ClientError) || error.reason !== "Transport") return undefined;
+  const code = transportCode(error);
+  const details = [error instanceof RuntimeTransportError ? `operation: ${error.operation}` : undefined,
+    code ? `transport: ${code}` : undefined, process ? `owned server: ${process.state}${process.exitCode !== null ? ` (exit code ${process.exitCode})` : ""}` : undefined].filter(Boolean);
   return new Error(`OpenCode connection failed during ${phase}. ${promptStarted
     ? "The prompt may have been accepted; no automatic model retry was made."
-    : "No model prompt was sent by this request."} The attempt remains recorded. Continue discovery explicitly to retry the unfinished step within its remaining allowance; completed work is retained.`, { cause: error });
+    : "No model prompt was sent by this request."} The attempt remains recorded. Continue discovery explicitly to retry the unfinished step within its remaining allowance; completed work is retained.${details.length ? ` Connection diagnostics: ${details.join("; ")}.` : ""}`, { cause: error });
 }
 
 type Runtime = Awaited<ReturnType<typeof startRuntime>>;
 /** Exclusive leases: reuse the process, never sessions, prompts or permissions.
  * Failed/cancelled requests retire their process and are never retried here. */
 export class DiscoveryRuntimes {
-  private idle = new Map<string, { runtime: Runtime; timer: ReturnType<typeof setTimeout> }>();
+  private idle = new Map<string, { runtime: Runtime; timer?: ReturnType<typeof setTimeout> }>();
+  private actions = new Set<symbol>();
   private owned = new Set<Runtime>();
   private starting = new Set<Promise<Runtime>>();
   private retired = new WeakMap<Runtime, Promise<void>>();
   private closing = false;
   private shutdown?: Promise<void>;
   constructor(private readonly start: typeof startRuntime, private readonly idleMs: number) {}
+
+  /** Keep only owned processes warm across local planning in an explicit action.
+   * No prewarming, shared sessions, prompts or provider calls. Last owner release
+   * closes idle runtimes immediately instead of extending background lifetime. */
+  beginAction(signal: AbortSignal): () => Promise<void> {
+    signal.throwIfAborted();
+    if (this.closing) throw new Error("Discovery runtime is closing.");
+    const owner = Symbol(); this.actions.add(owner);
+    for (const saved of this.idle.values()) { clearTimeout(saved.timer); delete saved.timer; }
+    let finished: Promise<void> | undefined;
+    const end = () => finished ??= (async () => {
+      signal.removeEventListener("abort", abort); this.actions.delete(owner);
+      if (this.actions.size) return;
+      const idle = [...this.idle.values()]; this.idle.clear();
+      await Promise.all(idle.map(saved => { clearTimeout(saved.timer); return this.retire(saved.runtime); }));
+    })();
+    const abort = () => { void end().catch(() => {}); };
+    signal.addEventListener("abort", abort, { once: true });
+    return end;
+  }
 
   async acquire(model: string, workspace: string, signal: AbortSignal, research = false) {
     signal.throwIfAborted();
@@ -59,9 +84,10 @@ export class DiscoveryRuntimes {
     return { runtime, release: async (healthy: boolean) => {
       if (released) return;
       released = true;
-      if (!healthy || signal.aborted || this.closing || !this.idleMs || this.idle.has(key) || this.idle.size >= 2) {
+      if (!healthy || signal.aborted || this.closing || (!this.idleMs && !this.actions.size) || this.idle.has(key) || this.idle.size >= 2) {
         await this.retire(runtime); return;
       }
+      if (this.actions.size) { this.idle.set(key, { runtime }); return; }
       const timer = setTimeout(() => {
         this.idle.delete(key);
         void this.retire(runtime).catch(() => {});

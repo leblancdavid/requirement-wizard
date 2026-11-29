@@ -245,7 +245,9 @@ test("publication sharing preserves exact ordered JSON and copy-on-write portabl
     const shared = jobs.map(j => pool.share(j));
     assert.equal(shared[0]!.retrievalWork, shared[1]!.retrievalWork);
     const snapshot = (revision: number) => f.store.get(p.id, revision);
-    const ordinary = continuationState(p, jobs, [], snapshot), transferred = continuationState(p, shared, [], snapshot, snapshot, snapshot, undefined, { transferJobs: true });
+    const disposable = [...shared];
+    const ordinary = continuationState(p, jobs, [], snapshot), transferred = continuationState(p, disposable, [], snapshot, snapshot, snapshot, undefined, { transferJobs: true });
+    assert.equal(disposable.length, 0, "Only the explicitly transferred array is consumed");
     assert.deepEqual(renderWorkspace(p, undefined, transferred), renderWorkspace(p, undefined, ordinary));
     assert.deepEqual(jobs, before); assert.deepEqual(shared, before);
     assert.equal(pool.share(structuredClone(job)).retrievalWork, shared[0]!.retrievalWork, "Sanitization cannot invalidate the sharing index");

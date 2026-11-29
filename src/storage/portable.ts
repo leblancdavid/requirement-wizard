@@ -81,7 +81,8 @@ function portableJob(job: Job, linked: boolean, definitionKey: (epicID: string) 
 export function continuationState(project: Project, jobs: Job[], submissions: Submission[], snapshot: (revision: number) => Project,
   portableSnapshot: (revision: number) => Project | PortableSnapshotRecords = snapshot,
   refinementSnapshot: (revision: number) => DecisionEvidenceProject = snapshot, profile?: ContinuationProfile,
-  options: { transferJobs?: boolean } = {}): Continuation {
+   options: { transferJobs?: boolean; releaseHistory?: () => void; consumeJobs?: (jobs: Job[]) => boolean;
+     consumeObjects?: (objects: Record<string, unknown>, shape: ReturnType<typeof portableStateShape>) => void } = {}): Continuation {
   const started = performance.now();
   const waiting = submissions.filter((s) => !["completed", "superseded"].includes(s.status) || s.overlapFollowup?.state === "pending" || !!s.resolutions?.length);
   const waitingIDs = new Set(waiting.map((s) => s.id));
@@ -214,7 +215,8 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
   const kept = new Map([...selected.values()].map((job) => [job.id, portableJob(job, linked.has(job.id), currentDefinitionKey, options.transferJobs)]));
   for (const job of kept.values()) {
     for (const id of [job.retrievalWork?.originJobID, job.retrievalWork?.continuation?.sourceJobID, job.retrievalWork?.reuse?.sourceJobID,
-      job.retrievalWork?.epicStages?.collectionBaseline?.sourceJobID]) {
+      job.retrievalWork?.epicStages?.collectionBaseline?.sourceJobID,
+      ...job.retrievalWork?.epicStages?.receipts.flatMap(r => r.reusedFrom ? [r.reusedFrom.sourceJobID] : []) ?? []]) {
       const source = id && all.get(id);
       if (source && !kept.has(source.id)) {
         // Preserve required ancestors even when they are not current standalone
@@ -223,6 +225,15 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
         kept.set(source.id, portableJob(source, true, currentDefinitionKey, options.transferJobs));
       }
     }
+  }
+  const order = new Map(jobs.map((job, index) => [job.id, index]));
+  if (options.transferJobs) {
+    // Publication owns these inputs. Selection/ancestry is now complete: do not
+    // retain the discarded paid archive while historical snapshot deltas grow.
+    // Non-transferring callers retain the original, immutable input behavior.
+    jobs.length = 0;
+    selected.clear(); all.clear(); baselineJobs.clear();
+    options.releaseHistory?.();
   }
   const revisions = new Set<number>();
   for (const job of kept.values()) {
@@ -282,14 +293,25 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
     for (const revision of [submission.appliedRevision, submission.appliedRevision - 1]) { revisions.add(revision); requiredRevisions.add(revision); }
   }
   if (profile) profile.selectionMs = performance.now() - started;
+  let retainedJobs = [...kept.values()].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  let jobsConsumed = false;
+  // Required origins/revisions are now fixed. A publication-owned sink can stage
+  // the exact paid ledgers before historical normalization allocates its graph.
+  if (options.transferJobs && options.consumeJobs?.(retainedJobs)) {
+    retainedJobs.length = 0; kept.clear(); jobsConsumed = true;
+  }
   const base = portableProject(project) as Record<string, unknown>;
   // The current snapshot is identical for every historical comparison. Serialize
   // each field/array item once, rather than hundreds of times on large projects.
-  const baseJSON = new Map(Object.entries(base).map(([key, value]) => [key, JSON.stringify(value)]));
+  // Arrays already have per-record encodings below. Do not also retain a full
+  // joined JSON copy of every large array just for the rare scalar/type-change
+  // branch; compute that comparison lazily when an old field is not an array.
+  const baseJSON = new Map(Object.entries(base).filter(([, value]) => !Array.isArray(value)).map(([key, value]) => [key, JSON.stringify(value)]));
   const baseItems = new Map(Object.entries(base).filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
     .map(([key, value]) => [key, value.map((item) => JSON.stringify(item))]));
   const snapshots: Record<string, Delta> = {};
   const objects: Record<string, unknown> = {};
+  const consumedObjects = new Set<string>(), compatibilityObjects: Record<string, unknown> = {};
   // Invocation-local exact-string memo: identical historical records need one
   // hash, not hundreds. Bound retained key bytes; never omit an uncached value.
   const digests = new Map<string, string>(); let digestBytes = 0;
@@ -305,7 +327,7 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
     }
     // Most historical objects already exist in another delta. Parse each distinct
     // retained object once, not every repeated record in every full snapshot.
-    if (!Object.hasOwn(objects, key)) objects[key] = JSON.parse(encoded) as unknown;
+    if (!Object.hasOwn(objects, key) && !consumedObjects.has(key)) objects[key] = JSON.parse(encoded) as unknown;
     return key;
   };
   for (const revision of [...revisions].sort((a, b) => a - b)) {
@@ -341,16 +363,46 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
         delta[key] = { prefix, suffix, items: encoded.slice(prefix, encoded.length - suffix).map(intern) };
       } else {
         const encoded = Array.isArray(before) ? `[${before.join(",")}]` : before ?? undefined;
-        if (encoded === baseJSON.get(key)) continue;
+        if (encoded === (Array.isArray(after) ? JSON.stringify(after) : baseJSON.get(key))) continue;
         delta[key] = { value: intern(encoded ?? "null") };
       }
     }
     snapshots[String(revision)] = delta;
     if (profile) profile.deltaMs += performance.now() - deltaStarted;
+    if (jobsConsumed && options.consumeObjects) {
+      for (const key of Object.keys(objects)) {
+        consumedObjects.add(key);
+        compatibilityObjects[key] = portableCompatibilityValue(objects[key]);
+      }
+      const window: Record<string, unknown> = {};
+      for (const entry of Object.values(delta)) for (const key of "value" in entry ? [entry.value] : entry.items)
+        window[key] = compatibilityObjects[key];
+      options.consumeObjects(objects, portableStateShape(project, emptyExecution(), {
+        formatVersion: 1, jobs: [], submissions: [], snapshots: { [revision]: delta }, objects: window,
+      }));
+    }
   }
-  const order = new Map(jobs.map((job, index) => [job.id, index]));
-  return { formatVersion: 1, jobs: [...kept.values()].sort((a, b) => order.get(a.id)! - order.get(b.id)!), submissions: waiting.map((s) => ({ ...s, auto: false,
+  return { formatVersion: 1, jobs: retainedJobs, submissions: waiting.map((s) => ({ ...s, auto: false,
     ...(s.status === "processing" ? { status: "saved" as const } : {}) })), snapshots, objects };
+}
+
+/** Format-selection metadata only, NEVER evidence or serialized continuation.
+ * Preserve exactly the predicates used below, not historical bodies. */
+export function portableCompatibilityValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(portableCompatibilityValue);
+  if (!value || typeof value !== "object") return null;
+  const result: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (["combinedReview", "mixedReview", "organizationBasis", "updateTargets", "guard", "groupKey"].includes(key)) result[key] = true;
+    else if (["baseline", "split", "splitRequirementIDs"].includes(key)) result[key] = !!child;
+    else if (key === "format" && typeof child === "number") result[key] = child;
+    else if (key === "policy") result[key] = child === "exact-decomposition-batches-v1" ? child : null;
+    else {
+      const nested = portableCompatibilityValue(child);
+      if (nested && (Array.isArray(nested) ? nested.some(Boolean) : Object.keys(nested).length)) result[key] = nested;
+    }
+  }
+  return Object.keys(result).length ? result : null;
 }
 
 /** Keep semantic assessment identity intact. Session/process logs are not needed
@@ -461,9 +513,7 @@ function requiresRequirementSplits(project: Project, continuation?: Continuation
   };
   return project.refinements.some(p => !!p.split) || !!continuation && marked(continuation);
 }
-export function portableFiles(project: Project, execution: ExecutionState, continuation?: Continuation, stagedContinuation = false) {
-  const { model: _model, sources: _sources, questions: _questions, requirements: _requirements, research: _research, scans: _scans, epics: _epics,
-    ...state } = project;
+export function portableStateShape(project: Project, execution: ExecutionState, continuation?: Continuation) {
   // New change-review exports, including retained v1 work, preserve the exact
   // array base used by historical deltas. Older format-4 files remain readable.
   const answerState = !!continuation?.jobs.some(j => j.answerGroupWork);
@@ -473,7 +523,13 @@ export function portableFiles(project: Project, execution: ExecutionState, conti
   const boundedRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairContexts);
   const responseCapacityState = !!continuation?.jobs.some(j => j.answerGroupWork?.responseCapacity || j.answerGroupWork?.responseRecovery || j.answerGroupWork?.receipts.some(r => r.recovery));
   const progressRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairPolicy);
-  const sharedFormat = requiresRequirementSplits(project, continuation) ? 63
+  const sharedFormat = continuation?.jobs.some(j => j.submissionWork?.proposalRead?.policy === "saved-answer-first-v1") ? 69
+    : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.discoveryPolicy === "candidate-frontiers-v2") ? 68
+    : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.checkPolicy || j.retrievalWork?.epicStages?.receipts.some(r => r.reusedFrom)) ? 67
+    : continuation?.jobs.some(j => ["pending-question-units-v3", "target-decision-units-v4"].includes(j.context?.epicReview?.recordGrouping ?? "")) ? 66
+    : continuation?.jobs.some(j => j.submissionWork?.proposalRead?.policy === "scoped-review-target-v1") ? 65
+    : continuation?.jobs.some(j => j.answerGroupWork?.verificationPacking) ? 64
+    : requiresRequirementSplits(project, continuation) ? 63
     : project.sources.some(s => !!s.savedResponseResolution) || continuation?.submissions.some(s => !!s.resolutions?.length) || continuation?.jobs.some(j => !!j.submissionWork?.humanResolution) ? 62
     : continuation?.jobs.some(j => !!j.submissionWork?.draftRepair?.contextPolicy) ? 61
     : continuation?.jobs.some(j => !!j.submissionWork?.supportPolicy || !!j.submissionWork?.supportRecovery) ? 60
@@ -501,7 +557,18 @@ export function portableFiles(project: Project, execution: ExecutionState, conti
     || j.context?.epicReview?.contextPolicy === "staged-dense-records-v5" || j.retrievalWork?.epicStages?.contextPolicy === "staged-dense-records-v5");
   const evidenceState = requiresChangeReviewState(project, continuation) || answerState || efficientState || !!sharedFormat && sharedFormat >= 41;
   const recordOrder = evidenceState ? Object.fromEntries(portableRecordFields.map((field) => [field, project[field].map((record) => record.id)])) : undefined;
-  return { "state.json": json({ formatVersion: sharedFormat ?? (rulePermissionState ? 20 : tightReadState ? 19 : efficientState ? 18 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 7)) ? 17 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 6)) ? 16 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 5)) ? 15 : continuation?.jobs.some(j => j.answerGroupWork?.verificationRecovery || j.answerGroupWork?.evidencePages?.some(p => p.format === 4)) ? 14 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 3)) ? 13 : continuation?.jobs.some(j => j.answerGroupWork?.pageRecovery || j.answerGroupWork?.evidencePages?.some(p => p.format === 2)) ? 12 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages) ? 11 : continuation?.jobs.some(j => j.answerGroupWork?.sourceSupport) ? 10 : answerState ? 9 : requiresSharedChangeState(project, continuation) ? 8 : requiresIncrementalChangeState(project, continuation) ? 7 : requiresEvidenceChangeState(project, continuation, 3) ? 6 : evidenceState ? 5 : requiresProvenanceState(project, continuation, execution, "mixedReview") ? 3 : requiresProvenanceState(project, continuation, execution) ? 2 : 1), project: state, ...(recordOrder ? { recordOrder } : {}) }), "execution.json": json({ formatVersion: 1, execution: portableExecution(execution) }),
+  return { formatVersion: sharedFormat ?? (rulePermissionState ? 20 : tightReadState ? 19 : efficientState ? 18 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 7)) ? 17 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 6)) ? 16 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 5)) ? 15 : continuation?.jobs.some(j => j.answerGroupWork?.verificationRecovery || j.answerGroupWork?.evidencePages?.some(p => p.format === 4)) ? 14 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages?.some(p => p.format === 3)) ? 13 : continuation?.jobs.some(j => j.answerGroupWork?.pageRecovery || j.answerGroupWork?.evidencePages?.some(p => p.format === 2)) ? 12 : continuation?.jobs.some(j => j.answerGroupWork?.evidencePages) ? 11 : continuation?.jobs.some(j => j.answerGroupWork?.sourceSupport) ? 10 : answerState ? 9 : requiresSharedChangeState(project, continuation) ? 8 : requiresIncrementalChangeState(project, continuation) ? 7 : requiresEvidenceChangeState(project, continuation, 3) ? 6 : evidenceState ? 5 : requiresProvenanceState(project, continuation, execution, "mixedReview") ? 3 : requiresProvenanceState(project, continuation, execution) ? 2 : 1), ...(recordOrder ? { recordOrder } : {}) };
+}
+export function portableFiles(project: Project, execution: ExecutionState, continuation?: Continuation, stagedContinuation = false,
+  consumedShape?: ReturnType<typeof portableStateShape>, multipart = false, omitExecution = false) {
+  const { model: _model, sources: _sources, questions: _questions, requirements: _requirements, research: _research, scans: _scans, epics: _epics,
+    ...state } = project;
+  const shape = portableStateShape(project, execution, continuation);
+  const combined = consumedShape && consumedShape.formatVersion > shape.formatVersion ? consumedShape : shape;
+  const recordOrder = combined.recordOrder ?? (multipart
+    ? Object.fromEntries(portableRecordFields.map(field => [field, project[field].map(record => record.id)])) : undefined);
+  return { "state.json": json({ formatVersion: Math.max(combined.formatVersion, multipart ? 48 : 1), project: state,
+    ...(recordOrder ? { recordOrder } : {}) }), ...(!omitExecution ? { "execution.json": json({ formatVersion: 1, execution: portableExecution(execution) }) } : {}),
     ...(!stagedContinuation ? { "continuation.json": json(continuation ?? { formatVersion: 1, jobs: [], submissions: [], snapshots: {}, objects: {} }) } : {}) };
 }
 
@@ -624,8 +691,8 @@ export type PortableProject = { project: Project; execution: ExecutionState; con
 const portableRecordFields = ["epics", "sources", "questions", "requirements", "research", "scans"] as const;
 export function decodePortable(files: Record<string, string>, selection: ModelSelection): PortableProject {
   const read = (name: string) => { if (!files[name]) throw new Error(`Portable project is missing ${name}. Legacy exports must first be upgraded by the originating app.`); return JSON.parse(files[name]); };
-  const state = z.object({ formatVersion: z.number().int().min(1).max(63), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
-  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–63 require exact record ordering; older formats cannot carry that new metadata.");
+  const state = z.object({ formatVersion: z.number().int().min(1).max(69), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
+  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–69 require exact record ordering; older formats cannot carry that new metadata.");
   const projectIndex = z.object({ formatVersion: z.literal(2), projectID: z.string(), features: z.array(z.object({ id: z.string(), data: z.string() }).passthrough()) }).passthrough().parse(read("project.json"));
   if (state.project.id !== projectIndex.projectID) throw new Error("Portable project metadata identity mismatch.");
   for (const key of ["name", "summary", "goals", "actors", "assumptions", "origin"]) if (JSON.stringify(state.project[key]) !== JSON.stringify(projectIndex[key])) throw new Error(`Portable project metadata mismatch: ${key}. Resolve the shared checkpoint before opening.`);
@@ -669,6 +736,18 @@ export function decodePortable(files: Record<string, string>, selection: ModelSe
   }).strict().parse(decodeContinuationParts(files, rawContinuation)) as Continuation;
   if (state.formatVersion < 63 && requiresRequirementSplits(project, continuation))
     throw new Error("Requirement decomposition requires portable state format 63. Saved work was not overwritten.");
+  if (state.formatVersion < 69 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.policy === "saved-answer-first-v1"))
+    throw new Error("Saved-answer-first proposals require portable state format 69. Saved work was not overwritten.");
+  if (state.formatVersion < 68 && continuation.jobs.some(j => j.retrievalWork?.epicStages?.discoveryPolicy === "candidate-frontiers-v2"))
+    throw new Error("Multi-frontier candidate schedules require portable state format 68. Saved work was not overwritten.");
+  if (state.formatVersion < 67 && continuation.jobs.some(j => j.retrievalWork?.epicStages?.checkPolicy || j.retrievalWork?.epicStages?.receipts.some(r => r.reusedFrom)))
+    throw new Error("Exact epic check contracts and reuse require portable state format 67. Saved work was not overwritten.");
+  if (state.formatVersion < 66 && continuation.jobs.some(j => ["pending-question-units-v3", "target-decision-units-v4"].includes(j.context?.epicReview?.recordGrouping ?? "")))
+    throw new Error("Bounded-prefix discovery packing requires portable state format 66. Saved work was not overwritten.");
+  if (state.formatVersion < 65 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.policy === "scoped-review-target-v1"))
+    throw new Error("Target-first requirement reviews require portable state format 65. Saved work was not overwritten.");
+  if (state.formatVersion < 64 && continuation.jobs.some(j => j.answerGroupWork?.verificationPacking))
+    throw new Error("Support-unit shared verification requires portable state format 64. Saved work was not overwritten.");
   if (state.formatVersion < 56 && requiresSeparateAnswerAuthority(project, continuation))
     throw new Error("Separate question targets and cross-feature answer permissions require portable state format 56. Saved work was not overwritten.");
   if (state.formatVersion < 57 && continuation?.jobs.some(j => !!j.answerGroupWork?.scopePolicy))
@@ -884,7 +963,7 @@ export function decodePortable(files: Record<string, string>, selection: ModelSe
     if (job.projectID !== project.id) throw new Error("Portable job belongs to another project.");
     if (job.expectedRevision > project.revision) throw new Error("Portable job references a future project revision.");
     if (needsOriginalRevision(job) && !revisions.has(job.expectedRevision)) throw new Error("Portable checkpoint is missing its original revision.");
-    if (job.retrievalWork?.epicStages?.collectionBaseline || job.retrievalWork?.epicStages?.verification || job.retrievalWork?.epicStages?.discoveryPolicy) {
+    if (job.retrievalWork?.epicStages?.collectionBaseline || job.retrievalWork?.epicStages?.verification || job.retrievalWork?.epicStages?.discoveryPolicy || job.retrievalWork?.epicStages?.checkPolicy) {
       if (!job.context?.epicReview) throw new Error("Incremental collection is missing its exact scope.");
       // Validate historical paid work using its recorded model, not the account
       // selection used to open the clone. This grants no new-model currentness.

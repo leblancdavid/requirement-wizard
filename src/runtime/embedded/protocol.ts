@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const helperSDKVersion = "2.1.4";
+export const helperSDKVersion = "2.4.2";
 export const helperNodeVersion = "26.4.0";
 export const maxIPCBytes = 16_384;
 const envelope = { v: z.literal(1), id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) };

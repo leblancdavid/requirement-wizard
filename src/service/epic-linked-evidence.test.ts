@@ -83,7 +83,7 @@ test("new dense schedules co-locate exact question/options/answer units without 
   const f = fixture();
   try {
     const legacy = legacyBlocked(f), fresh = planEpicReview(f.project, [], "orders").task!;
-    assert.equal(fresh.review.recordGrouping, "pending-question-units-v2");
+    assert.equal(fresh.review.recordGrouping, "pending-question-units-v3");
     assert.deepEqual(new Set(fresh.batches!.flatMap(context => context.manifest.includedIDs)), new Set(legacy.contexts.flatMap(context => context.manifest.includedIDs)));
     for (const context of fresh.batches!) {
       assert.ok(context.manifest.characters <= 96000);
@@ -213,6 +213,14 @@ test("staged citation correction preserves the rejected reply and charges the sa
 test("citation-correction cancellation retains portable 45 compatibility and portable 49 continuation without repeating rejection history", async () => {
   const f = fixture();
   try {
+    const task = planEpicReview(f.project, [], "orders", [], undefined, { freshRecordGrouping: "pending-question-units-v2" }).task!;
+    const stages: EpicStages = { format: 1, contextPolicy: "staged-dense-records-v5", planKey: epicBatchKey(task.batches!),
+      batches: task.batches!.length, phase: "discover", nextBatch: 0, candidates: emptyEpicDraft(), receipts: [],
+      completionPolicy: "empty-proposals-v1", proposalPolicy: "independent-frontier-v1" };
+    validateEpicStages(f.project, task.review, stages, task.batches!);
+    const seed = f.store.beginJob(f.project.id, f.project.revision).job; f.store.claimJob(seed.id, Date.now() + 60000);
+    f.store.checkpointRetrieval(seed.id, { format: 1, research: false, stages: [], attempts: 0, epicStages: stages }, task.context!.manifest);
+    f.store.failJob(seed.id, "interrupted", "Retain a historical binary-prefix layout for the old portable-reader gates");
     const controller = new AbortController();
     const stopped = await new DiscoveryService(f.store, { async analyze() { return badCitation(); } })
       .analyze(f.project.id, f.project.revision, { gapMode: "epic", focusEpicID: "orders", research: false, signal: controller.signal,
@@ -308,7 +316,7 @@ test("new schedules repeat every mandatory pending question/options without chan
   try {
     const legacy = pendingBlocked(f), fresh = planEpicReview(f.project, [], "orders").task!;
     const pending = f.project.questions.filter(q => q.status === "pending");
-    assert.equal(fresh.review.recordGrouping, "pending-question-units-v2");
+    assert.equal(fresh.review.recordGrouping, "pending-question-units-v3");
     for (const context of fresh.batches!) {
       const questions = expandedEvidence(context.data).questions as Project["questions"];
       for (const q of pending) assert.deepEqual(questions.find(value => value.id === q.id), q);

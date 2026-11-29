@@ -1,5 +1,520 @@
 # Data migrations and upgrade compatibility
 
+## Action-local planning cache reader and revision guards (2026-11-28)
+
+No schema/cache-generation, portable format, assessment/task fingerprint or
+persisted payload changes. The same existing context envelopes are fully validated
+once per explicit planning action, rather than once per fallback namespace. The
+reader retains bounded computation only and returns private copies; it is discarded
+when worker progress begins and never reused across actions. Aggregate pool
+eviction can cause local recomputation, never inference replay or paid-work loss.
+Unsupported future envelopes are rejected on each new action before use; normal
+replacement writes retain their existing independent format guards.
+
+Revision-only progress, post-plan and root-checkpoint guards now read the indexed
+concurrency counter rather than reparsing the project. Initial project/schema
+admission, historical evidence validation, current-evidence reads and transaction
+boundaries are unchanged. Existing jobs, contexts, receipt keys, attempts and
+completed work remain usable without rewrite or migration. The 224-test regression
+run includes existing upgrade/rollback/reopen/portable continuation cases, plus
+new stale-before-dispatch and unchanged cache-content checks. See
+[work counts and limits](discovery-performance.md#planning-overhead-action-local-cache-reads-and-scalar-revision-checks-2026-11-28).
+
+## Phased portable publication (2026-11-28; no new persisted format)
+
+No SQLite/schema, project revision, task fingerprint, cache generation, assessment
+or paid-ledger migration is introduced. Publication-private jobs and historical
+object bodies are now consumed by the existing format-2 part writer before the
+next large allocation; the normal reader reconstructs the same format-1 logical
+continuation. Existing state-format predicates are preserved using transient
+format-only marker projections, never substituted evidence. Multipart state
+retains its existing minimum 48 and normal conditional feature versions.
+
+`execution.json` uses the existing exact staged pretty-JSON writer. Its bytes,
+hash and manifest position are unchanged. Different part boundaries/ordering may
+change part/index/manifest hashes; they are ordinary owned workspace artifacts,
+not semantic assessment or paid-task identities. Old folders remain readable and
+existing managed-file conflict checks, intended-hash journals, revision/generation
+checks, leases and atomic manifest-last publication remain enforced.
+
+Failures discard only private owned staging files; committed SQLite originals and
+paid attempts remain authoritative and no inference is replayed. Tests cover
+decoded equivalence, foreign edits/live leases, failure cleanup, clone continuation
+and existing upgrades. Real-copy verification matches all selected continuation
+records and six authoritative database tables exactly. Source schema 100 was not
+migrated; only the isolated copy adopted the previously implemented schema 101.
+See [reproduction, checks and qualification limits](storage-optimization.md#portable-save-memory-qualification-on-an-isolated-real-copy-2026-11-28).
+
+## Saved-answer-first proposals: SQLite 100 → 101, conditional portable 69
+
+Fresh individual overflow answers without scoped-answer permission may bind
+`submissionWork.proposalRead.policy: saved-answer-first-v1`. One bounded proposal
+starts from exact task pins, the original answer/question and complete supporting
+sources for requirements explicitly present in the task. Other mandatory originals
+remain requestable and all still require frozen-draft verification. This is not a
+scoped-permission grant, original-evidence read, completed check or precedence
+decision. If complete proposal support is unavailable, oversized or exceeds the
+512-record bound, the existing all-read route remains available unchanged.
+
+SQLite migration 101 is a transactional reader fence only: no jobs, source inputs,
+revisions, context/material/plan keys, attempts, grants or completed work are
+rewritten. Existing schedules without the marker retain their original contexts
+and paid read/check sequence. Even unpaid old schedules do not automatically adopt
+the policy; changed-evidence replan preserves a new schedule's policy only if it
+already had it. Ordinary compatibility failures continue to retain saved work.
+Local proposal diagnostics admit the new policy and fresh cost routing uses the
+same planner as dispatch.
+
+Portable output selects format 69 only when a retained job uses the new policy.
+Older exports keep their prior conditional format. Decoding rejects a policy
+under a marker below 69 and unsupported future formats without overwriting files.
+Clones retain proposal receipts and resume unpaid frozen checks, not new proposal
+inference. Historical paid all-read work is never converted to save calls.
+
+Upgrade tests cover exact raw job preservation across 100→101 and repeated reopen,
+retained paid all-read continuation, transactional rollback/retry after an unknown
+policy, and new-policy portable export/adoption that skips the paid proposal.
+See [measurement and qualification limits](discovery-performance.md#saved-answer-collection-reduction-sqlite-101-2026-11-28).
+
+## SDK pre-dispatch cursor validation and terminal cleanup (2026-11-28)
+
+No schema, journal format, reader-fence version or task fingerprint changes.
+Native message cursors are anchors even at the end of a nonempty page; validation
+now follows bounded pages to confirm the same exact preparation prefix. The
+accepted semantic prefix and completed-result rules are unchanged, so valid paid
+work remains usable without reassessment. Existing prepared/dispatch journal
+files and failed-attempt records are not rewritten or cleared. Reopened sessions
+still cannot dispatch, and undispatched recovery still fails.
+
+Discovery IPC v4 gains additive, sanitized diagnostic phase values for binding,
+permissions, history and claim checks; worker/client are shipped together.
+No new persisted RPC is introduced. Terminal discovery rejection now joins
+owned-process cleanup before releasing its lease rather than racing an extra
+close command. Tests preserve marker bytes across rejection/cleanup and repeated
+close; real inference-disabled reopening of the prior failed attempt rejects
+recovery and closes cleanly. See
+[fixes and verification](embedded-helper-discovery.md#dispatch-cursor-and-terminal-cleanup-fixes-2026-11-28).
+
+2026-11-28 developer end-to-end comparison: explicit different-route admission
+and comparison-only WebSocket guards add no persisted app/schema/fingerprint
+changes. Existing journals, paid-attempt evidence and accounts remain untouched;
+no migration or repeated model work is required. The attempted run failed before
+its dispatch claim; this does not authorize clearing attempts or saved evidence.
+
+## Comparison preflight activation (2026-11-28; no persisted app-format change)
+
+The developer comparison now stages a proper local V2 plugin directory and
+explicitly awaits canonical plugin activation in its own newly initialized
+disposable repository before reading inventory. `--preflight-only` cannot reach
+model submission. Sanitized temporary comparison artifacts gain guard-active and
+route/transport classifications; no project records, provider settings, account
+selections, auth stores, paid ledgers, native recovery records, schema versions
+or fingerprints change. No migration/reassessment is needed. The route assertion
+remains fail-closed: the installed Codex/WebSocket connection is not silently
+replaced by the isolated SDK token-sharing API/HTTP connection. See
+[verification and remaining comparison boundary](embedded-helper-discovery.md).
+
+## Embedded SDK 2.1.4 → 2.4.2 reader fence (2026-11-28)
+
+Only the independently staged helper dependency graph advances; the root HTTP
+client stays at 2.1.4 and project SQLite/portable formats are unchanged. State
+formats 1 (metadata) and 2 (auth) retain their structure. `sdkVersion` is an admission/
+downgrade fence, separate from store UUID and project concurrency revisions.
+
+Under the existing exclusive lease, acquire validates the exact old/current
+marker, workspace/profile and auth ACL before writing a fsynced temporary marker
+and atomically renaming it over the old marker. The only changed value is
+`sdkVersion: 2.4.2`. This happens **before** native database import/open, so an
+interruption leaves either an old marker with no newer native open, or a new
+marker that admits only the newer SDK. Native SQLite migrations remain SDK-owned;
+no credential values or native database copies are read/produced by this bridge.
+Stable IDs, source workspaces, recovery files and original evidence are preserved.
+Future SDK markers reject without overwrite. Old bundles remain recognizable but
+are rejected for launch by the new resolver; old workers reject the new marker.
+
+Tests cover protection failure before publication, exact evidence preservation,
+repeated reopen, future-format rejection and an actual 2.1.4 native empty-session
+upgrade with retained ID and rejected downgrade. Native signed-in reopens preserve
+the actual connection identity; one initial status command failed, later explicit
+ones passed. Interruption at every native migration step, provider token refresh
+and completed/in-flight inference upgrades are not qualified.
+
+The discovery initializer now admits the location/provider catalog before IPC
+ready. The no-tools guard removes machine-specific system context for future pilot
+requests; it does not rewrite stored prompts/results or mark older receipts current
+under a new input hash. New optional request receipts are diagnostics, not proposal/
+assessment authority. Existing native preparation switch messages are accepted only
+as a bounded exact pre-user prefix; intervening activity still rejects. Recovery
+journal format 1 and paid-attempt accounting are unchanged.
+
+The approved two-call HTTP/SDK comparison stopped at HTTP guard admission, before
+any model submission. No fallback, paid retry, project route migration or data reset
+was made. See [upgrade behavior and exact limits](embedded-helper-discovery.md).
+
+## SDK comparison metadata preflight (2026-11-28; no stored-format change)
+
+An additive bounded `catalog` operation in discovery IPC 4 projects only OpenAI
+model IDs, enabled flags and variant IDs. Metadata/auth protocols are unchanged;
+recovery-only clients/workers deny this operation. Older discovery bundles reject
+the unknown operation rather than changing routes or sending inference. No project
+schema, journal record, auth state, paid attempt, fingerprint or completed result
+changes. Replacing the unsupported `tools` session-hook registration with the pinned
+SDK's declared `context` hook removes advertised tools as originally intended;
+the existing no-tool output validation remains unchanged. No reassessment or
+provenance rewrite is needed.
+
+Metadata preflight found the installed CLI has advanced to 2.4.2 while the SDK is
+still 2.1.4; the exact Terra 6.1 Fast model is absent from its fixed whitelist. No
+SDK/client dependency upgrade, credential migration or paid model call was made.
+Any later SDK upgrade must independently preserve/requalify the existing auth
+store and journal; this preflight does not authorize resetting them.
+
+## Recoverable embedded discovery (bundle 3 → 4, new journal 1; 2026-11-28)
+
+The developer-only SDK discovery capability moves from `discovery-no-tools-v1` /
+IPC 3 to `discovery-no-tools-v2` / IPC 4. Two-phase preparation/owner persistence/
+one-shot dispatch replaces the old single generation RPC. Bundle formats 1–3 retain
+their existing metadata/auth readability; new discovery refuses older bundles.
+Previous bundles are retained by staging. App project routes, SQLite versions,
+portable formats, paid attempts and semantic fingerprints are unchanged.
+
+The existing protected `chatgpt-auth-v1` state format 2, UUID, credentials and native
+SDK database remain in place. An additive `discovery-recovery-v1/` journal (strict
+record format 1) holds immutable preparation and dispatch-claim digests/provenance.
+No old prompt, result, account or session is rewritten. Old SDK sessions lacking
+this provenance are retained, not relabelled as recoverable or automatically
+replayed; the missing pre-dispatch evidence is the specific incompatibility.
+
+Prepared identities are fsynced before returning to the owner; claims are fsynced
+before inference. Duplicate/partial/future/mismatched files reject without overwrite.
+Only the preparing live helper can dispatch; reopened identities are read-only even
+if an interrupted/power-lost claim is absent. Recovery starts with inference disabled
+and no outbound networking, requires the original exact input/model/account/store,
+and never resets attempts or steals leases. There is no startup archive scan or
+automatic recovery/model request. Native message/result evidence remains in the
+SDK database rather than another journal copy.
+
+File-backed reopen, accepted-but-unacknowledged completion, repeated zero-inference
+recovery, failed owner commits/claims, malformed/future data preservation and bounded
+128-session storage tests pass. The relocated native package passes recovery-only
+startup/missing-session rejection and lease/state-preserving reopen. Live completed
+provider-result and in-flight interruption qualification remain open. See
+[recovery protocol and exact checks](embedded-helper-discovery.md).
+
+## Action-scoped runtime reuse and SDK discovery pilot (2026-11-28)
+
+Owned-process action lifetimes are memory-only; they change no saved schedules,
+attempt allowances, sessions, project schemas, fingerprints or portable formats.
+Explicit queue processing/discovery holds at most two idle profile-specific
+processes across local planning; sessions remain fresh and failed work is not
+replayed. No data migration or reassessment is required.
+
+Embedded helper bundle manifest 2 → 3 adds a separate discovery IPC v3 entrypoint.
+Formats 1/2 retain their original metadata/auth capability; old bundles reject
+discovery without fallback. Auth state format 2 and its store UUID, exclusive
+lease, credentials and SDK database remain in place; discovery requires an
+existing consented protected auth store, not a conversion of metadata state.
+Project routes are unchanged. This first pilot had no paid-work recovery; the
+subsequent bundle-4 follow-up above adds deterministic recovery safeguards but is
+still not enabled for normal persisted project processing.
+See [pilot boundaries and checks](embedded-helper-discovery.md).
+
+## Bounded candidate frontiers (SQLite 99 → 100; conditional portable 68)
+
+Migration 100 is a transactional reader fence with no payload rewrite. Fresh
+explicit question-batch discovery selects `candidate-frontiers-v2`: up to three
+distinct original packets (first/middle/last, deduplicated for one/two packets)
+contribute to one bounded draft, followed by the existing all-original frozen
+verification. Stored receipt batch indexes remain sequential read/check positions;
+the versioned policy deterministically reconstructs the source packet. Paid v1
+screens, full-review schedules, attempts, outputs, assessments and fingerprints
+are never relabelled or restarted to adopt v2. Resume uses the saved policy.
+
+Portable format 68 is conditional on v2 work; v1/exact-check work retains its
+previous format. Adoption replays each frontier against its exact original packet,
+and downgraded/future formats reject before writes. Startup validates discovery
+policies, including future-policy rollback/retry. Diagnostic read/check counts and
+empty-screen log classification account for both policies. V2 is still candidate
+sampling, not full original collection or proof of scope completeness.
+
+Two representation-only improvements accompany the fence: publication-private
+history references and structural-sharing lookup caches are released after exact
+selection/ancestry, before building historical deltas; exact negative planning
+proofs reuse the existing bounded `policy-miss` CPU-cache envelope. Neither changes
+portable output, source records, semantic assessment identity or model authority.
+Cache keys bind the complete current project input, old job/schedule identity and targets;
+unknown/changed receipts still take ordinary validation. No extra cache migration,
+history deletion, heap-cap increase or data reset is required. The production
+heap failure has not yet been rerun against an isolated copy of its original store.
+
+## Exact epic checks (SQLite 98 → 99; conditional portable 67)
+
+Migration 99 transactionally adds the partial `jobs_epic_check_sources` metadata
+index and reader fence. It rewrites no project, original, job, receipt, assessment,
+revision, model choice or attempt. Startup validates the new standalone check
+policy and a bounded nested provenance projection (at most sixteen receipts,
+16 KiB, one source); unknown future contracts reject without replacing saved work.
+The index may cost a one-time jobs-table scan/build during upgrade; selection is
+lazy at verification, not startup or UI polling. Ordered rollback/retry and repeated
+reopen tests preserve exact paid payloads and recover after an interrupted index
+migration or unsupported provenance is restored.
+
+Fresh dense schedules carry `checkPolicy: exact-epic-check-v1`; historical schedules
+without it retain their generic prompt and spent attempts. Reused validate receipts
+carry `attempts: 0` and `reusedFrom` with source job/revision/receipt, original plan
+and receipt hashes and complete decoded check identity. Replay/publication require
+the original completed paid job and snapshot; existing charged steps cannot be
+replaced, and saved receipt prefixes/check policies are immutable. No historical
+check is relabelled or reassessed just to upgrade its representation.
+
+Portable format 67 is emitted only when a saved exact check contract/provenance
+requires it. Older work keeps its existing conditional format. Required source jobs
+and original snapshots are included even if otherwise stale; adoption independently
+authenticates copied verdicts. Downgraded formats, missing ancestry and changed
+provenance reject before adoption. Numeric reuse diagnostics remain local-only;
+sessions and credentials are not exported. Upgrade/clone/cancellation tests verify
+remaining attempts and continuation without repeating saved candidate/source calls.
+This changes neither assessment identities nor existing semantic freshness rules.
+
+## Processing attribution and historical-packet reuse (SQLite 97 → 98; portable unchanged)
+
+Migration 98 is an ordered transactional reader fence for optional local numeric
+diagnostics. No project/job, original input, receipt, assessment, plan, fingerprint,
+revision or allowance is rewritten. Older measurements stay absent, not zero.
+The new reader accepts both old and new diagnostics; older binaries reject schema
+98. Interrupted migration/retry and repeated reopen retain exact saved work.
+
+New fields are `requests[].runtimeMs`, `requests[].context.submissionPacket`,
+`answerIntegration.cohortSearch.fitFailures` (at most sixteen numeric breakdowns)
+and `planningProgress.recordStagePacking.reusedOversizedProbes`. The bounded cohort
+startup projection grows from 4 KiB to 16 KiB to admit sixteen valid breakdowns;
+there is no new startup/history scan. Fixed schemas reject unknown keys and invalid
+numbers. These diagnostics remain excluded from portable continuation; there is no
+new portable format or model-call requirement.
+
+The failed-packet cache is invocation-local, including lazy worker retries, and
+holds at most 512 SHA-256 keys with numeric size/section measurements. Keys bind
+exact current planning material, actual revision, target/feature order and the
+complete detailed-record order. Only the byte-identical record V4/dense V5 wire
+family shares failures; earlier closure-based protocols do not. A cached overflow
+reconstructs the current original error metadata, not a context or accepted layout.
+Fitting packets still render independently. All historic paid algorithms/identities
+and mandatory reads/checks remain unchanged; no persistent cache namespace needs
+invalidation and no completed model work becomes stale.
+
+See [delivery plan](processing-improvement-plan.md) and
+[measurements](discovery-performance.md#implemented-seventh-slice-historical-packet-reuse-and-processing-attribution).
+
+## Post-wait saved-reply reset recovery (2026-11-28)
+
+No persisted-format, schema, fingerprint or assessment-semantic change. Existing
+jobs, paid replies, attempts, grants, identities and continuation plans are retained
+exactly; no startup migration, historical scan or automatic replay of old attempts
+is introduced. Future queued requests can repeat one failed post-wait message GET
+after a classified connection reset, within their original caller deadline. This
+is not a new model attempt or a refund/renewal of the original allowance. Exact
+prompt/model/completion/tool validation is unchanged; previous replies are never
+assumed current from a network error alone. General saved-session reads are unchanged.
+
+The bound is one extra GET for the whole traversal, not per page. Successful pages
+remain in memory once; no pagination restart or additional stored artifact/history
+is introduced. Persistent failures and non-reset errors remain failures. Cancellation
+preserves its original reason and prevents retry/acceptance of late output.
+Type check and 56 targeted tests passed, including first/later-page socket drops,
+invalid replies, cancellation and a repeated-reset 202-read bound. No live recovery
+was exercised. See [behavior and limits](runtime-spike.md#post-wait-saved-reply-reset-recovery-2026-11-28).
+
+## Discovery transport operation diagnostics (2026-11-26)
+
+Compatibility-only diagnostic extension; no database/portable schema bump, migration
+or fingerprint change. Existing jobs, receipts, charged attempts, staged layouts and
+completed work remain unchanged. Future transport diagnostic strings retain their
+existing prefix/continuation wording and append fixed operation identifiers,
+allowlisted nested error codes and the owned process's observed state/exit code.
+Older diagnostics remain readable but cannot be retroactively attributed. No raw
+native error messages, credentials, URLs, headers, prompts or stderr are persisted.
+Caller cancellation retains its original reason. No retry or recovery eligibility
+is inferred from these new diagnostic fields. Capture adds constant bounded work
+(at most six cause nodes) and no history scan, startup probe or model request.
+
+Verification: type check and deterministic runtime/UI-message tests cover every
+queued-request operation, secret-safe nested causes, cyclic causes, cancellation,
+no prompt replay and existing catalog-only reconnection. The live repeated failure
+is not fixed or reproduced; a new diagnostic from an explicit updated-app
+continuation is still required. See [investigation](runtime-spike.md#repeated-discovery-transport-failure-diagnostics-2026-11-26).
+
+## Bounded-prefix discovery packing (SQLite 96 → 97; conditional portable 66)
+
+Migration 97 is a transactional reader fence for two explicit grouping markers
+and optional local work counters. It transforms no original project, job, paid
+receipt, attempt, grant, assessment, semantic checkpoint or saved layout. Unsupported
+future grouping markers reject the upgrade without changing its version or payloads;
+repair/retry and repeated startup preserve original evidence. Startup dispatches no
+model call or historical repacking.
+
+Only fresh dense schedules use bounded growing-prefix admission:
+`pending-question-units-v3` retains the prior pending-question/answer grouping, and
+`target-decision-units-v4` retains the prior target-first decision-unit ordering.
+The underlying questions-only `staged-dense-records-v5` protocol, mandatory evidence,
+draft reserve, exact packet validation and sixteen-batch limit are unchanged.
+Their saved explicit markers reconstruct the same new packing algorithm after
+reopen/clone. Earlier grouping markers always reconstruct their original binary
+prefix algorithm, and compatible paid roots/children still take precedence.
+
+Resolved local scheduling cache namespaces move to `resolved-prefix-v8-bounded-exploration`
+and `resolved-prefix-v10-bounded-target-first` so older local size/blocker results
+cannot suppress a fresh alternative layout. These are disposable CPU caches, not
+optimistic revisions or model/checkpoint identities. Compatible exact context
+computations and existing historical-policy proofs remain reusable under their
+unchanged exact keys; no paid work is reset or implicitly replayed.
+
+Portable **66** is emitted only when retained jobs have either new grouping marker.
+Older envelopes cannot carry it; earlier schedules retain their existing capability
+requirements. No whole activity archive, execution session or local packing metrics
+becomes portable evidence. A clone may locally reconstruct a saved canonical layout
+without repeating a paid model read.
+
+`planningProgress.recordStagePacking` contains allowlisted counts of completed dense
+render probes, summed detailed-record counts/JSON-array characters and oversized
+probes. It describes actual local materialization, not unique evidence, encoded
+tokens, model requests or overall planning CPU. Older measurements remain absent;
+the separately uninstrumented direct-resume path does not manufacture zero counts.
+Recording aggregates adds no per-probe database writes or persistent packet cache.
+
+See [same-input measurements, tradeoffs and checks](discovery-performance.md#implemented-sixth-slice-bounded-prefix-discovery-packing).
+
+## Individual target-first planning and requirement reviews (SQLite 95 → 96; conditional portable 65)
+
+Migration 96 is a transactional reader fence, with no payload transformation.
+Existing jobs, exact layouts/context keys, receipts, attempts, grants, assessments
+and original human inputs remain unchanged. No startup/model work is added.
+
+Fresh scoped-answer planning now admits the exact target/support proposal before
+constructing unused all-evidence reads. It preflights explicit check batches using
+the existing lossless encoder, 18,000-character draft reserve and 96,000-character
+bound. Binary prefix probing follows the existing frozen-verification approach;
+each selected packet is measured exactly, but compression is not assumed globally
+monotonic or optimally packed. Failed admission retains the conservative all-read
+fallback. The existing `scoped-target-v1` representation/receipt semantics do not
+change, and saved work is never reconstructed using this fresh planner.
+
+Fresh explicit requirement **change requests** can use
+`proposalRead.policy: scoped-review-target-v1`: one proposal includes the reviewed
+requirement and all original support, followed by every mandatory frozen-draft
+check. It is not retrospective answer-scope inference. Broad answers and other
+review actions retain their existing routes. The marked policy rejects unrelated
+actions/new requirements before spending verification calls and during replay;
+review responses still require the exact original review source. No review approval
+or product preference is inferred from model output.
+
+Portable 65 is emitted only when retained work uses the new review-proposal marker.
+Format 64 or lower cannot carry it; unsupported/future markers reject without
+overwriting evidence. Existing answer proposal policies retain their original
+portable capability requirements. Paid old reviews remain all-read, including after
+reopen/clone; new marked proposals resume only unfinished checks.
+
+Additive local `submissionPlanning` diagnostics allowlist planner policy, fresh or
+retained layout, proposal/fallback reason, numeric packet size/reserve and initial
+planned steps/probes. Per-request `savedResponse` metadata identifies read/check
+phase and proposal-first mode. Missing historical observations stay absent; failed
+planning has null step estimates, and retained work never invents a historical
+fallback reason. These fields are not evidence or budgets and are excluded from
+portable continuation. See the [benchmark and limits](discovery-performance.md#implemented-fifth-slice-individual-path-benchmark-and-target-first-reviews).
+
+Upgrade tests cover rollback/retry, future-policy rejection, repeated reopen,
+unchanged history/charged receipts, portable downgrade rejection and clone
+continuation without repeating a paid proposal. No production data migration or
+live model call is required; restart/rebuild loads fresh routing.
+
+## Negative staged-semantic planning proofs (2026-11-25)
+
+No source/target data-format transition is needed: SQLite 95, portable format 64
+and all older conditionally selected portable formats remain unchanged. This
+optimization reconstructs the existing `epic-workflow-v1` semantic fingerprint and
+verifies its combination with the saved plan key against the original input key
+before rejecting an incompatible historical staged match. It does not change those
+fingerprints, assessment freshness, saved scheduling identities or durable CPU
+checkpoint formats/namespaces. Existing derived contexts remain usable.
+
+Fully proven negative groups can populate the existing exact-input `policy-miss`
+CPU receipt, just as exhaustive old reconstruction did; no new persistent outcome
+or weaker cache binding is introduced. Existing misses are read before speculative
+history, so warm repetition needs no source reload. Speculative snapshot eviction
+falls back without reread cycles; exact equivalence validation retains source access.
+
+The two new bounded computation memos are invocation-local, not SQLite/artifact
+records; interruption simply discards them. Original paid jobs, attempts, layouts,
+results and allowances remain exact and resume through the existing validator.
+Completed record-staged lossless-equivalence checks are deliberately excluded from
+this new negative prefilter. Missing history or an unrecognized legacy identity
+falls back to ordinary reconstruction, never manufactured provenance or fresh
+assessment/model work. No reset, reassessment or automatic model call is needed.
+
+Regression coverage includes unchanged charged schedules across all five staged
+policies, unknown fingerprints, absent/mismatched original snapshots, large root
+and child policies, bounded history reads/eviction, and lazy worker retries. Existing
+SQLite reopen/portable paid-continuation tests remain applicable; no new persistent
+migration or recovery procedure is introduced. See
+[measurements and limits](discovery-performance.md#implemented-fourth-slice-negative-staged-semantic-proofs).
+
+## Check-phase answer-cost forecasts (SQLite 94 → 95; portable unchanged)
+
+SQLite 95 is a transactional diagnostic-reader fence only. There is no payload
+rewrite, archive/index build, paid-plan conversion, freshness change, attempt reset
+or startup model call. Existing `complete-evidence-estimate-v1` cost diagnostics
+retain their exact representation and missing headroom stays unknown. New fresh
+support-unit groups can record `draft-headroom-estimate-v2`, with strictly numeric
+draft/check scenarios and a fixed `reserved-draft`/`draftless-fallback` basis.
+Older binaries refuse schema 95 rather than interpreting unfamiliar diagnostics.
+
+Routing changes only before a new group starts. Saved group membership, layouts,
+receipts, response capacity and explicit permissions stay unchanged, including
+work that has started without a completed reply. Forecasts never manufacture
+receipts, approvals or persistent verification layouts. Actual dispatch still
+uses the same exact bodies, validation and size/allowance gates. The ordinary 24k,
+Play 48k and individual staged 18k output limits already exist; forecasting does
+not adopt or extend them. Explicit Play continues to own its existing adoption.
+
+The cost metadata is local and already excluded from portable continuation; no
+portable format changes or model reassessment are needed. A failed ledger upgrade
+rolls back the version and can retry without changing older rows. Tests cover both
+diagnostic policies across interruption/repeated reopen, unknown-field/policy
+rejection on read, exact original rows/inputs, portable metadata exclusion, expired
+action-local calculation scopes and same-ID input/evidence cache invalidation.
+See [implemented measurements and remaining limits](discovery-performance.md#implemented-third-slice-check-phase-cost-forecasts).
+
+## Support-unit answer verification (SQLite 93 → 94; conditional portable 64)
+
+SQLite 94 is an ordered transactional reader fence only. It does not rewrite old
+projects, revisions, assessments, jobs, plans, paid replies or allowances. New
+shared groups bind the optional literal `verificationPacking: support-units-v1`
+in their original plan key. Unmarked groups retain their exact earlier schedules,
+even when only reading/proposing has begun. Startup and explicit continuation do
+not opt them in, repack their pages or repeat completed calls.
+
+The new marker changes scoped verification scheduling, not its required evidence:
+requirements and complete recursive original support are named together as checked
+units. A support original explicitly named and checked there has no separate later
+unit. Required comparisons remain atomic; all remaining originals still check the
+same full frozen draft and all pinned answers. Each repair restarts every check.
+Read layouts, individual-answer authority, size/page/request/byte limits and
+revision freshness remain unchanged. Existing page formats 1–13 are retained;
+the new scheduling semantics are versioned by the plan-bound marker instead.
+
+Conditional portable 64 is emitted only when retained continuation jobs carry
+this marker. Unmarked exports keep their prior minimum format. Readers reject
+future policies and marker-bearing packages claiming older formats; stripping the
+marker invalidates the plan identity. Older application binaries refuse database
+94/portable 64 instead of interpreting new layouts under old scheduling rules.
+No reset or reassessment is needed for equivalent saved work.
+
+Upgrade failure rolls back the migration ledger/version together; reopening retries
+without changing original payloads. Tests exercise 93-to-94 interruption/retry,
+byte-identical unmarked jobs across repeated reopen, marked paid work across
+reopen/actual portable clone, cancelled charged attempts, unchanged paid-prefix
+continuation, repaired-draft full rechecking, pending/joint lookups, stale support
+and future-policy rollback. See [measurements and remaining qualification](discovery-performance.md#implemented-second-slice-support-unit-verification).
+
 ## Verified requirement decomposition (2026-11-24)
 
 SQLite **92 → 93** is an ordered transactional reader fence and adds partial
@@ -43,6 +558,28 @@ The full `npm test` and `npm run test:browser` suites completed successfully; th
 focused splitting/browser checks, type check, CLI help and diff check also passed.
 Live quality, real-project thresholds and combined requirement/epic review remain
 unqualified; see [behavior and limits](browser-workspace.md#automatic-requirement-decomposition-2026-11-24).
+
+## Action-local answer packing measurements (2026-11-25)
+
+SQLite and portable formats, assessment fingerprints, page formats 1–13 and all
+paid-work identities remain unchanged. No forward data rewrite is necessary:
+source and target saved plans/receipts have the same representation and replay
+rules. The planner reuses exact numeric packet sizes only during one synchronous
+action; interruption simply discards those rebuildable calculations, never paid
+receipts, evidence or attempts. Changed evidence/drafts start a fresh memo.
+
+The optional, strictly numeric `discoveryMetrics.answerGroupPacking` field records
+bounded local work counts. Old jobs with no field remain readable unchanged; new
+measurements survive normal reopen and do not become freshness/authorization.
+Portable projection already excludes local discovery metrics, so its output format
+is unaffected. An older binary with strict metric validation may reject new metric
+fields; this is not a supported downgrade or permission to erase saved evidence.
+There are no startup writes, model calls, attempt refunds or forced reassessments.
+
+Regression checks compare a 72-page fallback against independent legacy-format
+planning and exact dispatch contexts, exercise failed calculations, bounded
+eviction, fresh actions, changed drafts/missing originals and repeated metrics
+reopen. See [measurements and remaining work](discovery-performance.md).
 
 ## Single-target conflict navigation (2026-11-24)
 

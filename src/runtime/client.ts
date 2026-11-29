@@ -1,6 +1,6 @@
-import { OpenCode, type OpenCodeClient, type SessionMessageInfo, type SessionMessageAssistant, type PermissionRule, type OpenCodeEvent } from "@opencode/client";
+import { OpenCode, ClientError, type OpenCodeClient, type SessionMessageInfo, type SessionMessageAssistant, type PermissionRule, type OpenCodeEvent } from "@opencode/client";
 import { safeMessage } from "./contract.js";
-import { runtimeFetch } from "./http.js";
+import { runtimeFetch, runtimeOperation, transportCode } from "./http.js";
 import { createHash } from "node:crypto";
 
 /** Strict read-only, no-tools completed-session contract. Never prompts. */
@@ -60,11 +60,23 @@ export function runtimeMessage(message: SessionMessageInfo): Message {
 
 export function runtimeClient(native: OpenCodeClient, directory: string) {
   const location = { directory };
-  const messages = async ({ sessionID }: { sessionID: string }, options: Options = {}) => {
+  const messages = async ({ sessionID }: { sessionID: string }, options: Options = {}, retryReset = false) => {
     const result: SessionMessageInfo[] = []; let after: string | undefined;
     const seen = new Set<string>();
+    let retried = false;
     for (;;) {
-      const page = await native.message.list({ sessionID, ...(after ? { cursor: after } : { order: "asc" as const }), limit: 100 }, options);
+      options.signal?.throwIfAborted();
+      const read = () => native.message.list({ sessionID, ...(after ? { cursor: after } : { order: "asc" as const }), limit: 100 }, options);
+      const page = await read().catch(error => {
+        options.signal?.throwIfAborted();
+        // One extra GET across the entire post-wait traversal, never a prompt,
+        // wait, session mutation, server replacement or pagination restart.
+        if (!retryReset || retried || !(error instanceof ClientError) || error.reason !== "Transport"
+          || !["ECONNRESET", "UND_ERR_SOCKET"].includes(transportCode(error) ?? "")) throw error;
+        retried = true;
+        return read();
+      });
+      options.signal?.throwIfAborted();
       result.push(...page.data);
       const next = page.cursor.next;
       if (!next) break;
@@ -112,17 +124,17 @@ export function runtimeClient(native: OpenCodeClient, directory: string) {
       prompt: async (input: { sessionID: string; model: { providerID: string; modelID: string }; agent: string; tools?: Record<string, boolean>;
         parts: { type: "text"; text: string }[]; format?: unknown }, options: Options = {}) => {
         if (input.format) throw new Error("OpenCode V2 native schema generation is not qualified. Explicitly select text-json; no prompt was sent.");
-        await native.session.switchAgent({ sessionID: input.sessionID, agent: input.agent }, options);
-        await native.session.switchModel({ sessionID: input.sessionID, model: { providerID: input.model.providerID, id: input.model.modelID } }, options);
+        await runtimeOperation("agent selection", () => native.session.switchAgent({ sessionID: input.sessionID, agent: input.agent }, options), options.signal);
+        await runtimeOperation("model selection", () => native.session.switchModel({ sessionID: input.sessionID, model: { providerID: input.model.providerID, id: input.model.modelID } }, options), options.signal);
         if (input.tools) {
-          const info = await native.session.get({ sessionID: input.sessionID }, options);
-          await native.session.update({ sessionID: input.sessionID, permissions: [...info.permissions ?? [],
-            ...Object.entries(input.tools).filter(([, allowed]) => !allowed).map(([name]): PermissionRule => ({ action: action(name), resource: "*", effect: "deny" }))] }, options);
+          const info = await runtimeOperation("session permissions read", () => native.session.get({ sessionID: input.sessionID }, options), options.signal);
+          await runtimeOperation("session permissions update", () => native.session.update({ sessionID: input.sessionID, permissions: [...info.permissions ?? [],
+            ...Object.entries(input.tools!).filter(([, allowed]) => !allowed).map(([name]): PermissionRule => ({ action: action(name), resource: "*", effect: "deny" }))] }, options), options.signal);
         }
-        const queued = await native.session.prompt({ sessionID: input.sessionID, text: input.parts.map((p) => p.text).join("\n") }, options);
-        await native.session.wait({ sessionID: input.sessionID }, options);
+        const queued = await runtimeOperation("prompt submission", () => native.session.prompt({ sessionID: input.sessionID, text: input.parts.map((p) => p.text).join("\n") }, options), options.signal);
+        await runtimeOperation("completion wait", () => native.session.wait({ sessionID: input.sessionID }, options), options.signal);
         options.signal?.throwIfAborted();
-        const history = await messages({ sessionID: input.sessionID }, options);
+        const history = await runtimeOperation("saved reply read", () => messages({ sessionID: input.sessionID }, options, true), options.signal);
         const index = history.findIndex((m) => m.id === queued.id && m.type === "user" && m.text === input.parts.map((p) => p.text).join("\n"));
         if (index < 0) throw new Error("OpenCode did not retain this exact queued prompt; no older output was reused.");
         runtimeMessage(history[index]!); // Reject unsupported attached context, never silently drop it.

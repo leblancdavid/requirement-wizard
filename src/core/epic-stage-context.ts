@@ -1,6 +1,7 @@
 import { analysisSchema, type Analysis } from "./model.js";
 import { ContextBudgetError, type ContextPack } from "./context.js";
 import type { EpicStages } from "./gap-retrieval.js";
+import { epicCandidateFrontiers } from "./epic-candidate-frontiers.js";
 
 export const stagedDraftLimit = 12000;
 /** V3 trades proposal capacity, never evidence, for near-cap exact chains. */
@@ -9,16 +10,18 @@ export const emptyEpicDraft = (): Analysis => analysisSchema.parse({ summary: "T
   questions: [], requirements: [], retireQuestions: [], organization: [], assessments: [],
   scopeAssessment: { confidence: "low", explanation: "Global scope unchanged." } });
 
-type StageInput = Pick<EpicStages, "phase" | "nextBatch" | "batches" | "candidates" | "verification" | "proposalPolicy" | "discoveryPolicy">;
+type StageInput = Pick<EpicStages, "phase" | "nextBatch" | "batches" | "candidates" | "verification" | "proposalPolicy" | "discoveryPolicy" | "checkPolicy">;
 function stageData(base: ContextPack, work: StageInput) {
-  const batches = work.phase === "discover" ? work.discoveryPolicy ? 1 : work.batches : work.verification?.groups.length ?? work.batches;
+  const batches = work.phase === "discover" ? epicCandidateFrontiers(work).length : work.verification?.groups.length ?? work.batches;
   return { ...(base.data as object), stagedGuardrailReview: {
     format: 1, phase: work.phase, batch: Math.min(work.nextBatch + 1, batches), batches,
     draft: work.candidates,
     ...(["staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5"].includes(base.manifest.epicReview?.contextPolicy ?? "") ? { draftCharacterLimit: epicDraftLimit(base), capacity: "All accumulated drafts, including JSON structure, must fit 8,000 characters. Return fewer concise proposals if needed; never truncate evidence or existing drafts to make room." } : {}),
     instruction: work.phase === "discover"
       ? work.discoveryPolicy
-        ? "CANDIDATE SCREEN ONLY. Use ONLY the exact target, human input and records detailed here to propose up to five independent high-impact open questions across distinct behavioral frontiers. Compare their premises AND options with detailed existing questions and answers. Do not repeat settled choices, invent missing preferences, fill a quota or ask dependent follow-ups. Cite only detailed evidence. Requirements and unrelated arrays must be empty. Other evidence is still UNREAD: make no scope-review, no-gaps, completeness or readiness claim. Each surviving candidate must pass separate checks against ALL mandatory evidence before publication. No loads, research, edits or approvals. If an indispensable comparison cannot be made, return reviewBlocked rather than guess."
+        ? work.discoveryPolicy === "candidate-frontiers-v2"
+          ? `CANDIDATE SCREEN ONLY v2. Use ONLY detailed targets/originals here to add at most ${Math.max(0, 5 - work.candidates.questions.length)} NEW independent consequential questions. Five is the TOTAL draft-pool limit across frontiers, never a quota. Preserve prior drafts. Compare premises AND options with detailed questions/answers; avoid duplicates, settled choices and dependent follow-ups. Invent no preferences; cite detailed evidence only. Requirements/unrelated arrays stay empty. Omitted originals are UNREAD, not proof of gaps or independence. Every survivor needs ALL mandatory checks before publication. No loads, research, edits, approvals or completeness/readiness claims. Return reviewBlocked for indispensable missing comparisons.`
+          : "CANDIDATE SCREEN ONLY. Use ONLY the exact target, human input and records detailed here to propose up to five independent high-impact open questions across distinct behavioral frontiers. Compare their premises AND options with detailed existing questions and answers. Do not repeat settled choices, invent missing preferences, fill a quota or ask dependent follow-ups. Cite only detailed evidence. Requirements and unrelated arrays must be empty. Other evidence is still UNREAD: make no scope-review, no-gaps, completeness or readiness claim. Each surviving candidate must pass separate checks against ALL mandatory evidence before publication. No loads, research, edits or approvals. If an indispensable comparison cannot be made, return reviewBlocked rather than guess."
         : work.proposalPolicy
         ? "Review ONLY this exact batch for open choices across workflows, failures, data, permissions, dependencies and acceptance. Prefer several genuinely independent questions, not variants of the first gap, when supported. Compare premises AND options against existing questions/drafts; foundational choices precede dependent follow-ups. Never fill a quota, reopen settled answers or invent omitted preferences. At most five questions and ten requirements TOTAL across drafts/additions. Drafts are proposals, not evidence. No edits, retirements, research, search, loads or approval; return reviewBlocked for indispensable missing comparisons. All discovery and current-evidence validation batches must finish before publication."
         : "Review the exact target against ONLY this exact decision batch. Return ordinary analysis with new consequential draft gaps, avoiding the displayed drafts. At most five questions and ten requirements TOTAL across drafts and additions. Drafts are AI proposals, not evidence or decisions; do not cite them or infer omitted preferences. Other shared decisions are checked separately. No retirement, updates, research, search or loads: reviewBlocked for indispensable missing facts. Nothing publishes until every discovery and validation batch finishes."
@@ -36,6 +39,7 @@ export function reservedStageCharacters(base: ContextPack) {
 
 export function epicStageContext(base: ContextPack, work: StageInput): ContextPack {
   const context = structuredClone(base);
+  if (work.checkPolicy && work.phase === "validate") context.epicExactCheck = work.checkPolicy;
   context.data = stageData(context, work);
   context.manifest.characters = JSON.stringify(context.data).length;
   const expanded = ["staged-headroom-v2", "staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5"].includes(base.manifest.epicReview?.contextPolicy ?? "");

@@ -8,7 +8,7 @@ import { executionAgentPrompt } from "../core/execution-context.js";
 import { stageExecutionSkill, executionPermissions } from "./skills.js";
 
 export type OwnedRuntime = { client: ReturnType<typeof createRuntimeClient>; directory: string; close: () => Promise<void>;
-  skillPath?: string; isAlive?: () => boolean };
+  skillPath?: string; isAlive?: () => boolean; processStatus?: () => { state: "running" | "exited" | "closing"; exitCode: number | null } };
 
 export async function startRuntime(model?: string, workspace = ".spike-workspace", signal?: AbortSignal, research = false, coding = false, assessment = false, planning = false): Promise<OwnedRuntime> {
   signal?.throwIfAborted();
@@ -101,6 +101,7 @@ export async function startRuntime(model?: string, workspace = ".spike-workspace
     // The model endpoint awaits that initialization; no session or inference is created.
     await client.native.model.list({ location: { directory } }, { signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(90000)]) });
     return { client, directory, close, skillPath: stagedSkill?.path,
+      processStatus: () => ({ state: child.exitCode !== null || child.signalCode !== null ? "exited" : closing ? "closing" : "running", exitCode: child.exitCode }),
       isAlive: () => !closing && child.exitCode === null && child.signalCode === null };
   } catch (error) {
     await close();

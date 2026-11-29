@@ -97,7 +97,8 @@ export function renderCombinedSpecification(project: Project) {
     epics: project.epics, requirements: project.requirements, questions: project.questions, sources: project.sources, research: project.research, scans: project.scans, origin: project.origin }) };
 }
 export function renderWorkspace(project: Project, execution?: ExecutionState, continuation?: Continuation, stagedContinuation?: StagedContinuation,
-  preparedPortableFiles?: ReturnType<typeof portableFiles>): Record<string, string> {
+  preparedPortableFiles?: ReturnType<typeof portableFiles>, preparedMultipartState = false,
+  stagedArtifacts?: Record<string, import("./staged-json.js").StagedArtifact>): Record<string, string> {
   const score = coverage(project);
   const progress = project.requirements.map((requirement) => {
     const item = project.implementation.find((entry) => entry.requirementID === requirement.id);
@@ -162,15 +163,23 @@ export function renderWorkspace(project: Project, execution?: ExecutionState, co
   // Publication can prepare these small format/state files before releasing its
   // large, already staged continuation graph. Ordinary callers keep the old path.
   Object.assign(files, preparedPortableFiles ?? portableFiles(project, execution ?? emptyExecution(), continuation, !!stagedContinuation));
-  if (stagedContinuation?.parts) {
+  if (stagedContinuation?.parts && !preparedMultipartState) {
     const state = JSON.parse(files["state.json"]!);
     state.formatVersion = Math.max(state.formatVersion, 48);
     state.recordOrder ??= Object.fromEntries((["epics", "sources", "questions", "requirements", "research", "scans"] as const)
       .map(field => [field, project[field].map(record => record.id)]));
     files["state.json"] = json(state);
   }
+  const stagedHashes = Object.fromEntries(Object.entries(stagedArtifacts ?? {}).map(([name, part]) => [name, part.hash]));
+  const artifactHashes: Record<string, string> = {};
+  for (const [name, content] of Object.entries(files)) {
+    // execution.json historically precedes continuation.json in manifest order.
+    if (name === "continuation.json") Object.assign(artifactHashes, stagedHashes);
+    artifactHashes[name] = hash(content);
+  }
+  Object.assign(artifactHashes, stagedHashes);
   files["manifest.json"] = JSON.stringify({ formatVersion: 3, projectID: project.id, revision: project.revision,
-    hashes: { ...Object.fromEntries(Object.entries(files).map(([name, content]) => [name, hash(content)])),
+    hashes: { ...artifactHashes,
        ...(stagedContinuation ? { "continuation.json": stagedContinuation.hash,
          ...Object.fromEntries(Object.entries(stagedContinuation.parts ?? {}).map(([name, part]) => [name, part.hash])) } : {}) } }, null, 2) + "\n";
   return files;
@@ -209,7 +218,8 @@ export function checkWorkspace(workspace: Workspace, intendedNames: string[] = [
   }
   return directory;
 }
-export function publishWorkspace(directory: string, files: Record<string, string>, removals: string[] = [], stagedContinuation?: StagedContinuation) {
+export function publishWorkspace(directory: string, files: Record<string, string>, removals: string[] = [], stagedContinuation?: StagedContinuation,
+  stagedArtifacts?: Record<string, import("./staged-json.js").StagedArtifact>) {
   mkdirSync(directory, { recursive: true });
   const write = (name: string) => {
     if (artifactDigest(directory, name) === hash(files[name]!)) return;
@@ -220,6 +230,11 @@ export function publishWorkspace(directory: string, files: Record<string, string
     finally { if (existsSync(temporary)) unlinkSync(temporary); }
   };
   for (const name of Object.keys(files).filter((name) => name !== "manifest.json")) write(name);
+  for (const [name, part] of Object.entries(stagedArtifacts ?? {})) {
+    validateArtifactName(name);
+    if (artifactDigest(directory, name) === part.hash) continue;
+    mkdirSync(dirname(join(directory, name)), { recursive: true }); renameSync(part.path, join(directory, name));
+  }
   for (const [name, part] of Object.entries(stagedContinuation?.parts ?? {})) {
     validateArtifactName(name);
     if (artifactDigest(directory, name) === part.hash) continue;

@@ -2,6 +2,38 @@
 
 ## Efficiency design checklist
 
+Large portable publication now stages selected paid jobs before historical reads,
+streams distinct delta objects and execution JSON through existing bounded
+artifacts, and preserves exact format selection with transient metadata-only
+projections. Real-copy revision 4264 now saves under the original 256 MiB cap,
+with all logical continuation records and six authoritative tables verified exact.
+Initial project/history decoding, output metadata and execution state remain
+size-dependent; extra part/disk work and a 69.3-second measured save remain limits.
+No new persisted identities or schema migration. See
+[qualification details](storage-optimization.md#portable-save-memory-qualification-on-an-isolated-real-copy-2026-11-28).
+The earlier observations below predate that specific real-copy qualification.
+
+Fresh question-batch discovery samples at most three deterministic evidence
+frontiers; it still verifies surviving proposals against the complete mandatory
+union. This is an explicit yield/request-cost tradeoff, not semantic check skipping.
+Negative historical-layout proofs now survive appended job history in the existing
+bounded CPU cache, tied to exact project/job/target identity. Publication releases
+its disposable history array, lookup maps and structural-sharing cache after exact
+selection and required ancestry are complete, before snapshot deltas grow. Borrowed
+inputs retain the non-transferring behavior and identical portable output. These
+changes reduce retained references, not the initial history-decoding peak or all
+publication memory growth; the original production OOM remains unqualified.
+
+Exact epic-check reuse uses one independently authenticated full-review baseline,
+an indexed four-ID shortlist and an action-local index of at most sixteen tiny
+verdicts/hashes. Source authentication runs in an owned cancellable CPU worker
+(120-second per-source deadline); there is no inference, startup authentication
+or persistent full-context cache. Worker failure/deadline falls back to ordinary
+checks. Source snapshots/job payloads are still decoded/copied, and authoritative
+publication replay still has synchronous CPU cost; this is not a bounded-memory
+claim independent of project size. See [measured scope and limits](discovery-performance.md#implemented-eighth-slice-exact-completed-check-reuse)
+and [upgrade behavior](migrations.md#exact-epic-checks-sqlite-98--99-conditional-portable-67).
+
 Processing and storage efficiency are standing design requirements for new features
 and substantial changes, alongside correctness and compatibility. Review:
 
@@ -25,6 +57,82 @@ or incompatible data rewrites. Follow [agent guidance](../AGENTS.md#processing-a
 [migration requirements](migrations.md) and [shared-storage safeguards](storage-optimization.md).
 
 ## Implementation notes
+
+Explicit discovery planning now opens one bounded, validated context-cache snapshot
+for historical namespace probes, returning private copies and dropping the snapshot
+as worker progress begins. No routine UI refresh/startup path loads it. Revision-only
+progress, post-plan and root-checkpoint guards use indexed counters; actual evidence
+reads and initial schema admission remain unchanged. A 64-row/eight-probe fixture
+decodes 64 payloads rather than 512; 200 checkpoint writes on a >960k-character
+project do no full-project reloads. Aggregate pools remain 8 MiB each for successful
+and failed computations, excluding returned copies/metadata. Model work, saved
+identities, cache generations and mandatory verification do not change. See
+[measurement and qualification limits](discovery-performance.md#planning-overhead-action-local-cache-reads-and-scalar-revision-checks-2026-11-28).
+
+Fresh individual overflow answers can select `saved-answer-first-v1`: seed a
+bounded proposal from exact saved input/question/task-target support, request
+indispensable missing originals before new actions, then verify the frozen draft
+against the full mandatory inventory. No missing evidence, scoped permission or
+human precedence is inferred. Historical layouts keep their original algorithms,
+hashes and charged attempts; SQLite 101/conditional portable 69 fence the marker.
+The 76-original deterministic fixture uses 6 requests instead of 11 (all 5 frozen
+checks remain), with 32 rather than 83 planning probes. Model lookup/conflict rates
+and production speed remain unqualified; current-material packing and history
+publication still have size-dependent costs. See
+[design and limits](discovery-performance.md#saved-answer-collection-reduction-sqlite-101-2026-11-28).
+
+Measured adapter attempts can retain fixed-name async-local runtime phase timings,
+with numeric individual-packet attribution and bounded shared-fit rejection details.
+These are local observations, not freshness/permission inputs or portable evidence.
+Historical record-packet reconstruction reuses at most 512 exact oversized numeric
+measurements within a worker invocation; fitting packets and all paid algorithms
+still reconstruct independently. See [delivery plan](processing-improvement-plan.md)
+and [measurements/limits](discovery-performance.md#implemented-seventh-slice-historical-packet-reuse-and-processing-attribution).
+
+Fresh dense discovery uses marked bounded-prefix growth before local bisection,
+avoiding repeated very large speculative packets on oversized inventories.
+`pending-question-units-v3` and `target-decision-units-v4` preserve their preceding
+unit/pinning/order semantics; historical markers reconstruct the original binary
+algorithm. Numeric record-materialization counters remain separate from requests
+and evidence. The parent-owned timeout/cancellation boundary and all mandatory
+checks remain intact. See [benchmark and tradeoffs](discovery-performance.md#implemented-sixth-slice-bounded-prefix-discovery-packing).
+
+Fresh individual proposal admission precedes unused all-read layout construction;
+explicit requirement change requests additionally bind `scoped-review-target-v1`.
+The complete original target/support is detailed once for the proposal, and all
+mandatory originals still receive frozen checks. Historical unscoped schedules
+keep full reads; fresh saved-answer-first work uses the newer policy above.
+Local numeric routing and per-request phase diagnostics remain separate from
+evidence/paid schedules. See [same-input benchmark and limits](discovery-performance.md#implemented-fifth-slice-individual-path-benchmark-and-target-first-reviews).
+
+Historical staged discovery can reject a saved schedule before repacking only
+after reproducing its original semantic-plus-plan fingerprint from immutable
+history and proving different current semantic inputs. Completed record-staged
+equivalence still takes its original validator. Exact semantic digests and negative
+proofs use bounded invocation-local memos; the existing four-revision speculative
+read cap is shared, not extended. No persistent format/fingerprint changes. See
+[measurements and limits](discovery-performance.md#implemented-fourth-slice-negative-staged-semantic-proofs).
+
+Fresh-group cost forecasts use check-phase wire projections, explicit 24k/48k
+ordinary/Play shared and 18k individual staged draft scenarios, without synthetic
+model receipts or saved verification plans. Exact individual numeric forecasts can
+be reused only within one synchronous cohort search. SQLite 95 fences the local
+v2 diagnostic metadata; paid schedules and portable formats stay unchanged. See
+[design, measurements and limits](discovery-performance.md#implemented-third-slice-check-phase-cost-forecasts).
+
+Fresh answer groups bind `verificationPacking: support-units-v1` in their original
+plan identity. Scoped verification schedules requirements with their recursive
+original support and explicitly names each covered original in the page's units;
+covered support needs no later stand-alone check. Declared comparisons and pending
+lookups retain priority. Old groups never acquire this policy. SQLite 94 and
+conditional portable 64 fence the optional marker, with no history rewrite or new
+startup work. See [behavior, cost and qualification](discovery-performance.md#implemented-second-slice-support-unit-verification).
+
+Answer-group fallback planning now shares bounded exact numeric packet-size
+measurements within one synchronous action, not across replies or revisions.
+Existing layouts, wire encoders and paid replay remain unchanged; every dispatch
+still renders and checks its full packet. See [measured scope and remaining
+bottlenecks](discovery-performance.md).
 
 SQLite 92 adds opt-in lossless shared revision objects, exact ordered manifests and
 a SQL reconstruction view used by historical readers. A separate offline-copy tool

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { helperSDKVersion } from "./protocol.js";
@@ -11,6 +11,9 @@ export const helperAuthStateSchema = z.object({ format: z.literal(2), profile: z
   credentialStorage: z.literal("sdk-owner-only-plaintext-v1"), sdkVersion: z.literal(helperSDKVersion),
   storeID: z.string().uuid(), workspace: z.string().min(1).max(8192) }).strict();
 const supportedStateSchema = z.union([helperStateSchema, helperAuthStateSchema]);
+const legacySDK = z.literal("2.1.4");
+export const readableHelperAuthStateSchema = z.union([helperAuthStateSchema, helperAuthStateSchema.extend({ sdkVersion: legacySDK })]);
+const readableStateSchema = z.union([helperStateSchema, helperStateSchema.extend({ sdkVersion: legacySDK }), readableHelperAuthStateSchema]);
 export const helperStateFile = "helper-state.json";
 export const helperLeaseDirectory = ".helper-lease";
 
@@ -43,11 +46,23 @@ export async function acquireHelperState(dataDirectory: string, workspace: strin
   try {
     let state: z.infer<typeof supportedStateSchema>;
     if (before.includes(helperStateFile)) {
-      try { state = supportedStateSchema.parse(JSON.parse(await readFile(marker, "utf8"))); }
+      let saved: z.infer<typeof readableStateSchema>;
+      try { saved = readableStateSchema.parse(JSON.parse(await readFile(marker, "utf8"))); }
       catch { throw new Error("Unsupported or damaged embedded helper state. Original data was retained without migration or reset."); }
+      state = supportedStateSchema.parse({ ...saved, sdkVersion: helperSDKVersion });
       if (state.workspace !== canonicalWorkspace) throw new Error("This embedded helper store belongs to a different workspace.");
       if (state.profile !== profile) throw new Error("This helper store has a different capability profile. It was not converted or given new permissions.");
       if (profile === "chatgpt-auth-v1") await protect(root, false);
+      if (saved.sdkVersion !== helperSDKVersion) {
+        // Reader fence BEFORE a newer SDK can open/migrate its native database.
+        // An interruption leaves either the old marker (no SDK opened) or the new
+        // marker (retry new SDK only). Stable identity/evidence is never rewritten.
+        const temporary = join(root, `.helper-state-${token}.tmp`);
+        const file = await open(temporary, "wx", 0o600);
+        try { await file.writeFile(JSON.stringify(state, null, 2) + "\n"); await file.sync(); }
+        finally { await file.close(); }
+        await rename(temporary, marker);
+      }
     } else {
       // Check again under the lease; never overwrite another publisher's marker.
       if ((await readdir(root)).some(name => name !== helperLeaseDirectory)) throw new Error("Embedded helper directory changed during initialization; no state was adopted.");

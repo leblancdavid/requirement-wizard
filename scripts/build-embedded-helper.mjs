@@ -14,7 +14,9 @@ if (!npm) throw new Error("Run this build through npm run build:embedded-helper.
 let prior = false;
 try {
   const marker = JSON.parse(await readFile(join(output, "helper-bundle.json"), "utf8"));
-  if (![1, 2].includes(marker.format) || marker.profile !== "metadata-only-v1" || (marker.format === 2 && marker.auth?.profile !== "chatgpt-auth-v1")) throw new Error("Existing output has an unsupported helper format.");
+  if (![1, 2, 3, 4].includes(marker.format) || marker.profile !== "metadata-only-v1" || (marker.format >= 2 && marker.auth?.profile !== "chatgpt-auth-v1")
+    || marker.format === 3 && marker.discovery?.profile !== "discovery-no-tools-v1"
+    || marker.format === 4 && marker.discovery?.profile !== "discovery-no-tools-v2") throw new Error("Existing output has an unsupported helper format.");
   prior = true;
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
@@ -32,7 +34,8 @@ const audit = await auditInstallation(candidate, "26.4.0");
 if (audit.status !== "passed") throw new Error(`Helper declared-engine/lock audit failed; the previous bundle was not replaced. Candidate: ${candidate}`);
 await writeFile(join(candidate, "ENGINE_AUDIT.json"), JSON.stringify(audit, null, 2) + "\n");
 for (const name of ["protocol", "environment", "state", "access", "bundle", "transport", "client", "worker", "pilot",
-  "auth-protocol", "auth-network", "auth-controller", "auth-client", "auth-worker", "auth-cli", "auth-pilot"]) {
+  "auth-protocol", "auth-network", "auth-controller", "auth-client", "auth-worker", "auth-cli", "auth-pilot",
+  "discovery-protocol", "discovery-network", "discovery-journal", "discovery-controller", "discovery-client", "discovery-worker", "discovery-guards", "session-guards"]) {
   const source = await readFile(resolve(`src/runtime/embedded/${name}.ts`), "utf8");
   const result = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 }, fileName: `${name}.ts` });
   await writeFile(join(candidate, `${name}.js`), result.outputText);
@@ -52,9 +55,10 @@ for (const path of Object.keys(lock.packages)) {
 }
 await cp(resolve("scripts/embedded-helper/OPENCODE-LICENSE.txt"), join(candidate, "OPENCODE-LICENSE.txt"));
 await writeFile(join(candidate, "THIRD_PARTY_NOTICES.json"), JSON.stringify({ review: "Inventory only; legal/native-asset review is not complete. OpenCode MIT notice is also supplied separately.", lockSha256: createHash("sha256").update(lockText).digest("hex"), packages: inventory }, null, 2) + "\n");
-await writeFile(join(candidate, "helper-bundle.json"), JSON.stringify({ format: 2, profile: "metadata-only-v1", platform: "win32", arch: "x64",
-  sdkVersion: "2.1.4", nodeVersion: "26.4.0", entry: "worker.js", executable: "node_modules/node-win-x64/bin/node.exe",
-  auth: { profile: "chatgpt-auth-v1", entry: "auth-worker.js", protocol: 2 } }, null, 2) + "\n");
+await writeFile(join(candidate, "helper-bundle.json"), JSON.stringify({ format: 4, profile: "metadata-only-v1", platform: "win32", arch: "x64",
+  sdkVersion: "2.4.2", nodeVersion: "26.4.0", entry: "worker.js", executable: "node_modules/node-win-x64/bin/node.exe",
+  auth: { profile: "chatgpt-auth-v1", entry: "auth-worker.js", protocol: 2 },
+  discovery: { profile: "discovery-no-tools-v2", entry: "discovery-worker.js", protocol: 4 } }, null, 2) + "\n");
 const executable = join(candidate, "node_modules", "node-win-x64", "bin", "node.exe");
 const version = spawnSync(executable, ["--version"], { encoding: "utf8", windowsHide: true });
 if (version.status !== 0 || version.stdout.trim() !== "v26.4.0") throw new Error("Staged private runtime does not match the pinned version.");

@@ -783,7 +783,18 @@ export class DiscoveryQueue {
   }
 
   private async findQuestions(id: string, options: { questionTarget?: number; collectQuestionBatch?: boolean; focusEpicID?: string; research?: boolean; gapMode?: "epic"; savedEvidencePolicy?: SavedEvidencePolicy; revisitJobID?: string }, signal: AbortSignal, report: (message: string) => void) {
+    const endAction = this.service.beginRuntimeAction(signal);
+    try {
     const target = options.questionTarget!;
+    const pendingCount = (project: Project) => project.questions.filter(q => q.status === "pending"
+      && (!options.collectQuestionBatch || !options.focusEpicID || q.epicID === options.focusEpicID)).length;
+    const initialPending = pendingCount(this.service.store.get(id));
+    const reportOutcome = (reason: string) => {
+      const pending = pendingCount(this.service.store.get(id));
+      report(pending >= target
+        ? `Question target reached: ${pending} pending (target ${target}). All questions from the last package were kept.`
+        : `Question target not reached: ${pending} pending / target ${target}; ${Math.max(0, pending - initialPending)} new pending questions this run. ${reason} Saved results are retained; this is not proof that no other gaps exist.`);
+    };
     const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
     const waitingInput = () => {
       const submissions = this.service.store.submissions(id);
@@ -797,11 +808,11 @@ export class DiscoveryQueue {
         report("Gap scan paused for saved responses. Resolve or process waiting responses before finding more questions."); return;
       }
       const project = this.service.store.get(id);
-      const pending = project.questions.filter((q) => q.status === "pending"
-        && (!options.collectQuestionBatch || !options.focusEpicID || q.epicID === options.focusEpicID)).length;
+      const pending = pendingCount(project);
       if (pending >= target) { report(`Question target reached: ${pending} pending (target ${target}). All questions from the last package were kept.`); return; }
       report(`Finding gaps · ${pending} pending / target ${target} · package ${index + 1} of at most 10. The target is not a quota or hard cap.`);
-      const job = await this.service.analyze(id, project.revision, { ...options, candidateFirst: (!!options.collectQuestionBatch || !!options.revisitJobID) && !options.research, signal: batchSignal, onProgress: report });
+      const job = await this.service.analyze(id, project.revision, { ...options, candidateFirst: (!!options.collectQuestionBatch || !!options.revisitJobID) && !options.research,
+        candidateFrontiers: !!options.collectQuestionBatch && !options.research, signal: batchSignal, onProgress: report });
       if (options.collectQuestionBatch && job.status === "interrupted" && !batchSignal.aborted
         && job.retrievalWork?.stagedRun?.paused && job.retrievalWork.epicStages
         && job.retrievalWork.attempts === 0 && this.service.store.projectRevision(id) === job.expectedRevision) {
@@ -818,7 +829,7 @@ export class DiscoveryQueue {
         report(outcome && outcome.total > 0 && outcome.blocked === outcome.total
           ? `Gap exploration blocked: all ${outcome.total} packages are evidence blocked. Expand Evidence blockers for the causes; no gaps found is not the outcome.`
           : "No eligible packages remain in this scope. Review saved blockers or answer waiting questions; this is not proof of completeness.");
-        return;
+        reportOutcome("No eligible packages remain in this scope."); return;
       }
       await this.prepareClarifications(id, job.result.assessments?.map((a) => a.epicID) ?? [], signal, report);
       if (waitingInput()) {
@@ -826,7 +837,8 @@ export class DiscoveryQueue {
         report("Gap scan paused for saved responses. Resume discovery to process them before finding more questions."); return;
       }
     }
-    report("Gap scan stopped after 10 packages; completed results are saved. Start again to explore more.");
+    reportOutcome("Gap scan stopped after 10 packages at its safety limit, not at the question target. More exploration requires an explicit new run.");
+    } finally { await endAction(); }
   }
 
   private start(id: string, manual?: { research?: boolean; focusEpicID?: string; refinementOnly?: boolean; refreshProposalID?: string; continueRefinementJobID?: string; savedEvidencePolicy?: SavedEvidencePolicy; questionTarget?: number; processOnly?: boolean; submissionIDs?: string[] }) {
@@ -846,6 +858,8 @@ export class DiscoveryQueue {
     const report = (message: string) => { progress.push(message); if (progress.length > 20) progress.shift(); };
     // Defer to a microtask so active is installed before any round can finish.
     const promise = Promise.resolve().then(async () => {
+      const endAction = manual ? this.service.beginRuntimeAction(controller.signal) : undefined;
+      try {
       if (manual?.refinementOnly) {
         const tracking = { onRefinementRequest: () => { refinement!.requests!++; } };
         const outcome = (job: Job) => {
@@ -1033,7 +1047,8 @@ export class DiscoveryQueue {
             && !this.service.store.submissionHasJob(id, s.id)
             && s.input.type === "answer" && !resolutionTaskForAnswer(project, s.input.questionID, resolutionJobs!));
           compatibleAnswers = candidates.length;
-          const selected = selectAnswerCohort(project, candidates);
+          const selected = selectAnswerCohort(project, candidates, undefined,
+            { sharedDraftCharacters: this.service.store.workflow(id).playPolicy ? 48000 : 24000 });
           cohortSearch = selected.search; overflowAnswers = selected.overflow;
           for (const [key, cost] of selected.costs) estimatedCosts.set(key, cost);
           if (selected.items.length) { batch.push(...selected.items); sharedAnswers = true; }
@@ -1048,7 +1063,7 @@ export class DiscoveryQueue {
             if (!(error instanceof ContextBudgetError)) throw error;
             if (!(manual?.research ?? item.research) && canStageSubmission(item) && !task([item]).refinementFollowup) {
               try {
-                planSubmissionStages(submissionMaterials(project, item, task([item]), error));
+                planSubmissionStages(submissionMaterials(project, item, task([item]), error), { proposalFirst: true, answerFirst: true });
                 batch.push(item);
                 report("This saved response needs several exact evidence batches. Completed steps will be saved; no partial specification changes publish.");
                 break;
@@ -1145,6 +1160,7 @@ export class DiscoveryQueue {
           break;
         }
       }
+      } finally { await endAction?.(); }
     }).catch((error: unknown) => {
       if (error instanceof WorkflowBudgetPause) { this.service.store.pauseQueue(id, true); report(error.message); return; }
       if (refinement) refinement.status = controller.signal.aborted ? "stopped" : "failed";

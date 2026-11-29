@@ -1,5 +1,83 @@
 # Lossless local database compaction
 
+## Portable-save memory qualification on an isolated real copy (2026-11-28)
+
+The user approved investigating the reported save crash. A read-only SQLite backup
+of the current local store was created under
+`%LOCALAPPDATA%\Temp\opencode\reqwizit-save-memory-jfSXkr`; only the copy was opened
+by the app reader and connected to a new workspace inside that temporary directory.
+The original database, its connected folders and running application were not
+replaced, migrated or restarted. No model calls or credentials were involved.
+
+### Reproduction and correction
+
+At project revision **4264**, the original source path reproduced heap exhaustion
+under `--max-old-space-size=256`: history entered continuation around 198 MiB, then
+loading/normalizing a historical snapshot exceeded the cap. Releasing only discarded
+jobs and avoiding duplicate current-array JSON reduced pressure but did not fix
+the complete save. Further iterations exposed the separate rendering/hash peak.
+
+Publication now:
+
+1. Selects exactly the same jobs, required ancestry and revisions. Under the existing
+   pressure policy it stages selected paid ledgers into existing format-2 parts
+   **before** historical snapshot normalization, then releases those private graphs.
+2. Streams each distinct historical delta object once into the same bounded parts.
+   Digest identities remain in memory for deduplication; compact **format-only**
+   marker projections preserve format selection across consumed objects. They are
+   never serialized as evidence or used for freshness, checking or permission.
+   Metadata scans use the current delta, not a repeatedly rescanned growing archive.
+3. Keeps current-array per-record encodings, without also retaining a duplicate
+   joined JSON string for every array.
+4. Selects multipart state metadata before serialization, avoiding a full state
+   parse/stringify solely to raise its format floor. Streams `execution.json`
+   through the existing exact pretty-JSON staging writer instead of retaining and
+   hashing a very large flattened string.
+
+The same copy then published successfully with the **unchanged 256 MiB V8 cap**:
+
+- **1,228 jobs, 28 submissions, 828 snapshots, 2,714 distinct historical objects.**
+- Continuation: **151,753,951 bytes**; all artifacts: **205,504,757 bytes**.
+- Publication: **69.3 s**, including 11.3 s history and 54.5 s continuation.
+  This fixes the reproduced failure; it is not a measured speedup over a successful
+  old run. Phase samples were at most about 213 MiB, **not a measured peak heap/RSS**.
+- Snapshot cache: **827 hits, one forced normalization miss at revision 4067**.
+  This is not all-caches-cold qualification; the exact formerly failing origin was
+  deliberately uncached again.
+
+### Preservation and verification
+
+A read-only ordered-row audit matched six authoritative tables exactly between
+source and copy: four projects, 3,814 jobs, 1,061 submissions, 4,365 revision rows,
+14,336 immutable revision objects and one execution-state row. Only copied binding,
+derived caches and migration bookkeeping were allowed to differ. The original
+remains schema 100; the copy adopted schema 101 from the earlier answer-protocol
+slice. The memory correction itself requires no schema or identity migration.
+
+A separate reference audit verified **all 2,253 artifact hashes** and compared
+every exported job, submission, snapshot delta and historical object against
+ordinary **non-streaming** `continuationState` output from the copied store. All
+counts and exact ordered JSON digests matched. This reference audit used the normal
+verification-process heap, not a raised publication cap.
+
+Type check, desktop TypeScript emission and **199 relevant tests** passed, including
+portable/snapshot/workspace and saved-answer continuation suites. New tests cover
+cross-phase ownership, once-only object staging, exact format metadata, unchanged
+execution/manifest bytes, failed-stage cleanup and a phased synthetic 256-MiB run.
+The existing structural-sharing fixture now explicitly transfers a disposable
+array while asserting its borrowed graph remains unchanged.
+
+### Remaining limits
+
+The fix is in source; no updated installer was activated and the production folder
+was not republished. Full all-cold publication and full real-export import memory
+are not qualified. Existing project normalization, initial history decoding and
+execution state still scale with input size. Part partitioning adds private files,
+hashes and disk work; current artifact/import limits remain unchanged. A larger
+project or archive can still hit those supported capacity bounds or a different
+memory peak. Publication still takes about a minute in this copy: investigate its
+repeated reads/planning separately rather than claiming this is a latency fix.
+
 ## Why the database grew
 
 Read-only inspection on 2026-11-24 found a roughly 23,743 MiB database with 4,174

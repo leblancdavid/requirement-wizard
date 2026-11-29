@@ -1,3 +1,38 @@
+import { ClientError } from "@opencode/client";
+import { timeRuntimePhase } from "./timings.js";
+
+export type RuntimeOperation = "agent selection" | "model selection" | "session permissions read" | "session permissions update" | "prompt submission" | "completion wait" | "saved reply read";
+
+/** Only fixed identifiers cross into persisted diagnostics, never raw fetch prose. */
+export function transportCode(error: unknown): string | undefined {
+  const seen = new Set<unknown>();
+  for (let depth = 0; error && typeof error === "object" && depth < 6 && !seen.has(error); depth++) {
+    seen.add(error);
+    const value = error as { code?: unknown; name?: unknown; cause?: unknown };
+    if (typeof value.code === "string" && ["ECONNREFUSED", "ECONNRESET", "EPIPE", "ETIMEDOUT", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"].includes(value.code)) return value.code;
+    if (value.name === "TimeoutError" || value.name === "AbortError") return value.name;
+    error = value.cause;
+  }
+  return undefined;
+}
+
+export class RuntimeTransportError extends ClientError {
+  constructor(readonly operation: RuntimeOperation, cause: ClientError) {
+    super("Transport", { cause, detail: "Owned runtime request interrupted" });
+  }
+}
+
+export async function runtimeOperation<T>(operation: RuntimeOperation, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const phases = { "agent selection": "agentSelection", "model selection": "modelSelection", "session permissions read": "permissionsRead",
+    "session permissions update": "permissionsUpdate", "prompt submission": "promptSubmit", "completion wait": "completionWait", "saved reply read": "replyRead" } as const;
+  try { return await timeRuntimePhase(phases[operation], run); }
+  catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof ClientError && error.reason === "Transport") throw new RuntimeTransportError(operation, error);
+    throw error;
+  }
+}
+
 export function runtimeRequestTimeout(input: RequestInfo | URL, init?: RequestInit): number {
   const url = input instanceof Request ? input.url : input.toString();
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");

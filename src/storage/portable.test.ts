@@ -8,7 +8,9 @@ import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { ProjectStore } from "./store.js";
 import { hash, renderWorkspace, publishWorkspace, readPortableWorkspace } from "./workspace.js";
-import { portableExecution, continuationState, decodePortable } from "./portable.js";
+import { portableExecution, continuationState, decodePortable, portableFiles, portableStateShape, portableCompatibilityValue } from "./portable.js";
+import { createContinuationStage, decodeContinuationParts, discardContinuation } from "./continuation-parts.js";
+import { stageJSON, discardStaged } from "./staged-json.js";
 import { ImplementationService } from "../service/implementation.js";
 import { DiscoveryService, type DiscoveryOptions } from "../service/discovery.js";
 import { reviewFingerprint, type Analysis, type Project, type Job } from "../core/model.js";
@@ -473,12 +475,144 @@ test("many assessment publications fit a capped heap without retaining all full 
   assert.match(result.stdout, /96 independent 2-MiB publication snapshots/);
 });
 
+test("publication releases discarded history before reading deltas without changing portable bytes or source records", () => {
+  const f = fixture();
+  try {
+    const original = f.store.jobs(f.project.id)[0]!;
+    const jobs: Job[] = Array.from({ length: 2000 }, (_, i) => ({ ...structuredClone(original), id: `discarded-${i}`,
+      result: { ...original.result!, summary: `Discarded ordinary job ${i}: ${"x".repeat(8000)}` } }));
+    jobs.push({ ...structuredClone(original), id: "retained-paid-origin", status: "interrupted",
+      retrievalWork: { format: 1, research: false, stages: [], attempts: 1 } });
+    const current = f.store.get(f.project.id), read = (revision: number) => f.store.get(current.id, revision);
+    const expected = continuationState(current, jobs, [], read);
+    const before = JSON.stringify(jobs), disposable = structuredClone(jobs);
+    let released = 0, snapshots = 0;
+    const transferred = continuationState(current, disposable, [], revision => {
+      snapshots++; assert.equal(released, 1); assert.equal(disposable.length, 0);
+      return read(revision);
+    }, undefined, undefined, undefined, { transferJobs: true, releaseHistory() { released++; assert.equal(disposable.length, 0); } });
+    assert.ok(snapshots > 0); assert.equal(released, 1);
+    assert.equal(JSON.stringify(transferred), JSON.stringify(expected));
+    assert.equal(JSON.stringify(jobs), before);
+    assert.deepEqual(f.store.jobs(current.id)[0], original);
+    continuationState(current, jobs, [], read, undefined, undefined, undefined,
+      { releaseHistory() { assert.fail("Borrowed history cannot be released"); } });
+    assert.equal(JSON.stringify(jobs), before);
+  } finally { f.cleanup(); }
+});
+
+test("publication stages exact paid jobs before snapshot reads and streams each historical object once", () => {
+  const f = fixture();
+  const sink = createContinuationStage(f.directory, 2048);
+  let staged: ReturnType<typeof sink.finish> | undefined;
+  try {
+    const current = structuredClone(f.store.get(f.project.id)); current.revision = 100;
+    const original = f.store.jobs(current.id)[0]!;
+    const jobs: Job[] = [1, 2, 3, 4].map(revision => ({ ...structuredClone(original), id: `paid-${revision}`,
+      expectedRevision: revision, status: "interrupted", context: { revision, focusEpicID: null,
+        characters: 0, budget: 96000, includedIDs: [], omittedIDs: [], refinementOnly: true } }));
+    const read = (revision: number) => ({ ...structuredClone(current), revision,
+      summary: `Historical summary ${revision}`, sources: current.sources.map(source => ({ ...source, text: `Exact historical text ${revision}` })) });
+    const expected = continuationState(current, jobs, [], read), sourceBytes = JSON.stringify(jobs);
+    let consumed = false, shape = portableStateShape(current, emptyExecution());
+    const streamedKeys = new Set<string>();
+    const work = continuationState(current, structuredClone(jobs), [], revision => {
+      assert.ok(consumed, "Paid ledgers must be on disk before any large snapshot is decoded");
+      return read(revision);
+    }, undefined, undefined, undefined, { transferJobs: true,
+      consumeJobs(selected) {
+        shape = portableStateShape(current, emptyExecution(), { formatVersion: 1, jobs: selected, submissions: [], snapshots: {}, objects: {} });
+        sink.append("jobs", selected, true); consumed = true; return true;
+      },
+      consumeObjects(objects, metadata) {
+        for (const key of Object.keys(objects)) { assert.ok(!streamedKeys.has(key)); streamedKeys.add(key); }
+        if (metadata.formatVersion > shape.formatVersion) shape = metadata;
+        sink.append("objects", objects, true);
+        assert.deepEqual(Object.keys(objects), [], "No historical body remains pinned after its durable part");
+      },
+    });
+    assert.equal(work.jobs.length, 0); assert.deepEqual(work.objects, {});
+    const prepared = portableFiles(current, emptyExecution(), work, true, shape, true);
+    sink.append("submissions", work.submissions, true); sink.append("snapshots", work.snapshots, true); sink.append("objects", work.objects, true);
+    staged = sink.finish();
+    const files = { "continuation.json": readFileSync(staged.path, "utf8"),
+      ...Object.fromEntries(Object.entries(staged.parts!).map(([name, part]) => [name, readFileSync(part.path, "utf8")])) };
+    assert.deepEqual(decodeContinuationParts(files, JSON.parse(files["continuation.json"])), expected);
+    assert.deepEqual(new Set(streamedKeys), new Set(Object.keys(expected.objects)));
+    assert.equal(JSON.stringify(jobs), sourceBytes, "Borrowed original receipts were never consumed");
+    const ordinary = renderWorkspace(current, emptyExecution(), expected, staged);
+    const streamed = renderWorkspace(current, emptyExecution(), undefined, staged, prepared, true);
+    assert.equal(streamed["state.json"], ordinary["state.json"]);
+    assert.equal(streamed["manifest.json"], ordinary["manifest.json"]);
+  } finally { if (staged) discardContinuation(staged); else sink.discard(); f.cleanup(); }
+});
+
+test("format-only projections preserve all historical marker predicates without retaining bodies", () => {
+  const f = fixture();
+  try {
+    const project = { ...f.project, definitionChangeReviews: undefined, questions: [], refinements: [], organizationReviews: [] };
+    const cases: unknown[] = [
+      { combinedReview: {}, text: "private-body".repeat(10000) }, [{ mixedReview: false }],
+      { organizationBasis: null }, { updateTargets: [] }, { guard: null }, { groupKey: "group" },
+      { format: 3, baseline: { revision: 2 } }, [{ format: 2, baseline: null }],
+      { nested: [{ split: {} }, { splitRequirementIDs: [] }] }, { policy: "exact-decomposition-batches-v1" },
+      { nested: [{ text: "unmarked", policy: "other", format: 1 }] }, null, 1, false,
+    ];
+    for (const value of cases) {
+      const metadata = portableCompatibilityValue(value);
+      const continuation = { formatVersion: 1 as const, jobs: [], submissions: [], objects: { value },
+        snapshots: { "1": { assessments: { value: "value" }, definitionChangeReviews: { value: "value" } } } };
+      assert.deepEqual(portableStateShape(project, emptyExecution(), { ...continuation, objects: { value: metadata } }),
+        portableStateShape(project, emptyExecution(), continuation));
+      assert.ok(!JSON.stringify(metadata).includes("private-body"));
+    }
+  } finally { f.cleanup(); }
+});
+
+test("failed phased continuation staging discards its private files and cannot finish a misleading index", () => {
+  const f = fixture(), sink = createContinuationStage(f.directory, 256);
+  try {
+    sink.append("jobs", [{ exact: "paid original" }] as never);
+    sink.append("objects", { exact: { text: "Original body" } });
+    assert.throws(() => sink.append("objects", { exact: { text: "A duplicate cannot replace evidence" } }), /already staged/);
+    assert.throws(() => sink.finish(), /incomplete/);
+    assert.ok(!existsSync(join(f.directory, "manifest.json")));
+    assert.deepEqual(f.store.get(f.project.id), f.project, "Staging failure never modifies authoritative project state");
+  } finally { sink.discard(); f.cleanup(); }
+});
+
+test("staged execution avoids rendering its large JSON string while publishing identical bytes and hashes", () => {
+  const f = fixture();
+  const execution = emptyExecution();
+  const staged = stageJSON(f.directory, { formatVersion: 1, execution: portableExecution(execution) });
+  try {
+    const normal = renderWorkspace(f.project, execution);
+    const prepared = portableFiles(f.project, execution, undefined, false, undefined, false, true);
+    const files = renderWorkspace(f.project, execution, undefined, undefined, prepared, false, { "execution.json": staged });
+    assert.equal(files["execution.json"], undefined);
+    assert.equal(staged.hash, hash(normal["execution.json"]!));
+    assert.equal(readFileSync(staged.path, "utf8"), normal["execution.json"]);
+    assert.equal(files["manifest.json"], normal["manifest.json"]);
+    const directory = join(f.directory, "staged-execution"); mkdirSync(directory);
+    publishWorkspace(directory, files, [], undefined, { "execution.json": staged });
+    assert.equal(readFileSync(join(directory, "execution.json"), "utf8"), normal["execution.json"]);
+  } finally { discardStaged(staged); f.cleanup(); }
+});
+
 test("large continuation staging and workspace rendering fit the production heap cap with synthetic history", () => {
   const result = spawnSync(process.execPath, ["--max-old-space-size=256", "--import", "tsx", "scripts/check-portable-render-memory.ts"],
     { cwd: resolve("."), encoding: "utf8", timeout: 90000, maxBuffer: 256000, windowsHide: true });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, `Full capped-heap render failed: ${result.stderr.slice(-2000)}`);
   assert.match(result.stdout, /Full portable staging\/render memory check passed/);
+});
+
+test("phased publication consumes paid ledgers before distinct large historical deltas under the unchanged heap cap", () => {
+  const result = spawnSync(process.execPath, ["--max-old-space-size=256", "--import", "tsx", "scripts/check-portable-render-memory.ts", "--phased"],
+    { cwd: resolve("."), encoding: "utf8", timeout: 90000, maxBuffer: 256000, windowsHide: true });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, `Phased capped-heap publication failed: ${result.stderr.slice(-2000)}`);
+  assert.match(result.stdout, /"phased":true/);
 });
 
 test("optional assessment origins are loaded once in revision order and missing required history still fails closed", () => {

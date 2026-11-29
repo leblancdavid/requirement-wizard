@@ -299,7 +299,7 @@ test("fresh candidate collection stages related targets together before splittin
     assert.equal(legacy.review.recordIDs.length, 1, "Reproduce the narrow leaf-first search");
     assert.equal(grouped.review.recordIDs.length, 6);
     assert.equal(grouped.review.contextPolicy, "staged-dense-records-v5");
-    assert.equal(grouped.review.recordGrouping, "target-decision-units-v3");
+    assert.equal(grouped.review.recordGrouping, "target-decision-units-v4");
     assert.ok(groupedPreparations < legacyPreparations, "Avoid speculative legacy closure/split work on fresh candidate groups");
     const contexts = epicReviewBatches(p, grouped.review), union = new Set(contexts.flatMap(c => c.manifest.includedIDs));
     for (const record of [...p.sources, ...p.requirements]) assert.ok(union.has(record.id), "Every original mandatory record remains checked");
@@ -344,8 +344,8 @@ test("footer collection can publish ten independent dense questions from two gro
     assert.equal(jobs.length, 2);
     for (const job of jobs) {
       const work = job.retrievalWork!.epicStages!;
-      assert.equal(work.discoveryPolicy, "candidate-first-v1"); assert.equal(work.phase, "complete");
-      assert.equal(work.receipts.filter(r => r.phase === "discover").length, 1);
+      assert.equal(work.discoveryPolicy, "candidate-frontiers-v2"); assert.equal(work.phase, "complete");
+      assert.equal(work.receipts.filter(r => r.phase === "discover").length, Math.min(3, work.batches));
       assert.equal(work.receipts.filter(r => r.phase === "validate").length, work.verification!.groups.length);
     }
     assert.deepEqual(store.get(p.id).sources, original.sources);

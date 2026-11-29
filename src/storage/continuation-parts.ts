@@ -28,6 +28,64 @@ export function transferPublicationContinuation(value: Continuation, heapUsedByt
   return hasRecords(value) && (value.jobs.length >= 128 || Object.keys(value.objects).length >= 8192 || heapUsedBytes >= 128 * 1024 * 1024);
 }
 
+/** Same format-2 records as stageContinuation, but fields can be durably consumed
+ * before the next expensive computation starts. Consume only explicitly owned graphs. */
+export function createContinuationStage(directory: string, partLimit = 8 * 1024 * 1024, owner?: string) {
+  if (partLimit < 128 || partLimit > portableArtifactLimit) throw new Error("Invalid continuation part bound.");
+  const parts: Record<string, StagedArtifact> = {}, descriptors: z.infer<typeof partSchema>[] = [];
+  const counts = { jobs: 0, submissions: 0, snapshots: 0, objects: 0 };
+  const written = new Set<typeof fields[number]>();
+  const objectKeys = new Set<string>();
+  let bytes = 0, finished = false;
+  let sink: ReturnType<typeof openJSONStage> | undefined;
+  const discard = () => { finished = true; sink?.discard(); sink = undefined; for (const part of Object.values(parts)) discardStaged(part); };
+  return {
+    append(field: typeof fields[number], value: Continuation[typeof field], transfer = false) {
+      if (finished || written.has(field) && field !== "objects") throw new Error("Continuation field was already staged.");
+      written.add(field);
+      let count = 0, size = 128;
+      const flush = () => {
+        if (!count) return;
+        sink!.write("\n  ]\n}\n");
+        const staged = sink!.finish(); sink = undefined;
+        const path = `continuation/${staged.hash}.json`;
+        parts[path] = staged; bytes += staged.bytes;
+        if (bytes > portableProjectLimit) throw new Error("Portable project exceeds supported import size bounds. SQLite work is retained; no managed files were replaced.");
+        descriptors.push({ field, path, hash: staged.hash, count }); count = 0; size = 128;
+      };
+      try {
+        for (const key in value) {
+          if (!Object.hasOwn(value, key)) continue;
+          if (field === "objects") {
+            if (objectKeys.has(key)) throw new Error("Continuation object was already staged.");
+            objectKeys.add(key);
+          }
+          const item = (value as unknown as Record<string, unknown>)[key];
+          let recordBytes = 0;
+          writePrettyJSON([key, item], chunk => { recordBytes += Buffer.byteLength(chunk, "utf8"); }, 2, false);
+          if (count && size + recordBytes + 8 > partLimit) flush();
+          if (!sink) {
+            sink = openJSONStage(directory, portableArtifactLimit, owner);
+            sink.write(`{\n  "formatVersion": 1,\n  "field": ${JSON.stringify(field)},\n  "entries": [`);
+          }
+          sink.write(count ? ",\n    " : "\n    ");
+          writePrettyJSON([key, item], chunk => sink!.write(chunk), 2, false);
+          count++; size += recordBytes + 8; counts[field]++;
+          if (transfer) delete (value as unknown as Record<string, unknown>)[key];
+          if (size >= partLimit) flush();
+        }
+        flush();
+      } catch (error) { discard(); throw error; }
+    },
+    finish(): StagedContinuation {
+      if (finished || fields.some(field => !written.has(field))) throw new Error("Continuation staging is incomplete.");
+      const index = stageJSON(directory, indexSchema.parse({ formatVersion: 2, parts: descriptors, counts }), portableArtifactLimit, owner);
+      finished = true; return { ...index, parts };
+    },
+    discard,
+  };
+}
+
 /** Keep small checkpoints byte-identical. Large checkpoints use independently
  * bounded JSON parts, not a giant string concatenated again during import. */
 export function stageContinuation(directory: string, value: Continuation, partLimit = 8 * 1024 * 1024,
@@ -39,48 +97,11 @@ export function stageContinuation(directory: string, value: Continuation, partLi
     try { return stageJSON(directory, value, singleLimit, owner); }
     catch (error) { if (!(error instanceof Error) || !error.message.startsWith("Portable artifact exceeds")) throw error; }
   }
-  if (partLimit < 128 || partLimit > portableArtifactLimit) throw new Error("Invalid continuation part bound.");
-  const parts: Record<string, StagedArtifact> = {}, descriptors: z.infer<typeof partSchema>[] = [];
-  const counts = { jobs: 0, submissions: 0, snapshots: 0, objects: 0 };
-  let bytes = 0;
-  let sink: ReturnType<typeof openJSONStage> | undefined;
+  const sink = createContinuationStage(directory, partLimit, owner);
   try {
-    for (const field of fields) {
-      let count = 0, size = 128;
-      const flush = () => {
-        if (!count) return;
-        sink!.write("\n  ]\n}\n");
-        const staged = sink!.finish(); sink = undefined;
-        const path = `continuation/${staged.hash}.json`;
-        parts[path] = staged; bytes += staged.bytes;
-        if (bytes > portableProjectLimit) throw new Error("Portable project exceeds supported import size bounds. SQLite work is retained; no managed files were replaced.");
-        descriptors.push({ field, path, hash: staged.hash, count }); count = 0; size = 128;
-      };
-      // Iterate without duplicating a large object table or serializing all jobs
-      // at once. Each individual record must still fit the existing 64 MiB gate.
-      for (const key in value[field]) {
-        if (!Object.hasOwn(value[field], key)) continue;
-        const item = (value[field] as unknown as Record<string, unknown>)[key];
-        let recordBytes = 0;
-        writePrettyJSON([key, item], chunk => {
-          recordBytes += Buffer.byteLength(chunk, "utf8");
-        }, 2, false);
-        if (count && size + recordBytes + 8 > partLimit) flush();
-        if (!sink) {
-          sink = openJSONStage(directory, portableArtifactLimit, owner);
-          sink.write(`{\n  "formatVersion": 1,\n  "field": ${JSON.stringify(field)},\n  "entries": [`);
-        }
-        sink.write(count ? ",\n    " : "\n    ");
-        writePrettyJSON([key, item], chunk => sink!.write(chunk), 2, false);
-        count++; size += recordBytes + 8; counts[field]++;
-        if (transfer) delete (value[field] as unknown as Record<string, unknown>)[key];
-        if (size >= partLimit) flush();
-      }
-      flush();
-    }
-    const index = stageJSON(directory, indexSchema.parse({ formatVersion: 2, parts: descriptors, counts }), portableArtifactLimit, owner);
-    return { ...index, parts };
-  } catch (error) { sink?.discard(); for (const part of Object.values(parts)) discardStaged(part); throw error; }
+    for (const field of fields) sink.append(field, value[field], transfer);
+    return sink.finish();
+  } catch (error) { sink.discard(); throw error; }
 }
 
 export function decodeContinuationParts(files: Record<string, string>, value: unknown): unknown {

@@ -1,6 +1,6 @@
 import { StaleRevisionError, type Job, type Project, type Submission } from "../core/model.js";
 import { ContextBudgetError, type ContextPack } from "../core/context.js";
-import { answerGroupMaterials, planAnswerGroup, replayAnswerGroup, answerGroupContext, acceptAnswerGroup,
+import { answerGroupMaterials, planFreshAnswerGroup, replayAnswerGroup, answerGroupContext, acceptAnswerGroup,
   answerGroupProgress, answerGroupRequestLimit, answerGroupPublicationIDs, boundAnswerGroupEvidence, assertAnswerGroupPageCapacity,
   adoptAnswerGroupPlay, answerGroupPlayLimits, adoptAnswerGroupResponseCapacity, answerGroupResponseLimit,
   answerGroupCompletedRecoveryCandidate, prepareAnswerGroupResponseRecovery, AnswerGroupResponseCapacityError,
@@ -20,7 +20,7 @@ export async function runAnswerGroup(store: ProjectStore, adapter: DiscoveryAdap
   if (!previous && items.some(s => store.submissionHasJob(project.id, s.id, job.id)))
     throw new Error("Already-started answer work cannot be regrouped. Its original work and attempts are retained.");
   const material = local("preparation", () => answerGroupMaterials(project, items));
-  let work = local("preparation", () => previous?.answerGroupWork ? structuredClone(previous.answerGroupWork) : planAnswerGroup(material, true));
+  let work = local("preparation", () => previous?.answerGroupWork ? structuredClone(previous.answerGroupWork) : planFreshAnswerGroup(material));
   if (options.play && !previous) work = adoptAnswerGroupPlay(material, work, job);
   if (options.play) adoptAnswerGroupResponseCapacity(work);
   if (options.play && previous) prepareAnswerGroupResponseRecovery(work, previous);
@@ -39,7 +39,7 @@ export async function runAnswerGroup(store: ProjectStore, adapter: DiscoveryAdap
     let context: ContextPack;
     try {
       context = local("context", () => done ? answerGroupContext(material, { ...work, receipts: work.receipts.slice(0, -1) }, draft)
-        : boundAnswerGroupEvidence(material, work, draft));
+        : boundAnswerGroupEvidence(material, work, draft, undefined, stats => options.measurement?.packing(stats)));
     } catch (error) {
       // A pre-dispatch size stop still needs its exclusive work/manifest pair.
       // Otherwise the outer diagnostic path could save a stage without its paid

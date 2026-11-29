@@ -46,8 +46,11 @@ test("browser Resume uses workflow discovery after an older legacy context block
 test("browser Resume processes saved responses finitely without requesting unrelated gap discovery", async () => {
   const store = new ProjectStore(":memory:"); let queue: DiscoveryQueue | undefined;
   try {
-    const p = seed(store); let calls = 0;
-    queue = new DiscoveryQueue(new DiscoveryService(store, { async analyze(_p, { context }) {
+    const p = seed(store); let calls = 0, actions = 0, ended = 0;
+    queue = new DiscoveryQueue(new DiscoveryService(store, {
+      beginAction(signal) { signal.throwIfAborted(); actions++; return async () => { ended++; }; },
+      async analyze(_p, { context }) {
+      assert.equal(actions, 1); assert.equal(ended, 0);
       calls++; assert.equal(context.manifest.submissionIDs?.length, 1); assert.equal(context.manifest.isolatedTask, true);
       assert.equal(context.manifest.epicReview, undefined); assert.equal(context.manifest.gapExploration, undefined); return empty();
     } }));
@@ -56,6 +59,7 @@ test("browser Resume processes saved responses finitely without requesting unrel
     queue.resumeBrowser(p.id, { questionTarget: 50, research: false }); await idle(queue, p.id);
     assert.equal(calls, 1); assert.equal(store.submissions(p.id).find((s) => s.id === item.id)!.status, "completed");
     assert.equal(store.jobs(p.id).filter((job) => job.context?.epicReview || job.context?.gapExploration).length, 0);
+    assert.equal(actions, 1); assert.equal(ended, 1, "Finite saved-response action releases the runtime lifetime");
   } finally { await queue?.close(); store.close(); }
 });
 
@@ -71,6 +75,33 @@ test("finite response processing cannot fall through to legacy discovery when it
     assert.equal(store.submissions(p.id).find((s) => s.id === item.id)!.status, "queued");
     assert.equal(store.queuePaused(p.id), true);
     assert.match(queue.progress(p.id).join("\n"), /no gap exploration started/i);
+  } finally { await queue?.close(); store.close(); }
+});
+
+test("a ten-package shortfall reports actual questions and the safety limit, not target completion", async () => {
+  const store = new ProjectStore(":memory:"); let queue: DiscoveryQueue | undefined;
+  try {
+    let actions = 0, ended = 0;
+    const p = seed(store), service = new DiscoveryService(store, {
+      beginAction(signal) { signal.throwIfAborted(); actions++; return async () => { ended++; }; },
+      async analyze() { assert.fail("Scheduling fixture must not perform inference"); } });
+    let calls = 0;
+    service.analyze = async (id, revision, options) => {
+      assert.equal(options?.candidateFrontiers, true);
+      assert.equal(actions, 1); assert.equal(ended, 0, "One lifetime spans all package planning gaps");
+      const job = store.beginJob(id, revision).job; store.claimJob(job.id, Date.now() + 60000);
+      calls++;
+      return store.finishJob(job.id, { ...empty(), questions: calls === 1 ? [{ epicID: "orders", text: "Which recovery policy should apply?", whyItMatters: "Choose explicit behavior",
+        evidenceIDs: [p.requirements[0]!.id], options: [{ label: "Keep", consequence: "Retain" }, { label: "Discard", consequence: "Remove" }] }] : [] });
+    };
+    queue = new DiscoveryQueue(service);
+    queue.resume(p.id, { gapMode: "epic", focusEpicID: "orders", questionTarget: 10, collectQuestionBatch: true, research: false }); await idle(queue, p.id);
+    assert.equal(calls, 10); assert.equal(store.get(p.id).questions.length, 1);
+    const messages = queue.progress(p.id).join("\n");
+    assert.match(messages, /Question target not reached: 1 pending \/ target 10; 1 new pending questions/);
+    assert.match(messages, /after 10 packages at its safety limit/);
+    assert.ok(!messages.includes("Question target reached:"));
+    assert.equal(actions, 1); assert.equal(ended, 1);
   } finally { await queue?.close(); store.close(); }
 });
 

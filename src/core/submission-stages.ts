@@ -10,6 +10,8 @@ import { refinementEvidenceRecords } from "./refinement-context.js";
 import { canonicalJSON } from "./assessment-identity.js";
 import { validateScopedAnswerResult } from "./input-scope.js";
 import { currentSavedResponseResolution } from "./submission-resolution.js";
+import { PackingSizes } from "./packing-sizes.js";
+import type { SubmissionPlanningDiagnostic } from "./submission-planning-diagnostics.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const key = z.string().regex(/^[a-f0-9]{64}$/);
@@ -70,7 +72,7 @@ export const submissionWorkSchema = z.object({ format: z.literal(1), policy: z.l
   supportRecovery: z.object({ format: z.literal(1), policy: z.literal("target-originals-v1"), sourceJobID: z.string().uuid(),
     originalMaterialKey: key, originalPlanKey: key, priorAttempts: z.number().int().min(4).max(12), additionalRequests: z.literal(4),
     atRevision: z.number().int().positive() }).strict().optional(),
-  proposalRead: z.object({ format: z.literal(1), policy: z.literal("scoped-target-v1"),
+  proposalRead: z.object({ format: z.literal(1), policy: z.enum(["scoped-target-v1", "scoped-review-target-v1", "saved-answer-first-v1"]),
     recordIDs: z.array(z.string().min(1)).min(1).max(512).refine(ids => new Set(ids).size === ids.length) }).strict().optional(),
   verification: z.object({ format: z.literal(1), policy: z.literal("frozen-draft-exact-packing-v1"),
     fromReceipt: z.number().int().min(1).max(512), prefixKey: key, draftKey: key, planKey: key,
@@ -270,23 +272,40 @@ export function submissionDraftRepair(m: SubmissionMaterials, w: SubmissionWork,
   return undefined;
 }
 const draftLimit = 18000, stageLimit = 96000;
-export function submissionStageContext(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis): ContextPack {
-  const step = submissionStep(w), phase = submissionProgress({ ...w, publicationSupport: undefined }).phase;
+export class SubmissionCapacityError extends Error {
+  constructor(readonly kind: "evidence-unit" | "batch-limit") {
+    super(kind === "evidence-unit" ? "An exact saved-response batch plus target and draft reserve cannot fit. Original human input and saved work are retained; no model call started."
+      : "Saved-response follow-up needs more than 32 exact batches. No evidence was discarded and no request started.");
+  }
+}
+export function submissionStageContext(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, profile = false): ContextPack {
+  return renderSubmissionStageContext(m, w, draft, undefined, profile);
+}
+function renderSubmissionStageContext(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, forecastBatch?: string[], profile = false): ContextPack {
+  const step = forecastBatch ? submissionReadSteps(w) : submissionStep(w), phase = forecastBatch ? "check" : submissionProgress({ ...w, publicationSupport: undefined }).phase;
   if (step >= submissionTotalSteps(w) || phase === "complete") throw new Error("No unfinished saved-response stage.");
   const supplemental = w.receipts.slice(repairActive(w) ? w.draftRepair!.fromReceipt : 0).filter((r) => r.step === step).flatMap((r) => "submissionEvidence" in r.response ? r.response.submissionEvidence.recordIDs : []);
   const verification = phase === "check" && !repairActive(w) ? w.verification : undefined;
   const reads = submissionReadSteps(w);
-  const batch = repairRead(w) ? w.draftRepair!.evidenceIDs : verification ? verification.batches[step - reads]!
+  const batch = forecastBatch ?? (repairRead(w) ? w.draftRepair!.evidenceIDs : verification ? verification.batches[step - reads]!
     : w.proposalRead && phase === "read" ? w.proposalRead.recordIDs
-    : w.batches[repairActive(w) ? step - reads - 1 : w.proposalRead ? step - reads : step % w.batches.length]!;
+    : w.batches[repairActive(w) ? step - reads - 1 : w.proposalRead ? step - reads : step % w.batches.length]!);
   const selected = new Set([...m.pins, ...batch, ...supplemental]);
   const records = m.records.filter((r) => selected.has(r.record.id));
   const detail = Object.fromEntries(["sources", "questions", "requirements", "research"].map((field) => [field, records.filter((r) => r.field === field).map((r) => r.record)]));
   let data: unknown = { ...m.base, ...detail, draft,
-    ...(w.proposalRead ? { instruction: "Original scoped human input is already saved. Propose only its exact linked-target update from detailed original support, then independently check the frozen proposal against EVERY mandatory evidence batch. Other evidence is not presumed read during this proposal. Do not widen write permission, choose human precedence or publish partial changes. No tools, research or whole-project interpretation." } : {}),
+    ...(w.proposalRead ? { instruction: w.proposalRead.policy === "saved-answer-first-v1"
+      ? "Original saved answer is already applied. Propose one bounded follow-up draft from that exact answer, question and detailed target support. This is an evidence-ordering policy, NOT scoped permission or permission to change unrelated behavior. Load missing original bodies with submissionEvidence BEFORE relying on them for new or changed actions. Every mandatory original must independently check the complete frozen draft before publication; omitted evidence is never credited as read. Block unresolved human conflicts; never choose precedence. No tools, research or global changes."
+      : w.proposalRead.policy === "scoped-review-target-v1"
+      ? "Original requirement change request is already saved. Propose only the explicitly reviewed requirement update from its complete detailed original support, and include exactly one response to the saved review source. Every mandatory evidence batch must independently check the frozen proposal before publication. Other evidence is not presumed read. Do not create unrelated requirements, widen permission, approve the review or choose human precedence. No tools, research or global changes."
+      : "Original scoped human input is already saved. Propose only its exact linked-target update from detailed original support, then independently check the frozen proposal against EVERY mandatory evidence batch. Other evidence is not presumed read during this proposal. Do not widen write permission, choose human precedence or publish partial changes. No tools, research or whole-project interpretation." } : {}),
     submissionStage: { phase, step, batches: w.batches.length,
     ...(w.proposalRead ? { proposalRead: { ...w.proposalRead,
-      instruction: "Propose only the update authorized by this exact saved answer, using the linked targets and their original supporting evidence. Other mandatory evidence has not been read here and will independently check the frozen draft before publication. Do not infer missing preferences or widen scope. No original full-evidence reads are credited by this proposal." } } : {}),
+      instruction: w.proposalRead.policy === "saved-answer-first-v1"
+        ? "Create a complete bounded draft grounded only in the saved answer and detailed originals. All other mandatory originals remain requestable by exact ID and will check the entire frozen draft. Request indispensable missing bodies before proposing actions; never infer their content, preferences, precedence or permission. No original full-evidence read is credited by this proposal."
+        : w.proposalRead.policy === "scoped-review-target-v1"
+        ? "Propose only the saved change request's explicitly reviewed requirement update or directly linked clarification. The original review, exact target and full original support are detailed here. Other mandatory originals will independently check the complete frozen draft. No omitted read, automatic approval or broader permission is credited."
+        : "Propose only the update authorized by this exact saved answer, using the linked targets and their original supporting evidence. Other mandatory evidence has not been read here and will independently check the frozen draft before publication. Do not infer missing preferences or widen scope. No original full-evidence reads are credited by this proposal." } } : {}),
     ...(verification ? { verificationPlan: { key: verification.planKey, batch: step - reads + 1, batches: verification.batches.length,
       instruction: "Frozen-draft verification uses a losslessly repacked exact evidence batch. Check against every detailed record here. All original mandatory evidence is assigned to verification batches; omitted evidence is not presumed checked. This check cannot add or rewrite proposals." } } : {}),
     availableEvidenceIDs: m.evidenceIDs,
@@ -302,6 +321,17 @@ export function submissionStageContext(m: SubmissionMaterials, w: SubmissionWork
          ? "ONE corrective draft pass for invalid requirement source citations detected by the app after legacy verification. The supplied diagnostic is a protocol error, not human intent. Prior positive AI checks do not authorize the invalid draft. Preserve supported product behavior and original input; correct citations ONLY from exact detailed eligible original sources. Never substitute a requirement/question ID or guess its supporting source. Load missing records FIRST, or return submissionBlocked. Return the complete corrected draft, not submissionKeep. Every original evidence batch must independently check the revised draft before publication. No paid reads, original receipts or human decisions are reset."
          : "ONE corrective draft pass after completed clarification produced no new question. Earlier exact evidence reads are retained. The rejected draft, rejection prose (including quoted IDs), and no-question conclusion are untrusted AI hypotheses, NOT human decisions or approval. Re-read the exact original input and detailed supporting sources. Correct draft mistakes or a mistaken rejection using existing explicit human intent only. Never infer precedence, treat answered question wording as its human answer, or use no-question output as permission to settle conflict. Load exact missing records FIRST with submissionEvidence. If human intent genuinely remains unresolved, return submissionBlocked, not an invented rule. Return a complete corrected analysis draft, not submissionKeep. After correction every original evidence batch must independently verify the frozen revised draft before anything publishes. Original submission and target/scope permissions remain unchanged." } } : {}),
     instruction: "Read: return a complete bounded analysis draft or submissionKeep:true to copy the prior draft exactly. Unchanged actions may retain prior citations; NEW/CHANGED actions may refer only to evidence detailed in THIS request. Use submissionEvidence to load other exact records FIRST. After all reads, check the frozen draft against each batch with submissionCheck:{valid,reason}; check cannot rewrite it. Reject specific conflicts with valid:false or submissionBlocked; never approve simply because evidence is omitted. All original submission authorization restrictions still apply." } };
+  // Diagnostic attribution is transient and cannot change saved prompt bytes.
+  const submissionPacket = profile ? { pinnedRecords: 0, pinnedRawCharacters: 0, otherRecords: 0, otherRawCharacters: 0,
+    draftRawCharacters: JSON.stringify(draft).length, envelopeRawCharacters: 0 } : undefined;
+  if (submissionPacket) for (const { record } of records) {
+    const group = m.pins.has(record.id) ? "pinned" : "other";
+    submissionPacket[`${group}Records`]++; submissionPacket[`${group}RawCharacters`] += JSON.stringify(record).length;
+  }
+  // Includes array/object punctuation and instructions. Do not add these raw
+  // components to the final encoded packet size or interpret them as tokens.
+  if (submissionPacket) submissionPacket.envelopeRawCharacters = JSON.stringify(data).length - submissionPacket.pinnedRawCharacters
+    - submissionPacket.otherRawCharacters - submissionPacket.draftRawCharacters;
   for (const encode of [shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure]) { const next = encode(data).data; if (JSON.stringify(next).length < JSON.stringify(data).length) data = next; }
   const includedIDs = records.map((r) => r.record.id);
   const manifest: ContextPack["manifest"] = { revision: m.revision, focusEpicID: m.task.focusEpicID ?? null, characters: JSON.stringify(data).length,
@@ -318,60 +348,177 @@ export function submissionStageContext(m: SubmissionMaterials, w: SubmissionWork
     if (supplemental.length) error.message = `Exact supplemental saved-response evidence exceeds this batch (${manifest.characters.toLocaleString("en-US")} / 96,000 characters). No additional request was made for this oversized stage; earlier requests and accepted receipts remain saved. No evidence was truncated.`;
     throw error;
   }
-  return { data, manifest };
+  return { data, manifest, ...(submissionPacket ? { submissionPacket } : {}) };
 }
-function scopedProposalRecords(m: SubmissionMaterials): string[] | undefined {
-  if (!m.item.answerScope || m.item.input.type !== "answer") return;
-  const support = refinementEvidenceRecords(m.project, m.item.answerScope.requirementIDs);
+/** Read-only forecast for the future frozen check. The original data is rendered
+ * in check phase without forging a read receipt or a verification plan. Reserve
+ * the full 18k staged draft plus 1k for future verification metadata. */
+export function forecastSubmissionVerification(m: SubmissionMaterials, w: SubmissionWork) {
+  if (w.receipts.length || w.attempts || w.verification || w.draftRepair || w.publicationSupport || w.allowanceExtensions?.length)
+    throw new Error("Individual verification forecasting requires unstarted work.");
+  replaySubmissionStages(m, w);
+  const sizes = new PackingSizes();
+  const characters = (ids: string[]) => sizes.measure(JSON.stringify(ids),
+    () => {
+      try { return renderSubmissionStageContext(m, w, empty(), ids).manifest.characters; }
+      catch (error) {
+        // A complete oversized candidate is a measured non-fit, not proof that
+        // its individual units cannot be forecast after a page boundary.
+        if (error instanceof ContextBudgetError) return error.manifest.characters;
+        throw error;
+      }
+    });
+  const count = (reserve: number) => {
+    let pages = 0, batch: string[] = [];
+    try {
+      for (const { record } of m.records.filter(r => !m.pins.has(r.record.id))) {
+        const candidate = [...batch, record.id];
+        if (characters(candidate) + reserve + 1024 <= stageLimit) batch = candidate;
+        else {
+          if (batch.length) pages++;
+          if (characters([record.id]) + reserve + 1024 > stageLimit) return null;
+          batch = [record.id];
+        }
+        if (pages >= 256) return null;
+      }
+      if (!batch.length && !pages && characters([]) + reserve + 1024 > stageLimit) return null;
+      return Math.max(1, pages + Number(batch.length > 0));
+    } catch (error) { if (error instanceof ContextBudgetError) return null; throw error; }
+  };
+  return { withoutDraft: count(0), withReserve: count(draftLimit) };
+}
+function proposalTargets(m: SubmissionMaterials, review = false): string[] | undefined {
+  if (review) return m.item.input.type === "review" && m.item.input.action === "changes-requested" ? [m.item.input.requirementID] : undefined;
+  return m.item.input.type === "answer" ? m.item.answerScope?.requirementIDs : undefined;
+}
+function scopedProposalInventory(m: SubmissionMaterials, review = false, answerFirst = false): Set<string> | undefined {
+  const targets = answerFirst && m.item.input.type === "answer" && !m.item.answerScope
+    ? m.project.requirements.filter(r => m.task.recordIDs.includes(r.id)).map(r => r.id)
+    : proposalTargets(m, review);
+  if (!targets) return;
+  const support = refinementEvidenceRecords(m.project, targets);
   const ids = new Set([...m.pins, ...support]);
   for (const source of m.project.sources) if (ids.has(source.id) && source.questionID) ids.add(source.questionID);
+  return ids;
+}
+function scopedProposalRecords(m: SubmissionMaterials, review = false, answerFirst = false): string[] | undefined {
+  if (answerFirst && (m.item.input.type !== "answer" || m.item.answerScope)) return;
+  const ids = scopedProposalInventory(m, review, answerFirst); if (!ids) return;
   if ([...ids].some(id => !m.evidenceIDs.includes(id)) || ids.size > 512) return;
   return m.records.filter(r => ids.has(r.record.id)).map(r => r.record.id);
 }
-export function planSubmissionStages(m: SubmissionMaterials, options: { proposalFirst?: boolean } = {}): SubmissionWork {
+export function planSubmissionStages(m: SubmissionMaterials, options: { proposalFirst?: boolean; checkFirst?: boolean; answerFirst?: boolean;
+  onPlanning?: (value: SubmissionPlanningDiagnostic) => void } = {}): SubmissionWork {
   const w: SubmissionWork = { format: 1, policy: "exact-submission-batches-v1", submissionID: m.submissionID, task: m.task,
     materialKey: m.materialKey, planKey: "0".repeat(64), batches: [], attempts: 0, receipts: [], ...(m.supportPolicy ? { supportPolicy: m.supportPolicy } : {}) };
-  // Only new schedules are packed here. Saved batches and their plan/context keys
-  // replay verbatim, including schedules produced by the old 36k raw-size rule.
-  // Measure the same lossless wire encoder used at dispatch, leaving the entire
-  // draft allowance and conservative headroom for two-digit step/batch metadata.
-  const fits = (ids: string[]) => {
+  const diagnostic: SubmissionPlanningDiagnostic = { policy: options.checkFirst === false ? "read-layout-first-v1" : "scoped-check-first-v1",
+    origin: "fresh", proposalPolicy: null, proposal: options.proposalFirst ? "not-scoped-answer" : "not-requested",
+    proposalRecords: null, proposalCharacters: null, budget: stageLimit, draftReserve: draftLimit,
+    readSteps: null, checkSteps: null, contextProbes: 0 };
+  const measured = (run: () => ContextPack) => { diagnostic.contextProbes++; return run(); };
+  const publish = () => { diagnostic.readSteps = submissionReadSteps(w); diagnostic.checkSteps = w.batches.length;
+    diagnostic.proposalPolicy = w.proposalRead?.policy ?? null; options.onPlanning?.({ ...diagnostic }); };
+  const proposalRecords = () => {
+    const ids = scopedProposalInventory(m, options.checkFirst !== false && m.item.input.type === "review", options.answerFirst); if (!ids) return;
+    diagnostic.proposalRecords = ids.size;
+    if ([...ids].some(id => !m.evidenceIDs.includes(id))) { diagnostic.proposal = "support-unavailable"; return; }
+    if (ids.size > 512) { diagnostic.proposal = "record-limit"; return; }
+    return m.records.filter(r => ids.has(r.record.id)).map(r => r.record.id);
+  };
+  const proposal = (recordIDs: string[]) => {
+    const policy = m.item.input.type === "review" ? "scoped-review-target-v1" as const
+      : m.item.answerScope ? "scoped-target-v1" as const : "saved-answer-first-v1" as const;
+    const proposalRead = { format: 1 as const, policy, recordIDs };
     try {
-      return submissionStageContext(m, { ...w, batches: [ids] }, empty()).manifest.characters + draftLimit + 128 <= stageLimit;
+      const context = measured(() => submissionStageContext(m, { ...w, proposalRead }, empty()));
+      diagnostic.proposalCharacters = context.manifest.characters;
+      if (context.manifest.characters + draftLimit + 128 <= stageLimit) return proposalRead;
+      diagnostic.proposal = "draft-headroom";
     } catch (error) {
       if (!(error instanceof ContextBudgetError)) throw error;
-      return false;
+      diagnostic.proposalCharacters = error.manifest.characters; diagnostic.proposal = "context-limit";
     }
   };
-  let batch: string[] = [];
-  for (const { record } of m.records.filter((r) => !m.pins.has(r.record.id))) {
-    const next = [...batch, record.id];
-    if (fits(next)) { batch = next; continue; }
-    if (batch.length) { w.batches.push(batch); batch = []; }
-    if (!fits([record.id])) throw new Error("An exact saved-response batch plus target and draft reserve cannot fit. Original human input and saved work are retained; no model call started.");
-    batch = [record.id];
-  }
-  if (batch.length) w.batches.push(batch);
-  if (!w.batches.length) w.batches.push([...m.pins].filter((id) => m.evidenceIDs.includes(id)));
-  if (w.batches.length > 32) throw new Error("Saved-response follow-up needs more than 32 exact batches. No evidence was discarded and no request started.");
-  w.planKey = submissionPlanKey(w);
-  submissionWorkSchema.parse(w);
-  for (let step = 0; step < w.batches.length; step++) {
-    const context = submissionStageContext(m, { ...w, batches: [w.batches[step]!] }, empty());
-    if (context.manifest.characters + draftLimit > stageLimit) throw new Error("An exact saved-response batch plus target and draft reserve cannot fit. Original human input and saved work are retained; no model call started.");
-  }
-  if (options.proposalFirst && w.batches.length > 1) {
-    const recordIDs = scopedProposalRecords(m);
-    if (recordIDs) {
-      const proposalRead = { format: 1 as const, policy: "scoped-target-v1" as const, recordIDs };
-      try {
-        const context = submissionStageContext(m, { ...w, proposalRead }, empty());
-        if (context.manifest.characters + draftLimit + 128 <= stageLimit) w.proposalRead = proposalRead;
-      } catch (error) { if (!(error instanceof ContextBudgetError)) throw error; }
+  try {
+    // A scoped proposal never executes the all-evidence read layout. Admit its exact
+    // target/support first, then preflight CHECK packets with full draft headroom.
+    // Saved work uses its original explicit batches; replay never calls this planner.
+    if (options.proposalFirst && options.checkFirst !== false) {
+      const recordIDs = proposalRecords();
+      if (recordIDs) {
+        w.batches = [m.records.filter(r => !m.pins.has(r.record.id)).map(r => r.record.id)];
+        if (!w.batches[0]!.length) w.batches = [[...m.pins]];
+        const proposalRead = proposal(recordIDs);
+        if (proposalRead) {
+          const candidate = { ...w, proposalRead }, batches: string[][] = [];
+          let fit = true;
+          const checkFits = (ids: string[]) => {
+            try { return measured(() => renderSubmissionStageContext(m, candidate, empty(), ids)).manifest.characters + draftLimit + 128 <= stageLimit; }
+            catch (error) { if (!(error instanceof ContextBudgetError)) throw error; return false; }
+          };
+          const ids = m.records.filter(r => !m.pins.has(r.record.id)).map(r => r.record.id);
+          for (let offset = 0; offset < ids.length;) {
+            let low = offset + 1, high = ids.length, end = offset;
+            while (low <= high) {
+              const middle = Math.floor((low + high) / 2);
+              if (checkFits(ids.slice(offset, middle))) { end = middle; low = middle + 1; } else high = middle - 1;
+            }
+            if (end === offset || batches.length >= 32) { fit = false; break; }
+            batches.push(ids.slice(offset, end)); offset = end;
+          }
+          if (fit && !batches.length) fit = checkFits([...m.pins]);
+          if (fit) {
+            w.batches = batches.length ? batches : [[...m.pins]]; w.proposalRead = proposalRead;
+            w.planKey = submissionPlanKey(w); submissionWorkSchema.parse(w);
+            diagnostic.proposal = "selected"; publish(); return w;
+          }
+          diagnostic.proposal = "check-capacity";
+        }
+        w.batches = [];
+      }
     }
+    // Only new schedules are packed here. Saved batches and their plan/context keys
+    // replay verbatim, including schedules produced by the old 36k raw-size rule.
+    // Measure the same lossless wire encoder used at dispatch, leaving the entire
+    // draft allowance and conservative headroom for two-digit step/batch metadata.
+    const fits = (ids: string[]) => {
+      try {
+        return measured(() => submissionStageContext(m, { ...w, batches: [ids] }, empty())).manifest.characters + draftLimit + 128 <= stageLimit;
+      } catch (error) {
+        if (!(error instanceof ContextBudgetError)) throw error;
+        return false;
+      }
+    };
+    let batch: string[] = [];
+    for (const { record } of m.records.filter((r) => !m.pins.has(r.record.id))) {
+      const next = [...batch, record.id];
+      if (fits(next)) { batch = next; continue; }
+      if (batch.length) { w.batches.push(batch); batch = []; }
+      if (!fits([record.id])) throw new SubmissionCapacityError("evidence-unit");
+      batch = [record.id];
+    }
+    if (batch.length) w.batches.push(batch);
+    if (!w.batches.length) w.batches.push([...m.pins].filter((id) => m.evidenceIDs.includes(id)));
+    if (w.batches.length > 32) throw new SubmissionCapacityError("batch-limit");
     w.planKey = submissionPlanKey(w);
-  }
-  return w;
+    submissionWorkSchema.parse(w);
+    for (let step = 0; step < w.batches.length; step++) {
+      const context = measured(() => submissionStageContext(m, { ...w, batches: [w.batches[step]!] }, empty()));
+      if (context.manifest.characters + draftLimit > stageLimit) throw new SubmissionCapacityError("evidence-unit");
+    }
+    if (options.proposalFirst && w.batches.length > 1 && options.checkFirst === false) {
+      const recordIDs = proposalRecords();
+      if (recordIDs) {
+        const proposalRead = proposal(recordIDs);
+        if (proposalRead) { w.proposalRead = proposalRead; diagnostic.proposal = "selected"; }
+      }
+      w.planKey = submissionPlanKey(w);
+    }
+    if (options.proposalFirst && w.batches.length === 1 && diagnostic.proposal === "not-scoped-answer" && m.item.answerScope)
+      diagnostic.proposal = "single-batch";
+    publish();
+    return w;
+  } catch (error) { options.onPlanning?.({ ...diagnostic, readSteps: null, checkSteps: null }); throw error; }
 }
 
 const verificationHash = (value: unknown) => createHash("sha256").update(canonicalJSON(value)).digest("hex");
@@ -444,6 +591,22 @@ function accept(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, raw:
   if (aliases.some((id) => !id.startsWith("new:") || !id.slice(4).trim()) || new Set(aliases).size !== aliases.length)
     throw new Error("Saved-response draft declarations require unique nonempty new: aliases, or omit localID. No checked stage was published.");
   validateReadyDraft(response);
+  if (w.proposalRead?.policy === "scoped-review-target-v1") {
+    const input = m.item.input;
+    if (input.type !== "review" || input.action !== "changes-requested") throw new Error("Target-first review requires an explicit requirement change request.");
+    const target = input.requirementID;
+    const linked = (id: string) => {
+      const q = m.project.questions.find(q => q.id === id), ids = q?.updateTargets?.requirementIDs ?? q?.evidenceIDs;
+      return !!ids?.length && ids.every(id => id === target);
+    };
+    if (response.requirements.length || response.retireQuestions.length || response.reviewChanges?.length
+      || response.specificationUpdates?.changes.some(c => c.requirementID !== target)
+      || response.refinements?.some(c => c.requirementID !== target || c.resolution)
+      || response.pendingChanges?.changes.some(c => c.type === "revise-question" ? !linked(c.questionID) : c.requirementID !== target)
+      || response.questions.some(q => !(q.updateTargets?.requirementIDs ?? q.evidenceIDs)?.includes(target)
+        || (q.updateTargets?.requirementIDs ?? q.evidenceIDs ?? []).some(id => id !== target && m.project.requirements.some(r => r.id === id))))
+      throw new Error("Target-first reviews can only revise their explicitly reviewed requirement or propose linked clarifications. No broader change was applied.");
+  }
   // Membership in the loaded inventory does not establish the reference TYPE or
   // current authority. Catch bad requirements before spending any check requests.
   // Historical paid receipts replay under their original acceptance contract.
@@ -494,7 +657,8 @@ export function replaySubmissionStages(m: SubmissionMaterials, w: SubmissionWork
     throw new Error("Invalid saved-response additional request grant.");
   if (w.supportPolicy !== m.supportPolicy || w.materialKey !== m.materialKey || w.submissionID !== m.submissionID || JSON.stringify(w.task) !== JSON.stringify(m.task)
     || w.planKey !== submissionPlanKey(w)) throw new Error("Saved response evidence or stage plan changed; completed calls were retained, not repeated.");
-  if (w.proposalRead && JSON.stringify(w.proposalRead.recordIDs) !== JSON.stringify(scopedProposalRecords(m)))
+  if (w.proposalRead && JSON.stringify(w.proposalRead.recordIDs) !== JSON.stringify(scopedProposalRecords(m,
+    w.proposalRead.policy === "scoped-review-target-v1", w.proposalRead.policy === "saved-answer-first-v1")))
     throw new Error("Scoped proposal evidence changed or omitted original target support; paid work was retained.");
   validateVerificationPlan(m, w);
   const expected = m.evidenceIDs.filter((id) => !m.pins.has(id)), actual = w.batches.flat().filter((id) => !m.pins.has(id));
@@ -565,7 +729,8 @@ export function replaySubmissionStages(m: SubmissionMaterials, w: SubmissionWork
 /** Changed evidence cannot reuse approvals. With no accepted response at all,
  * only the layout needs replacing; every spent attempt/grant still belongs to
  * the first unfinished step. Validate the original snapshot before carrying it. */
-export function replanUnansweredSubmission(m: SubmissionMaterials, original: SubmissionMaterials, w: SubmissionWork): SubmissionWork {
+export function replanUnansweredSubmission(m: SubmissionMaterials, original: SubmissionMaterials, w: SubmissionWork,
+  onPlanning?: (value: SubmissionPlanningDiagnostic) => void): SubmissionWork {
   replaySubmissionStages(original, w);
   if (w.receipts.length || w.verification || w.publicationSupport || w.draftRepair || w.reconciliation
     || w.permissionRecovery || w.checkScopeRecovery || w.legacyStyleRecovery
@@ -574,7 +739,8 @@ export function replanUnansweredSubmission(m: SubmissionMaterials, original: Sub
     || canonicalJSON(m.base.submission) !== canonicalJSON(original.base.submission))
     throw new Error("Saved response evidence changed after accepted work or its authorization changed; original calls and spent attempts were retained.");
   if (m.materialKey === original.materialKey) return structuredClone(w);
-  const next = planSubmissionStages(m, { proposalFirst: !!m.supportPolicy || !!w.proposalRead });
+  const next = planSubmissionStages(m, { proposalFirst: !!m.supportPolicy || !!w.proposalRead,
+    answerFirst: w.proposalRead?.policy === "saved-answer-first-v1", onPlanning });
   next.attempts = w.attempts;
   if (w.allowanceExtensions) next.allowanceExtensions = structuredClone(w.allowanceExtensions);
   if (w.transportRecovery) next.transportRecovery = structuredClone(w.transportRecovery);

@@ -1,5 +1,12 @@
 # Explicit ChatGPT authentication helper pilot
 
+2026-11-28 follow-up: the isolated SDK is now **2.4.2**. The existing auth store
+was upgraded in place behind a reader fence and reopens with the same opaque
+connection identity, without a new sign-in or credential copy. One initial status
+command failed; later explicit reopens passed, so uninterrupted first-open success
+is not claimed. See [current upgrade evidence and remaining live gates](embedded-helper-discovery.md#sdk-242-upgrade-and-comparison-attempt-2026-11-28).
+The dated 2.1.4 observations below remain historical.
+
 Status, 2026-11-24: a **developer-only authentication profile** is implemented on
 the private Node 26.4.0 / SDK 2.1.4 helper. It is separate from the offline metadata
 profile. Experimental Settings controls now manage its lifecycle and observations;

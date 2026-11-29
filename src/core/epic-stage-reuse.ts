@@ -5,6 +5,7 @@ import type { EpicReview } from "./epic-review-types.js";
 import { expandedEvidence, retrievalContextKey, retrievalEvidenceBasis, retrievalWorkSchema } from "./gap-retrieval.js";
 import { stagedEpicReview } from "./epic-review.js";
 import { validateEpicStages, epicStagePublicationContext } from "./epic-stages.js";
+import type { EpicCollectionSource } from "./epic-collection-baseline.js";
 
 const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)])) : value;
@@ -45,7 +46,7 @@ export function recordStageEvidenceKey(contexts: ContextPack[]): string | undefi
 
 /** Never carries drafts or spent attempts into a different schedule. Only a
  * fully published, independently replayable original may suppress a new check. */
-export function completedRecordStagesEquivalent(previous: Project, current: Project, job: Job, review: EpicReview, contexts: ContextPack[]): boolean {
+export function completedRecordStagesEquivalent(previous: Project, current: Project, job: Job, review: EpicReview, contexts: ContextPack[], readSource?: EpicCollectionSource): boolean {
   const old = job.context?.epicReview, work = job.retrievalWork?.epicStages, final = job.retrievalWork?.final;
   if (job.status !== "completed" || !job.result || !old || !work || !final || work.phase !== "complete" || work.discoveryPolicy
     || job.projectID !== current.id || previous.id !== current.id || previous.revision !== job.expectedRevision
@@ -64,7 +65,7 @@ export function completedRecordStagesEquivalent(previous: Project, current: Proj
   try {
     retrievalWorkSchema.parse(job.retrievalWork);
     const original = stagedEpicReview(previous, old);
-    const output = validateEpicStages(previous, old, work, original.contexts);
+    const output = validateEpicStages(previous, old, work, original.contexts, undefined, readSource);
     const publication = epicStagePublicationContext(original.contexts, work);
     if (exact(output) !== exact(final.output) || exact(output) !== exact(job.result)
       || final.contextKey !== retrievalContextKey(publication)

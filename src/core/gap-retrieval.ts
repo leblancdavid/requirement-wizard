@@ -9,6 +9,7 @@ import { planContext } from "./working-set.js";
 import { searchEvidenceSchema, savedEvidenceSearchSchema, savedEvidencePolicySchema } from "./gap-navigation.js";
 import { guardrailVerdictSchema } from "./epic-review-types.js";
 import { stagedRunRequestLimit, stagedRunDurationMs } from "./epic-run.js";
+import { epicCandidateFrontiers } from "./epic-candidate-frontiers.js";
 
 export const retrievalRequestSchema = z.object({ retrieveEvidence: z.object({ format: z.literal(1),
   recordIDs: z.array(z.string().min(1).max(200)).min(1).max(8), reason: z.string().min(1).max(600),
@@ -27,6 +28,11 @@ export const epicCollectionBaselineSchema = z.object({ format: z.literal(1), pol
   sourcePlanKey: z.string().regex(/^[a-f0-9]{64}$/), prefixKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export const epicVerificationSchema = z.object({ format: z.literal(1), policy: z.enum(["frozen-epic-verification-v1", "relevance-first-epic-verification-v2", "candidate-first-verification-v3"]), draft: analysisSchema,
   groups: z.array(z.array(z.string().min(1)).min(1).max(10000)).min(1).max(16) }).strict();
+export const epicCheckPolicySchema = z.literal("exact-epic-check-v1");
+export const epicReusedCheckSchema = z.object({ format: z.literal(1), policy: z.literal("exact-completed-check-v1"),
+  sourceJobID: z.string().min(1).max(200), sourceRevision: z.number().int().positive(),
+  sourceReceipt: z.number().int().min(0).max(31), sourcePlanKey: z.string().regex(/^[a-f0-9]{64}$/),
+  sourceReceiptKey: z.string().regex(/^[a-f0-9]{64}$/), contextKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export const epicStagesSchema = z.object({
   format: z.literal(1), planKey: z.string().regex(/^[a-f0-9]{64}$/), batches: z.number().int().min(1).max(16),
   contextPolicy: z.enum(["staged-guardrails-v1", "staged-headroom-v2", "staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5"]).optional(),
@@ -36,7 +42,8 @@ export const epicStagesSchema = z.object({
   emptyCompletion: z.literal("no-surviving-proposals").optional(),
   collectionBaseline: epicCollectionBaselineSchema.optional(),
   proposalPolicy: z.literal("independent-frontier-v1").optional(),
-  discoveryPolicy: z.literal("candidate-first-v1").optional(),
+  discoveryPolicy: z.enum(["candidate-first-v1", "candidate-frontiers-v2"]).optional(),
+  checkPolicy: epicCheckPolicySchema.optional(),
   verification: epicVerificationSchema.optional(),
   citationCorrections: z.array(z.object({ fromReceipt: z.number().int().min(0).max(15), attempt: z.number().int().min(1).max(3),
     evidenceKey: z.string().regex(/^[a-f0-9]{64}$/), prefixKey: z.string().regex(/^[a-f0-9]{64}$/),
@@ -49,13 +56,19 @@ export const epicStagesSchema = z.object({
     beforeEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/), afterEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/),
   }).strict()).min(1).max(16).optional(),
   receipts: z.array(z.object({ phase: z.enum(["discover", "validate"]), batch: z.number().int().min(0).max(15),
-    evidenceKey: z.string().regex(/^[a-f0-9]{64}$/), attempts: z.number().int().min(1).max(3),
+    evidenceKey: z.string().regex(/^[a-f0-9]{64}$/), attempts: z.number().int().min(0).max(3),
+    reusedFrom: epicReusedCheckSchema.optional(),
     response: z.union([analysisSchema, guardrailVerdictSchema]),
   }).strict()).max(32),
 }).strict().superRefine((work, ctx) => {
   const empty = !!work.emptyCompletion;
+  if (work.checkPolicy && work.contextPolicy !== "staged-dense-records-v5"
+    || new Set(work.receipts.flatMap(r => r.reusedFrom ? [r.reusedFrom.sourceJobID] : [])).size > 1
+    || work.receipts.some(r => (r.attempts === 0) !== !!r.reusedFrom
+      || r.reusedFrom && (!work.checkPolicy || r.phase !== "validate" || !("guardrailVerdict" in r.response))))
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Reused checks require their original verification contract, provenance and zero new attempts." });
   const reused = work.collectionBaseline?.reads ?? 0, completed = work.receipts.length + reused;
-  const reads = work.discoveryPolicy ? 1 : work.batches;
+  const reads = epicCandidateFrontiers(work).length;
   const checks = work.verification?.groups.length ?? work.batches, total = reads + checks;
   const activeBatches = work.phase === "discover" ? reads : checks;
   const done = empty ? completed : work.phase === "discover" ? work.nextBatch : work.phase === "validate" ? reads + work.nextBatch : total;

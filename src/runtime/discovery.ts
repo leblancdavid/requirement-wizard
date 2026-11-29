@@ -30,6 +30,8 @@ import { verifyDefinitionMixedReviewContext } from "../core/definition-mixed-rev
 import { definitionMixedConsistencyResponseSchema } from "../core/definition-mixed-assessment.js";
 import { definitionChangeGroupResponseSchema } from "../core/definition-change-group.js";
 import {assertJointInputAdmission,needsJointInputAdmission} from "./input-capacity.js";
+import { timeRuntimePhase } from "./timings.js";
+import { exactEpicCheckInstruction } from "../core/epic-check-contract.js";
 
 export const questionIndependencePolicy = `QUESTION BATCH INDEPENDENCE: Related questions are not necessarily safe to answer together. Compare every proposed question's premise AND all answer options against the other draft questions and detailed existing pending, deferred or delegated questions. Do not ask overlapping versions of the same decision, mutually incompatible premises, or follow-ups whose relevance, wording or options depend on an unanswered choice. Ask the foundational decision first; wait until its answer has been processed before generating dependent follow-ups. For example, ask whether guests are allowed before asking how guest accounts recover access. Prefer independent high-impact decisions across available features and coverage dimensions; in an explicitly focused feature/dimension stay within that scope and diversify independent decisions there. Shared feature/category/evidence IDs alone do not prove conflict or independence. Return fewer questions, including zero or one, rather than fill a quota with related variants. Do not invent unrelated gaps for diversity. A genuine reconciliation question must identify the competing human rules without choosing precedence; it is not permission to repeat an existing unanswered clarification. Omitted/index-only records cannot establish independence: use the task's authorized evidence-loading path for an indispensable comparison, or withhold the unsafe question. Preserve existing questions, original answers and decisions; never retire or rewrite them just to make room.`;
 
@@ -55,8 +57,10 @@ export class OpenCodeDiscovery implements DiscoveryAdapter {
   constructor(private readonly workspace: string, private readonly runtime: typeof startRuntime = startRuntime,
     idleMs = runtime === startRuntime ? 10000 : 0) { this.runtimes = new DiscoveryRuntimes(runtime, idleMs); }
   close() { return this.runtimes.close(); }
+  beginAction(signal: AbortSignal) { return this.runtimes.beginAction(signal); }
 
   clarify(project: Project, request: QuestionHelpRequest, options: Parameters<DiscoveryAdapter["analyze"]>[1]): Promise<unknown> {
+    if (options.context.epicExactCheck) throw new Error("Exact epic verification cannot use a question-help profile.");
     if (options.context.manifest.answerGroupStage) throw new Error("Shared answers cannot use a question-help profile.");
     if (options.context.manifest.definitionChangeReview || options.context.manifest.definitionChangeGroupReview) throw new Error("Change review cannot use a question-help profile.");
     if (options.context.manifest.definitionMixedReview) throw new Error("Mixed consistency cannot use a question-help profile.");
@@ -65,6 +69,7 @@ export class OpenCodeDiscovery implements DiscoveryAdapter {
   }
 
   async analyze(project: Project, options: Parameters<DiscoveryAdapter["analyze"]>[1]): Promise<unknown> {
+    if (options.context.epicExactCheck && (options.scan || options.research)) throw new Error("Exact epic verification forbids scan and research profiles.");
     if (options.context.manifest.answerGroupStage && (options.scan || options.research)) throw new Error("Shared answer integration forbids scan and research profiles.");
     if ((options.context.manifest.definitionChangeReview || options.context.manifest.definitionChangeGroupReview) && (options.scan || options.research)) throw new Error("Change review cannot use a scan or research profile.");
     if (options.context.manifest.definitionMixedReview && (options.scan || options.research)) throw new Error("Mixed consistency cannot use a scan or research profile.");
@@ -75,7 +80,7 @@ export class OpenCodeDiscovery implements DiscoveryAdapter {
   private async generate(project: Project, options: Parameters<DiscoveryAdapter["analyze"]>[1], prompt: string): Promise<unknown> {
     if (options.context.manifest.organizationCheck && (options.scan || options.research)) throw new Error("Organization checks cannot use scan or research profiles.");
     options.onProgress("Connecting to your selected AI…");
-    let lease = await this.runtimes.acquire(`${project.model.providerID}/${project.model.modelID}`, this.workspace, options.signal, options.research)
+    let lease = await timeRuntimePhase("startup", () => this.runtimes.acquire(`${project.model.providerID}/${project.model.modelID}`, this.workspace, options.signal, options.research))
       .catch(error => { options.signal.throwIfAborted(); throw discoveryTransportFailure(error, "server startup", false) ?? error; });
     let runtime = lease.runtime;
     let healthy = false;
@@ -99,7 +104,7 @@ export class OpenCodeDiscovery implements DiscoveryAdapter {
       options.signal.throwIfAborted();
       options.onProgress("OpenCode is ready; checking the selected model…");
       let catalog;
-      try { catalog = (await runtime.client.provider.list({}, { signal: options.signal })).data; }
+      try { catalog = (await timeRuntimePhase("catalog", () => runtime.client.provider.list({}, { signal: options.signal }))).data; }
       catch (error) {
         // The catalog is a read-only metadata lookup, before session creation or
         // any model prompt. Recover this transport race once with a fresh OWNED
@@ -107,13 +112,13 @@ export class OpenCodeDiscovery implements DiscoveryAdapter {
         // after prompt dispatch; never refund the caller's reserved attempt.
         if (!(error instanceof ClientError) || error.reason !== "Transport" || options.signal.aborted) throw error;
         options.onProgress("OpenCode's model lookup connection was interrupted before any prompt. Reconnecting the owned server once; saved work and the current attempt are unchanged…");
-        await lease.release(false);
+        await timeRuntimePhase("cleanup", () => lease.release(false));
         options.signal.throwIfAborted();
         phase = "server startup";
-        lease = await this.runtimes.acquire(`${project.model.providerID}/${project.model.modelID}`, this.workspace, options.signal, options.research);
+        lease = await timeRuntimePhase("startup", () => this.runtimes.acquire(`${project.model.providerID}/${project.model.modelID}`, this.workspace, options.signal, options.research));
         runtime = lease.runtime;
         phase = "model catalog";
-        catalog = (await runtime.client.provider.list({}, { signal: options.signal })).data;
+        catalog = (await timeRuntimePhase("catalog", () => runtime.client.provider.list({}, { signal: options.signal }))).data;
       }
       if (!catalog) throw new Error("OpenCode returned no provider catalog.");
       const model = selectModel(catalog, project.model.providerID, project.model.modelID);
@@ -121,21 +126,21 @@ export class OpenCodeDiscovery implements DiscoveryAdapter {
         phase = "input-capacity check";
         // Fresh metadata only, before session creation or prompt dispatch. Never
         // persist model/provider settings or credentials in capacity evidence.
-        const models=await runtime.client.native.model.list({location:{directory:runtime.directory}},{signal:options.signal});
+        const models=await timeRuntimePhase("capacity", () => runtime.client.native.model.list({location:{directory:runtime.directory}},{signal:options.signal}));
         options.signal.throwIfAborted();
         assertJointInputAdmission(project,options.context,prompt,models.data);
       }
       options.onProgress("Preparing the project review…");
       phase = "session creation";
-      const session = (await runtime.client.session.create({
+      const session = (await timeRuntimePhase("sessionCreate", () => runtime.client.session.create({
         title: "Reqwizit discovery", permission: [{ permission: "*", pattern: "*", action: "deny" },
           ...(options.research ? ["websearch", "webfetch"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })) : [])],
-      }, { signal: options.signal })).data;
+      }, { signal: options.signal }))).data;
       if (!session) throw new Error("OpenCode returned no discovery session.");
       sessionID = session.id;
       options.onSession(sessionID);
       phase = "progress connection";
-      const subscription = await runtime.client.event.subscribe({}, { signal: streamController.signal });
+      const subscription = await timeRuntimePhase("progressConnect", () => runtime.client.event.subscribe({}, { signal: streamController.signal }));
       let lastProgress = 0;
       streaming = (async () => {
         try {
@@ -193,14 +198,16 @@ export class OpenCodeDiscovery implements DiscoveryAdapter {
     } catch (error) {
       if (budgetExceeded) throw new Error("Research exceeded its tool budget or attempted a disallowed tool. The round was stopped without applying proposals.");
       options.signal.throwIfAborted();
-      throw discoveryTransportFailure(error, phase, promptStarted) ?? error;
+      throw discoveryTransportFailure(error, phase, promptStarted, runtime.processStatus?.()) ?? error;
     } finally {
       options.signal.removeEventListener("abort", cancel);
       options.signal.removeEventListener("abort", abortRequest);
-      await remoteAbort;
-      streamController.abort();
-      await streaming;
-      await lease.release(healthy);
+      await timeRuntimePhase("cleanup", async () => {
+        await remoteAbort;
+        streamController.abort();
+        await streaming;
+        await lease.release(healthy);
+      });
     }
   }
 }
@@ -217,6 +224,13 @@ The listed historicalEvidenceIDs are historical comparison bodies ONLY: they are
 }
 
 export function discoveryPrompt(project: Project, context: ContextPack = buildContext(project), research = false): string {
+  if (context.epicExactCheck) {
+    const stage = (context.data as { stagedGuardrailReview?: { phase?: string } } | null)?.stagedGuardrailReview;
+    if (context.epicExactCheck !== "exact-epic-check-v1" || !context.manifest.epicReview
+      || context.manifest.epicReview.contextPolicy !== "staged-dense-records-v5" || stage?.phase !== "validate" || research)
+      throw new Error("Exact epic checks require their saved no-research verification policy.");
+    return `${exactEpicCheckInstruction}\n${plainLanguagePolicy}\nSchema: ${JSON.stringify(zodToJsonSchema(z.union([epicReviewBlockedSchema, guardrailVerdictSchema]), { $refStrategy: "none" }))}\nExact working packet: ${JSON.stringify(context.data)}`;
+  }
   if (context.manifest.organizationCheck) return `${plainLanguagePolicy}\n${organizationPrompt(context)}`;
   if (context.manifest.answerGroupStage) {
     if (research) throw new Error("Shared answer integration forbids research.");

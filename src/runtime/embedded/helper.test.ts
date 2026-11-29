@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireHelperState, helperLeaseDirectory, helperStateFile } from "./state.js";
 import { helperEnvironment } from "./environment.js";
-import { boundedIPC, helperReplySchema, helperRequestSchema, nativeSessionID, sessionHandle } from "./protocol.js";
+import { boundedIPC, helperReplySchema, helperRequestSchema, nativeSessionID, sessionHandle, type HelperData, type HelperCommand } from "./protocol.js";
 import { startEmbeddedHelper } from "./client.js";
+import { connectHelperTransport, HelperOperationError } from "./transport.js";
 
 async function temporary() {
   const base = process.platform === "win32" ? join(tmpdir(), "opencode") : tmpdir();
@@ -101,15 +102,21 @@ process.on('message', async request => {
   if (request.op === 'initialize') {
     store = request.storeID;
     if (mode === 'startup-hang') return;
-    send(request.id, { kind: 'ready', sdkVersion: '2.1.4', nodeVersion: '26.4.0', storeID: mode === 'wrong-store' ? '00000000-0000-4000-8000-000000000000' : store });
+    send(request.id, { kind: 'ready', sdkVersion: '2.4.2', nodeVersion: '26.4.0', storeID: mode === 'wrong-store' ? '00000000-0000-4000-8000-000000000000' : store });
   } else if (request.op === 'close') {
     if (mode === 'close-hang') return;
     send(request.id, { kind: 'closed' }); process.disconnect();
   } else if (request.op === 'health') {
+    if (mode.startsWith('terminal-rejection')) {
+      process.send({ v: 1, id: request.id, ok: false, code: 'session-scope' }, () => {
+        if (mode === 'terminal-rejection-exit') process.disconnect();
+      });
+      return;
+    }
     if (mode === 'request-hang') return;
     if (mode === 'wrong-kind') { send(request.id, { kind: 'removed' }); return; }
     if (mode === 'raw-error') { process.send({ v: 1, id: request.id, ok: false, code: 'sdk-failure', raw: 'synthetic-secret' }); return; }
-    send(request.id, { kind: 'health', sdkVersion: '2.1.4', nodeVersion: '26.4.0', prompts: 0, networkAttempts: 0, listenerAttempts: 0 });
+    send(request.id, { kind: 'health', sdkVersion: '2.4.2', nodeVersion: '26.4.0', prompts: 0, networkAttempts: 0, listenerAttempts: 0 });
   } else if (request.op === 'session.remove') send(request.id, { kind: 'removed' });
   else send(request.id, { kind: 'session', handle: 'reqwizit-embedded:v1:' + store + ':ses_fixture', denyAll: true });
 });
@@ -117,7 +124,7 @@ process.on('message', async request => {
 async function transportFixture(mode = "healthy") {
   const options = await temporary(); await mkdir(options.bundleDirectory);
   await writeFile(join(options.bundleDirectory, "helper-bundle.json"), JSON.stringify({ format: 1, profile: "metadata-only-v1", platform: "win32", arch: "x64",
-    sdkVersion: "2.1.4", nodeVersion: "26.4.0", entry: "worker.js", executable: "node_modules/node-win-x64/bin/node.exe" }));
+    sdkVersion: "2.4.2", nodeVersion: "26.4.0", entry: "worker.js", executable: "node_modules/node-win-x64/bin/node.exe" }));
   const entry = join(options.root, "fake-worker.mjs"); await writeFile(entry, fixtureSource);
   let child: ChildProcess | undefined, launches = 0;
   const launch = (_bundle: unknown, env: NodeJS.ProcessEnv, workspace: string) => {
@@ -128,6 +135,28 @@ async function transportFixture(mode = "healthy") {
   return { options: { ...options, startupTimeoutMs: 3000, requestTimeoutMs: 2000, shutdownTimeoutMs: 1000 }, launch, child: () => child!, launches: () => launches };
 }
 const windowsOnly = { skip: process.platform !== "win32" || process.arch !== "x64" };
+
+test("terminal rejection joins owned-process cleanup without racing a close request or replaying work", windowsOnly, async () => {
+  for (const mode of ["terminal-rejection-exit", "terminal-rejection-stay"]) {
+    const fixture = await transportFixture(mode);
+    const store = await acquireHelperState(fixture.options.dataDirectory, fixture.options.workspace);
+    const marker = await readFile(join(store.root, helperStateFile), "utf8");
+    const transport = await connectHelperTransport<HelperData, HelperCommand>(fixture.options, {
+      bundle: { root: fixture.options.bundleDirectory, executable: "unused", entry: "unused" }, store, version: 1,
+      initialize: { op: "initialize", storeID: store.state.storeID, workspace: store.state.workspace },
+      parseRequest: value => helperRequestSchema.parse(value), parseReply: value => helperReplySchema.parse(value),
+      validateData() {}, stopOnRejection: true,
+    }, fixture.launch);
+    await assert.rejects(transport.request({ op: "health" }, "health"), error =>
+      error instanceof HelperOperationError && error.code === "session-scope" && error.phase === undefined);
+    await Promise.all([transport.close(), transport.close()]);
+    assert.ok(fixture.child().exitCode !== null || fixture.child().signalCode !== null);
+    assert.ok(!(await readdir(store.root)).includes(helperLeaseDirectory));
+    assert.equal(await readFile(join(store.root, helperStateFile), "utf8"), marker);
+    assert.equal(await readFile(join(store.root, "requests.fixture"), "utf8"), "initialize\nhealth\n");
+    assert.equal(fixture.launches(), 1);
+  }
+});
 
 test("IPC client uses one explicit helper, scopes sessions locally, closes idempotently and reopens the same store", windowsOnly, async () => {
   const fixture = await transportFixture(), helper = await startEmbeddedHelper(fixture.options, fixture.launch);
