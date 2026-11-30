@@ -100,6 +100,46 @@ pre-dispatch expiry spends no attempt. All 21 tests in that file and the rerun
 existing large UI-chunk warning remains. No installer activation or live-model
 run was performed.
 
+### Question-yield investigation: authenticated packets, rejected experiments
+
+After delivery in `5de6acf`, the isolated copy was used to reconstruct all
+original staged contexts for six saved jobs (one retained draft, five removed).
+Each complete packet sequence matched its saved `epicBatchKey`/`planKey`, improving
+on the earlier approximate first-packet membership inspection. No model calls or
+live-store/workspace writes were made.
+
+The inspection found near-repeat questions and related accepted rules absent from
+some first proposal packets. This is evidence of a context-selection limitation,
+not proof of the verifier's semantic reason: another removed question already had
+its near-identical answered question in the first packet. Some comparison records
+were outside the original mandatory union entirely; reordering that union cannot
+make those records available.
+
+Two private, CPU-only experiments were **not adopted**:
+
+- Relevance-scoring whole existing packets can displace useful first-packet
+  evidence without bringing the selected missing rules forward.
+- Supplementing the original first packet with up to eight fit probes over ranked
+  accepted-requirement/answered-question units preserves every original first-packet
+  record and adds only original-union evidence. It added 3, 0, 7, 0, 8 and 14 records
+  in the six cases, within the local reserved-character bound, but brought none of
+  the selected missing comparison records into view. Three missing comparison units
+  failed the standalone fit check even before other supplementation. Relevant
+  in-union comparison units ranked 67th–177th under this experimental lexical rule.
+
+These are offline selection/fit observations, **not model-yield measurements or
+qualified dispatch layouts**. No application behavior, saved schedules, attempt
+budgets, schemas or migration versions changed. Private scripts and project
+contents remain excluded from Git.
+
+The next design must consider related decisions before filling a fresh proposal
+packet, rather than append them to a nearly full one. It must retain all original
+evidence in verification and preserve historical paid layouts. Target-only lexical
+similarity is insufficient on these cases; do not ship it on a synthetic fixture,
+add automatic paid lookups, or infer that absent links establish independence.
+Useful-question improvement still requires separately authorized bounded live
+qualification.
+
 ## Build identification and check-local diagnostic trail (2026-11-29)
 
 Discovery exports now distinguish `exportedBy` (the app producing the download)

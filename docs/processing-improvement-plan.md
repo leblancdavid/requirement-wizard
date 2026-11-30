@@ -38,6 +38,17 @@ detailed record-array characters. Full selected task/context bodies, report and
 planning decisions match exactly. This qualifies that local path only; admitted
 next-task latency and useful-question yield remain open.
 
+Follow-up offline yield investigation authenticated all original packet sequences
+for six saved jobs against their saved plan keys. Whole-packet relevance ordering
+and bounded append-only supplementation did not recover the selected missing
+decisions reliably; neither experiment was adopted. Several required comparison
+units cannot fit beside the current first packet, while another rejected draft
+already had its near-duplicate decision visible. See
+[experiment limits and next design](discovery-performance.md#question-yield-investigation-authenticated-packets-rejected-experiments).
+Investigate relevance before fresh proposal packing, not another append-only cache
+or a larger request budget. Preserve full-union verification, old paid layouts and
+attempts; offline evidence visibility does not establish improved model yield.
+
 ## Follow-up delivery — 2026-11-29
 
 The supplied latest collection still took 505.6 seconds/48 attempts for two
