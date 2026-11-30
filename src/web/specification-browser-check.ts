@@ -13,7 +13,7 @@ import { dimensions } from "../core/epics.js";
 import { definitionQuestionTask } from "../core/readiness-questions.js";
 import { runReadinessStages } from "../service/readiness-stages.js";
 import { runSubmissionStages } from "../service/submission-stages.js";
-import { submissionMaterials, replaySubmissionStages, submissionStageContext } from "../core/submission-stages.js";
+import { submissionMaterials, replaySubmissionStages, submissionStageContext, submissionStep, submissionTotalSteps } from "../core/submission-stages.js";
 
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve(".reqwizit-state/browsers");
 const { chromium, expect } = await import("@playwright/test");
@@ -438,7 +438,11 @@ try {
   assert.deepEqual((await processRequest).postDataJSON(), { revision: followup.revision, submissionIDs: [savedReview.id], research: false,
     resumeJobID: exhaustedJob.id, additionalRequests: 4, confirmAdditionalRequests: true });
   await expect.poll(() => store.submissions(followup.id).find((s) => s.id === savedReview.id)?.status).toBe("completed");
-  assert.equal(calls - beforeReviewResume, pausedReview.submissionWork!.batches.length * 2 - 1, "The completed read was not repeated");
+  assert.equal(calls - beforeReviewResume, submissionTotalSteps(pausedReview.submissionWork!) - submissionStep(pausedReview.submissionWork!),
+    "Only the retained plan's unfinished steps are requested, including a proposal-first layout");
+  const completedReview = store.submissions(followup.id).find(s => s.id === savedReview.id)!;
+  assert.deepEqual(store.getJob(completedReview.jobID!).submissionWork!.receipts[0], pausedReview.submissionWork!.receipts[0],
+    "The completed read's exact receipt is retained, not repeated");
   assert.equal(store.get(followup.id).requirements[0]!.statement, "Save reports offline");
   assert.deepEqual(store.get(followup.id).sources, followup.sources); assert.ok(sawReviewProgress);
   await page.unrouteAll({ behavior: "wait" });

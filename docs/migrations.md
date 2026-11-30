@@ -1,5 +1,278 @@
 # Data migrations and upgrade compatibility
 
+## Exact negative planning admission (2026-11-30)
+
+SQLite remains 105; portable formats and all semantic/model identities are
+unchanged. This is CPU-only admission under the existing matching rules:
+
+- An exact staged match needs both the saved plan key and input key. If hashing
+  today's semantic input with the **saved** plan key/policy cannot yield that
+  saved input key, reconstructing its partition cannot satisfy both equalities.
+  This negative proof requires no historical snapshot or assumption that an old
+  hash used today's formula. Equal keys or missing schedule keys retain full
+  validation; the proof never supplies a positive match.
+- Complete ordinary record reviews retain the separate lossless-equivalence
+  path. Only a saved full inventory missing a mandatory current target original
+  or unconditional shared original can exclude that path without rendering.
+  Static files are excluded from the subset proof because they may be deferred.
+
+No historical job, attempt, frozen draft, request layout, assessment or workspace
+artifact is rewritten. No model allowance is renewed and no original check is
+credited by these proofs. Existing valid CPU receipts remain usable; eviction or
+interruption falls back to computation. Reopen, changed-input and existing
+portable/upgrade tests exercise the same saved formats; no forward data migration
+or startup backfill is needed.
+An experimental extension of stable root receipts to child partitions was removed
+after same-input real-store comparison showed no packing-work reduction. It adds
+no retained cache format or upgrade requirement.
+
+## Guided conflict help: SQLite 104 → 105, unchanged portable formats (2026-11-30)
+
+Migration 105 adds reader fences and lookup indexes, not payload rewrites:
+
+- Optional `helpRequest.conflictGuide: { format: 1, jobID, conflictKey }` is allowed
+  only on a `decide` request without a free-form help message/word. Its questionID
+  anchors the saved submission, not a new Design question.
+- `helpResponse.conflictGuide` format 1 holds the one question, two to four
+  advisory alternatives, tradeoffs/examples, proposed effect previews and nullable
+  conditional recommendation. It is not a human decision, draft repair or assessment.
+- Existing ordinary help dispatch schemas do not advertise the new optional
+  response field. Old requests/results and all existing review ledgers remain exact.
+
+Indexes support exact conflict/revision reuse, current-revision guidance snapshots,
+active help and a small unsupported-format fence. Full guidance shape validation
+runs once at upgrade and on reading a guide; routine startup uses the indexed
+future-format check rather than reparsing every historical guidance body. Index
+creation is transactional; unsupported versions/oversized upgrade records fail
+without advancing the schema or modifying evidence. Repairing an unsupported
+record permits the same upgrade to retry.
+
+Confirmation still stores an existing `custom` saved-response choice with the
+previous decision retained verbatim, plus the explicitly selected clarification.
+No existing decision is overwritten or automatically expanded. The existing
+12,000-character bound is enforced without truncation; advanced editing remains
+available if the combined text is too large. Portable continuation formats do not
+change: advisory help jobs were already machine-local and remain excluded, while
+confirmed decisions retain their existing portable provenance.
+
+The new queue routing stops automatic staged question generation for rejected
+saved decisions with a direct conflict card. Original interrupted clarification
+jobs, receipts, attempts and compatible completed no-question repairs stay exact;
+only a new explicit guide/decision action can request new inference. No reset,
+reassessment or automatic repeat is required on upgrade.
+
+Upgrade tests cover 104→105 exact job bytes and blocked state, repeated reopen and
+reuse, exclusion of advisory help from portable state, transactional refusal of
+future response formats, and successful repair/retry. Failure/cancellation/stale
+tests preserve the original submission and paid work. No live model calls or
+writes to the user's project were made during verification.
+
+## Saved decision target support: SQLite 103 → 104, portable 71 (2026-11-30)
+
+Migration 104 is a transactional reader fence with no payload rewrite. New
+human-resolution jobs record optional
+`humanResolution.taskPolicy: "decision-target-support-v1"` and include the
+explicit decision's requirement IDs in their task pins. Existing support policy
+and bounded proposal selection load each named rule's original support. The
+publication check authenticates this exact task against its blocked job and
+human decision. An absent marker retains the previous task reconstruction;
+old work is not reinterpreted under the new policy.
+
+Portable exports use format 71 only when a job has that marker; decoding rejects
+the marker under older declared formats. Legacy decisions without it retain
+their previous format and exact evidence identities. Older apps reject the new
+database/portable reader fence rather than partially adopting a new task.
+
+Conflict navigation preserves unchanged original targets of all authenticated,
+unsuperseded saved decisions, including a broader earlier decision followed by
+a narrower later one. Changed/unavailable originals cannot establish authority.
+No decision history, user input, completed checks, attempts or paid results are
+rewritten. Startup never requests inference. A fresh task requires an explicit
+newly saved decision; existing unfinished jobs continue under their old layout.
+Per-rule statement/scenario edits are stored in the existing custom decision
+text, within its existing bound; no new human-input payload is introduced.
+
+Tests cover 103→104 preservation of exact job payload bytes, decisions and
+project state, two repeated opens and one migration-history entry; format-71
+round trips/rejected mislabeling; legacy format-62 decoding and task validation;
+transactional rejection of a future task policy followed by repaired retry;
+and a fresh cross-feature decision after a single-rule blocker. Failed paid
+work stays exact. Read-only inspection of the user's actual ledger did not
+perform migrations or provider calls. Live completion remains unverified.
+
+## Staged clarification target dispatch and explicit correction (2026-11-30)
+
+No SQLite/portable version or stored payload change. The new question-target
+schema is dispatch-only authoring guidance for the existing `epicID`,
+`evidenceIDs` and `updateTargets` contract; persisted receipt parsing and final
+reference validation are unchanged. Broad questions omit target metadata;
+targeted questions explicitly name a non-project feature and its own active,
+available requirement IDs. Accepted legacy drafts are not revalidated under the
+new authoring schema or rewritten.
+
+`ContextPack.submissionQuestionTargetCorrection` is transient prompt advice on
+an explicit retry of the exact previous validator diagnostic. It is absent from
+model-visible evidence data, saved manifests, stage/plan fingerprints and portable
+state. No automatic correction call or additional allowance is introduced.
+Previously charged malformed responses and successful original lookups stay
+charged and retained; old layouts and valid completed work continue unchanged.
+The diagnostic message text itself remains identical for existing consumers.
+
+Tests preserve two completed lookups, five charged read attempts and one explicit
+four-to-eight extension, then accept the sixth response and verify every original
+batch. The failed job stays exact, the plan key/extension are unchanged, and human
+input is preserved. Schema tests cover omitted/project/mixed-feature targets,
+missing target evidence, duplicate targets, valid same-feature targets, broad
+cross-feature evidence and existing input boundaries. Read-only session recovery
+did not alter the failed reply or call a model. Live completion is unverified.
+
+## Narrow saved decisions and policy-aware correction (2026-11-30)
+
+No schema version, persisted format or portable minimum changes. The existing
+format-1 decision record already names its authorized requirements. Navigation
+for unscoped answers can now include exact blocker-cited requirements from the
+retained original inventory; unchanged-original and current-revision checks still
+authenticate the write. A second explicit save creates a new decision using the
+existing conditional portable 62 contract. Original decision IDs/text/scope,
+rejected drafts, completed clarification passes, receipts and attempts remain
+unchanged. No migration backfill or implicit scope expansion is performed.
+
+Queue no-question recovery now passes the existing `submissionWork.supportPolicy`
+when reconstructing material. It no longer mistakes the equivalent saved
+target-originals workflow for a changed plan. Neither evidence fingerprints nor
+stage keys are relabelled. Existing fitting correction layouts keep their exact
+replay; oversized indispensable evidence still stops rather than raising limits.
+
+A no-question AI result cannot authorize a correction that also needs an exact
+competing rule outside the saved human decision. Unchanged retries retain the
+original owning job and stop before dispatch instead of creating another failed
+job or repeating question generation. All previously paid evidence remains saved;
+explicit new human scope requires fresh mandatory verification.
+
+Tests cover an older narrow decision and completed no-question pass, repeated
+zero-call/zero-new-job retries, exact preservation, a new two-rule decision and
+completed follow-up; a separate policy-aware queue regression completes correction
+with identical original receipts. Existing upgrade/reopen/portable checks remain
+part of the saved-response suite. Read-only local verification made no writes or
+model calls. Live completion is unverified.
+
+## Legacy blocked-answer decision navigation and explicit scope (2026-11-30)
+
+No SQLite/portable format bump or data rewrite. Older saved answer tasks that
+pin only a question/source can expose exact targets via the question's direct
+requirement links and their complete retained inventory (including task/proposal
+pins), rather than depending on the last check packet. Exact saved multi-target
+links remain a set, never an inferred semantic subset. Current original-snapshot,
+source supersession, job ownership and revision checks still authenticate writes.
+
+The computed view can offer optional `relatedRequirements` from an unscoped
+answer's original inventory. Changed optional candidates are excluded and counted,
+not treated as current originals. An optional bounded API `requirementIDs`
+selection must contain the original targets and only shown unchanged candidates;
+additional targets require custom text. It does not widen a captured answer scope.
+The selection is saved in the existing resolution's `requirementIDs` and
+`supersededRecordIDs`, with the existing scoped human-note semantics, format-1
+decision marker and conditional portable 62 reader fence. There are no new
+persisted fields, stage fingerprints, plan identities or attempt allowances.
+Old API requests without an explicit selection keep their original scope.
+Duplicate scoped requests cannot change the saved selection or dispatch again.
+
+Regression coverage includes an older question-only task rejected in a later
+non-target packet, a saved-status blocker, original/forged/duplicate scope checks,
+fresh verification of all mandatory originals, portable preservation and existing
+upgrade/reopen checks. Browser coverage exercises two explicitly selected rules
+through completed specification updates, not only a saved note with failed review.
+Read-only verification of the reported blocker did not change project data or
+make inference requests. Live completion is still unverified.
+
+## Uncited saved-answer clarification (2026-11-29)
+
+No SQLite or portable format change. Existing retained failed saved-response
+reviews can expose a custom-only clarification when their detailed original
+evidence and explicit scope identify one requirement without guessing from prose.
+The optional `clarificationOnly` flag exists only in the computed API/UI view; it
+is not written to saved jobs or used in paid stage/evidence fingerprints.
+
+New decisions use the existing format-1 `saved-response-decision-v1` records and
+conditional portable 62 contract. Unidentified earlier sources are not added to
+`supersededRecordIDs`; originals, stable identities, paid receipts and attempts
+are unchanged. Existing current-revision, original-snapshot, freshness, duplicate
+request and full-verification gates remain in force. No startup history scan,
+automatic retry, model call or data rewrite is added.
+
+Deterministic tests cover uncited clarification through fresh verification and
+portable decode with original paid jobs preserved; existing 90→91 upgrade/reopen
+tests also pass. Browser tests cover the uncited card across reload, failed save
+and duplicate save without extra dispatch. Actual project/live completion remains
+unverified.
+
+## Diagnostic build/decision trail: SQLite 102 → 103 (2026-11-29)
+
+Optional `discoveryMetrics.build` and `epicDecisionTrace` identify the recording
+application and describe validated staged checks/blockers. Migration 103 adds a
+partial index of unsupported diagnostic envelope versions and a transactional
+reader fence. Normal startup checks that index rather than decoding the full job
+archive. Future diagnostic formats reject opening without overwriting the original
+payload; full optional metadata schemas are validated when read/written.
+No jobs, attempts, prompts, evidence/plan keys, assessments or completed results
+are rewritten or backfilled. The trace is diagnostic metadata, not new review
+authority. Older measurements retain unknown build/rejection detail.
+
+Portable continuation already strips discovery metrics, so its minimum formats
+and paid continuation are unchanged (latest conditional feature format remains
+70 from the linked-decision slice). Tests cover a failed 102→103 upgrade with a
+future trace, repair and repeated reopen, exact old/new job preservation, and
+absence of build fingerprints/traces in continuation.
+
+Desktop packaging writes `build-identification.json` as a separate format-1
+application artifact and includes it in the installer. It contains only version,
+commit, dirty state and a bounded source/build-input fingerprint, never paths,
+timestamps, Git output, environment values or credentials. Missing/future manifests
+produce an explicit unavailable identifier; they are not overwritten or replaced
+with metadata from a user's current checkout. Source processes capture their
+identifier once on first use. These hashes are identifiers, not signed binaries
+or proof that historical jobs used today's build.
+
+## Linked discovery decisions: SQLite 101 → 102, conditional portable 70 (2026-11-29)
+
+Migration 102 is a transactional reader fence, not a data rewrite. Fresh
+target-first dense schedules select `decision-support-units-v5`: requirement-linked
+original questions/answers travel with their requirements in proposal and frozen
+verification packets. Only explicit direct decision links and question/current-answer
+pairs are expanded, not the entire transitive motivation graph. All other mandatory
+originals remain in the complete check inventory. When this supplies target decisions,
+new collection uses the existing `candidate-first-v1` protocol (one proposal pass);
+targets without those links keep multi-frontier selection.
+
+Existing layouts, plan/evidence keys, paid receipts, attempts, assessments and
+completed outcomes are preserved. Existing blocked candidate work can acquire
+`linkedEvidence.kind: requirement-decisions-v2` for its reached step only. This
+authenticates the original prefix, draft, before/after evidence hashes and exact
+added IDs. Additions must come from the original mandatory union, fit the unchanged
+96k context/full-draft reserve, number at most 32, and use the remaining original
+three-attempt ceiling. Exhausted, already-supplemented or unfit steps stay blocked;
+no background retry, automatic allowance, dropped evidence or regenerated paid stage.
+An explicit continuation still needs a new response and every remaining check.
+Candidate tasks stopped on missing evidence are no longer mistaken for finished
+candidate screens merely because their job status is `completed`.
+
+Portable state 70 is conditional on either new marker, including recovery of old
+groupings. Older exports retain their original minimum versions. Downgraded/future
+formats fail closed. Multipart publication uses the same format predicate before
+consuming paid jobs. Tests cover future-marker rollback from schema 101, repair and
+repeated reopen, exact paid-prefix preservation, portable adoption and check-only
+continuation. The 234-test targeted regression run passes, including frozen-check
+recovery with a nonempty paid prefix and rejection of unrelated technical/product
+blockers; type checking and desktop emission also pass.
+
+The bounded local context pool also admits `resolved-group` CPU receipts.
+They contain non-pending scheduling metadata only, bind all exact project and
+submission inputs plus relevant/recursively referenced jobs, and survive unrelated
+appended jobs. Relevant job/evidence changes invalidate them; eviction recomputes
+locally. They are not exported or model/check authority. Root scheduling generation
+12 invalidates obsolete local eligibility receipts; historical model schedules are
+still matched first. No reset or repeat model assessment is needed for the upgrade.
+
 ## Action-local planning cache reader and revision guards (2026-11-28)
 
 No schema/cache-generation, portable format, assessment/task fingerprint or

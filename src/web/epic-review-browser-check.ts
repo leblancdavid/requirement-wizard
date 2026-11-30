@@ -12,6 +12,7 @@ import { browserDiagnostics } from "./browser-diagnostics.js";
 import { DiscoveryService } from "../service/discovery.js";
 import { dimensions } from "../core/epics.js";
 import { coverage } from "../core/coverage.js";
+import { buildIdentificationSchema } from "../core/build-identification.js";
 
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve(".reqwizit-state/browsers");
 const { chromium, expect } = await import("@playwright/test");
@@ -179,6 +180,8 @@ try {
   const stream = await download.createReadStream(); assert.ok(stream);
   const chunks: Buffer[] = []; for await (const chunk of stream) chunks.push(Buffer.from(chunk));
   const wire = Buffer.concat(chunks).toString("utf8"), exported = JSON.parse(wire);
+  assert.ok(buildIdentificationSchema.safeParse(exported.exportedBy).success);
+  assert.ok(exported.runs.some((run: { measurements?: { build?: unknown } }) => buildIdentificationSchema.safeParse(run.measurements?.build).success));
   assert.ok(exported.runs.length > 0 && exported.runs.length <= 20);
   assert.ok(exported.runs.some((run: { measurements: unknown }) => run.measurements === null));
   assert.ok(exported.runs.some((run: { measurements?: { state: string } }) => run.measurements?.state === "finished"));

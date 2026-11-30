@@ -50,7 +50,7 @@ export const epicStagesSchema = z.object({
     draftKey: z.string().regex(/^[a-f0-9]{64}$/), response: analysisSchema,
   }).strict()).min(1).max(8).optional(),
   linkedEvidence: z.array(z.object({ format: z.literal(1), fromReceipt: z.number().int().min(0).max(31),
-    kind: z.literal("pending-questions-v1").optional(),
+    kind: z.enum(["pending-questions-v1", "requirement-decisions-v2"]).optional(),
     addedIDs: z.array(z.string().min(1).max(200)).min(1).max(32).refine(ids => new Set(ids).size === ids.length, "Duplicate supporting records"),
     prefixKey: z.string().regex(/^[a-f0-9]{64}$/), draftKey: z.string().regex(/^[a-f0-9]{64}$/),
     beforeEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/), afterEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/),
@@ -73,11 +73,12 @@ export const epicStagesSchema = z.object({
   const activeBatches = work.phase === "discover" ? reads : checks;
   const done = empty ? completed : work.phase === "discover" ? work.nextBatch : work.phase === "validate" ? reads + work.nextBatch : total;
   if (work.nextBatch >= activeBatches && work.phase !== "complete" || work.phase === "complete" && work.nextBatch !== checks
-    || work.discoveryPolicy && (work.contextPolicy !== "staged-dense-records-v5" || !!work.collectionBaseline || !!work.linkedEvidence?.length
+    || work.linkedEvidence?.some(s => s.kind === "requirement-decisions-v2" && !work.discoveryPolicy)
+    || work.discoveryPolicy && (work.contextPolicy !== "staged-dense-records-v5" || !!work.collectionBaseline || work.linkedEvidence?.some(s => s.kind !== "requirement-decisions-v2")
       || work.phase !== "discover" && !empty && !work.verification)
     || (work.verification?.policy === "candidate-first-verification-v3") !== (!!work.discoveryPolicy && !!work.verification)
     || work.verification && (work.phase === "discover" || work.contextPolicy !== "staged-dense-records-v5" || (work.discoveryPolicy ? checks > work.batches : checks >= work.batches)
-      || !!work.linkedEvidence?.length || JSON.stringify(work.verification.draft).length > 8000)
+      || work.linkedEvidence?.some(s => s.kind !== "requirement-decisions-v2") || JSON.stringify(work.verification.draft).length > 8000)
     || reused >= work.batches || reused > 0 && work.contextPolicy !== "staged-dense-records-v5"
     || empty && (work.completionPolicy !== "empty-proposals-v1" || work.phase !== "complete" || completed < reads
       || completed >= total || work.candidates.questions.length > 0 || work.candidates.requirements.length > 0)

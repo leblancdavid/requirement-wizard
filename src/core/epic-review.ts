@@ -14,7 +14,7 @@ import { reusablePlanningCheckpoint, rememberEpicContext } from "./epic-planning
 import { reservedStageCharacters, epicDraftLimit } from "./epic-stage-context.js";
 import { epicPlanningProjectKey } from "./epic-planning-input.js";
 import { completedRecordStagesEquivalent, recordStagePolicy } from "./epic-stage-reuse.js";
-import { questionAnswerUnitIndex, pendingQuestionIDs, planLinkedEvidenceRecovery, pendingEvidenceCompatible } from "./epic-linked-evidence.js";
+import { questionAnswerUnitIndex, requirementDecisionUnitIndex, pendingQuestionIDs, planLinkedEvidenceRecovery, pendingEvidenceCompatible } from "./epic-linked-evidence.js";
 import { digestJSONArray } from "./json-digest.js";
 import { canonicalJSON } from "./assessment-identity.js";
 import { EpicPacketOverflows } from "./epic-packet-overflows.js";
@@ -86,8 +86,11 @@ function rememberCandidate(cache: Map<string, Candidate>, key: string, candidate
 }
 export type EpicPlanningOptions = {
   targetFirst?: boolean;
+  /** Comparison harness only: disable the necessary-condition CPU prefilter.
+   * Neither setting changes eligibility, paid schedules or model authority. */
+  exactInputPrefilter?: false;
   /** Fresh schedules only. Saved roots/children always reconstruct their marker. */
-  freshRecordGrouping?: "pending-question-units-v2" | "target-decision-units-v3" | "pending-question-units-v3" | "target-decision-units-v4";
+  freshRecordGrouping?: "pending-question-units-v2" | "target-decision-units-v3" | "pending-question-units-v3" | "target-decision-units-v4" | "decision-support-units-v5";
   skippedPackageIDs?: string[];
   revisitReview?: EpicReview;
   firstPending?: boolean;
@@ -365,8 +368,8 @@ function recordStagedReview(project: Project, base: EpicReview, onPrepare?: () =
 }
 
 function recordStagedEvidence(project: Project, base: EpicReview, onPrepare?: () => void, preparation?: ContextPreparationIndex, memo?: ContextMemo) {
-  const unitIDs = questionAnswerUnitIndex(project);
-  const pinPending = ["pending-question-units-v2", "pending-question-units-v3", "target-decision-units-v3", "target-decision-units-v4"].includes(base.recordGrouping ?? "");
+  const unitIDs = base.recordGrouping === "decision-support-units-v5" ? requirementDecisionUnitIndex(project) : questionAnswerUnitIndex(project);
+  const pinPending = ["pending-question-units-v2", "pending-question-units-v3", "target-decision-units-v3", "target-decision-units-v4", "decision-support-units-v5"].includes(base.recordGrouping ?? "");
   const plain = { ...base, contextPolicy: "current-spec-v1" as const }; delete plain.guardrailBatches;
   delete plain.recordGrouping;
   let original: ContextPack["manifest"];
@@ -453,7 +456,7 @@ function computeRecordStagedReview(project: Project, base: EpicReview, onPrepare
   try { render([]); } catch (error) { if (!(error instanceof ContextBudgetError)) throw error; throw new StagedBudgetError("target", error.manifest, error.message); }
   const contexts: ContextPack[] = [];
   let ordered = records.filter((r) => !pins.has(r.record.id)).sort((a, b) => a.record.id.localeCompare(b.record.id));
-  if (base.recordGrouping === "target-decision-units-v3" || base.recordGrouping === "target-decision-units-v4") {
+  if (["target-decision-units-v3", "target-decision-units-v4", "decision-support-units-v5"].includes(base.recordGrouping ?? "")) {
     // Front-load exact target provenance and its saved decisions, not random IDs.
     // This is selection only: retain the full mandatory union and all checks.
     const related = new Set(base.recordIDs);
@@ -482,7 +485,7 @@ function computeRecordStagedReview(project: Project, base: EpicReview, onPrepare
     let offset = 0;
     while (offset < ordered.length || !contexts.length) {
       let low = offset + 1, high = ordered.length, best: ContextPack | undefined, end = offset;
-      if (base.recordGrouping === "target-decision-units-v4" || base.recordGrouping === "pending-question-units-v3") {
+      if (["target-decision-units-v4", "pending-question-units-v3", "decision-support-units-v5"].includes(base.recordGrouping ?? "")) {
         // Fresh-only bounded growth: do not repeatedly encode half the entire
         // remaining project to discover a page-sized prefix. A failed singleton
         // still takes the historical full search: lossless encodings need not be
@@ -800,6 +803,7 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
   const completedInventories = new WeakMap<ContextPack[], Set<string>>();
   const pendingProofs = new Map<string, boolean>();
   let originalJobs: Map<string, Job> | undefined;
+  let jobsByFirstTarget: Map<string, { job: Job; rank: number }[]> | undefined;
   const historyProofs = new WeakMap<Job, string>();
   const historyProof = (job: Job) => {
     let key = historyProofs.get(job);
@@ -807,6 +811,51 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
     return key;
   };
   const semanticRejections = options.semanticRejections ?? new Map<string, boolean>();
+  const requiredOriginals = new Map<string, Set<string>>();
+  // These seeds are unconditionally mandatory in the isolated current-spec
+  // context used to construct every record-staged inventory. Keep the subset
+  // deliberately narrower than all selected-area guardrails.
+  const sharedOriginals = project.sources.filter(source => source.kind === "initial"
+    || source.kind === "note" && !preparation.superseded.has(source.id) && !preparation.decisions.omitted.has(source.id)
+      && ((source.questionID ? preparation.questionAreas.get(source.questionID) : undefined)
+        ?? (source.requirementID ? preparation.requirementAreas.get(source.requirementID) : undefined) ?? source.epicID) === "project")
+    .map(source => source.id);
+  const exactInputRejects = (job: Job, records: Record[]) => {
+    if (options.exactInputPrefilter === false) return false;
+    const review = job.context?.epicReview, work = job.retrievalWork?.epicStages;
+    if (!review || !isStagedPolicy(review.contextPolicy) || !work?.planKey) return false;
+    // matches() requires BOTH the candidate inputKey and saved planKey to match.
+    // Therefore packedInput(currentSemantic, SAVED planKey, savedPolicy) must
+    // equal the saved inputKey. If not, no reconstruction can satisfy both.
+    // This proves impossibility, not freshness. It needs no old snapshot, known
+    // historical hash formula, cache entry, model verdict or new read allowance.
+    // Equal keys and absent plan keys still take full construction/validation.
+    if (packedInput(semanticInput(project, review.epicID, review.epicIDs, review.kind, records),
+      work.planKey, review) === review.inputKey) return false;
+    // Complete ordinary record reviews also have a lossless-equivalence path.
+    // Reject that path only when its saved full publication inventory lacks a
+    // current mandatory target original. The existing equivalence admission
+    // requires the inventories to match exactly. Static files are deliberately
+    // excluded here: the packer may explicitly defer them. A subset can reject
+    // equivalence, never establish it or replace the complete inventory check.
+    if (job.status === "completed" && job.result && job.retrievalWork?.final
+      && work.phase === "complete" && recordStagePolicy(review.contextPolicy) && !work.discoveryPolicy) {
+      const key = JSON.stringify(records.map(record => record.id).sort());
+      let required = requiredOriginals.get(key);
+      if (!required) {
+        required = new Set([...records.map(record => record.id), ...sharedOriginals]);
+        graph.close(required, edge => {
+          const record = graph.records.get(edge.to);
+          return !(record && "kind" in record && record.kind === "workspace");
+        });
+        requiredOriginals.set(key, required);
+        while (requiredOriginals.size > 32) requiredOriginals.delete(requiredOriginals.keys().next().value!);
+      }
+      const available = new Set(job.context!.includedIDs);
+      return [...required].some(id => !available.has(id));
+    }
+    return true;
+  };
   const semanticRejects = (job: Job, records: Record[]) => {
     const review = job.context?.epicReview, work = job.retrievalWork?.epicStages;
     if (!review || !isStagedPolicy(review.contextPolicy) || !work?.planKey || !readRevision
@@ -981,7 +1030,7 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
       const miss = missKey && options.contexts?.get(missKey);
       if (miss && miss.outcome === "policy-miss") { options.onContext?.(missKey!, miss, true); continue; }
       // Existing exact-input CPU receipts are cheaper than speculative history.
-      const group = original.filter(({ job }) => !semanticRejects(job, records));
+      const group = original.filter(({ job }) => !exactInputRejects(job, records) && !semanticRejects(job, records));
       if (!group.length) { rememberMiss(missKey || undefined); continue; }
       if (group[0]!.index >= winner) continue;
       if (inventoryRejects(group.map(({ job }) => job), first, records)) continue;
@@ -1018,7 +1067,7 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
           subset.map(r => r.id).sort(), first.contextPolicy, first.recordGrouping, original.map(historyProof)]);
         const miss = missKey && options.contexts?.get(missKey);
         if (miss && miss.outcome === "policy-miss") { options.onContext?.(missKey!, miss, true); continue; }
-        const group = original.filter(job => !semanticRejects(job, subset));
+        const group = original.filter(job => !exactInputRejects(job, subset) && !semanticRejects(job, subset));
         if (!group.length) { rememberMiss(missKey || undefined); continue; }
         if (inventoryRejects(group, first, subset)) continue;
         const saved = during("saved-policy", () => build(epicID, epicIDs, kind, subset, first.contextPolicy, first.recordGrouping));
@@ -1076,7 +1125,7 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
           : ["staged-guardrails-v1", "staged-headroom-v2", "staged-current-spec-v3", "staged-dense-records-v5"] as const;
       for (const policy of policies) {
         staged = build(epicID, epicIDs, kind, records, policy, policy === "staged-dense-records-v5"
-          ? options.freshRecordGrouping ?? (options.targetFirst ? "target-decision-units-v4" : "pending-question-units-v3") : undefined);
+          ? options.freshRecordGrouping ?? (options.targetFirst ? "decision-support-units-v5" : "pending-question-units-v3") : undefined);
         stageFailure = staged.batchLimit?.message; stageLimit = !!staged.batchLimit;
         if (staged.context) break;
         if (staged.batchLimit) staged = undefined;
@@ -1106,7 +1155,8 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
       }
     }
     const matching = during("saved-policy", () => jobs.filter((j) => matches(j, candidate!)));
-    const screened = matching.filter(j => j.status === "completed" && !!j.retrievalWork?.epicStages?.discoveryPolicy).at(-1);
+    const screened = matching.filter(j => j.status === "completed" && !!j.retrievalWork?.epicStages?.discoveryPolicy
+      && j.retrievalWork.epicStages.phase === "complete").at(-1);
     const completed = matching.some((j) => j.status === "completed" && !!j.result && !j.retrievalWork?.epicStages?.discoveryPolicy);
     const prior = matching.filter((j) => (["failed", "cancelled", "interrupted", "stale"].includes(j.status)
       || j.status === "completed" && (!j.result || j.retrievalWork?.epicStages?.discoveryPolicy) && (j.retrievalWork?.epicStages || j.epicReviewReport?.blockers.some((b) => b.packageID === review.packageID)))
@@ -1167,6 +1217,44 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
       noCompatibleSavedPackage: planningDecisions.noCompatibleSavedPackage - before.noCompatibleSavedPackage,
       compatibleSavedPackage: planningDecisions.compatibleSavedPackage - before.compatibleSavedPackage } };
     options.resolved?.set(key, value); options.onResolved?.(key, value, false);
+    return value;
+  };
+  // Appending work for a different target group cannot change this group's
+  // eligibility. Bind ALL project/submission material, relevant jobs in original
+  // order, and recursively referenced paid sources. Cache only non-pending local
+  // scheduling, never a request context, new model verdict or retry allowance.
+  const resolvedGroupKey = (epicID: string, epicIDs: string[], kind: EpicReview["kind"], records: Record[]) => {
+    if (!options.contexts || options.revisitReview) return;
+    originalJobs ??= new Map(jobs.map(job => [job.id, job]));
+    if (!jobsByFirstTarget) {
+      jobsByFirstTarget = new Map();
+      for (const [rank, job] of jobs.entries()) {
+        const saved = job.context?.epicReview;
+        if (!saved) continue;
+        const key = JSON.stringify([saved.epicID, saved.epicIDs, saved.kind, saved.recordIDs[0]]);
+        const bucket = jobsByFirstTarget.get(key) ?? [];
+        bucket.push({ job, rank }); jobsByFirstTarget.set(key, bucket);
+      }
+    }
+    const ids = new Set(records.map(r => r.id));
+    const relevant = [...ids].flatMap(id => jobsByFirstTarget!.get(JSON.stringify([epicID, epicIDs, kind, id])) ?? [])
+      .filter(({ job }) => job.context!.epicReview!.recordIDs.every(id => ids.has(id)))
+      .sort((a, b) => a.rank - b.rank).map(({ job }) => job);
+    const selected = new Set(relevant.map(job => job.id));
+    for (let at = 0; at < relevant.length; at++) {
+      const work = relevant[at]!.retrievalWork?.epicStages;
+      for (const id of [work?.collectionBaseline?.sourceJobID, ...work?.receipts.map(r => r.reusedFrom?.sourceJobID) ?? []]) {
+        if (!id || selected.has(id)) continue;
+        selected.add(id);
+        const source = originalJobs.get(id);
+        if (source) relevant.push(source);
+      }
+    }
+    const packages = new Set([hash({ kind, epicIDs, recordIDs: [...ids].sort() }),
+      ...relevant.flatMap(job => job.context?.epicReview?.packageID ?? [])]);
+    return hash(["resolved-group-v1", exactProjectKey ??= digestJSONArray([project]), epicID, epicIDs, kind,
+      records.map(r => r.id), relevant.map(historyProof), submissions,
+      options.targetFirst, options.freshRecordGrouping, options.skippedPackageIDs?.filter(id => packages.has(id))]);
   };
   const schedule = (epicID: string, epicIDs: string[], kind: EpicReview["kind"], records: Record[]) => {
     if (foundPending || !records.length) return;
@@ -1179,12 +1267,24 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
       options.onResolved?.(key, cached, true);
       return;
     }
+    const groupKey = resolvedGroupKey(epicID, epicIDs, kind, records);
+    const group = groupKey && options.contexts?.get(groupKey);
+    if (group && group.outcome === "resolved-group" && reusablePlanningCheckpoint(group.value)) {
+      replay(group.value); reportProgress();
+      options.onContext?.(groupKey!, group, true);
+      options.resolved?.set(key, group.value); options.onResolved?.(key, group.value, true);
+      return;
+    }
     const start = tasks.length, before = { ...planningDecisions };
     during("new-package", () => addUncached(epicID, epicIDs, kind, records));
     // Only completed local scheduling may be reused. A partially split root, an
     // exception, or an eligible pending package must never become a skip receipt.
     if (foundPending) return;
-    checkpoint(key, start, before);
+    const value = checkpoint(key, start, before);
+    if (groupKey && options.contexts && tasks.slice(start).every(task => task.state !== "pending")) {
+      const entry: EpicContextCheckpoint = { format: 1, outcome: "resolved-group", value };
+      rememberEpicContext(options.contexts, groupKey, entry); options.onContext?.(groupKey, entry, false);
+    }
   };
   // Balance new work across features before filling further packages in an area
   // already waiting for decisions. This is scheduling, not a claim that features

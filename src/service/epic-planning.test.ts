@@ -20,6 +20,128 @@ test("streamed scheduling digest preserves exact JSON array bytes, holes, nulls 
     assert.equal(digestJSONArray(value), createHash("sha256").update(JSON.stringify(value)).digest("hex"));
   }
 });
+
+for (const policy of ["staged-guardrails-v1", "staged-headroom-v2", "staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5"] as const)
+  test(`exact staged compatibility rejects impossible old inputs without snapshots and preserves charged work: ${policy}`, () => {
+    const store = new ProjectStore(":memory:");
+    try {
+      const p = seed(store, 1, policy === "staged-records-v4" || policy === "staged-dense-records-v5" ? 12 : 3),
+        { job } = stagedHistoryFixture(store, p, policy);
+      const changed = structuredClone(p); changed.revision += 500; changed.sources[0]!.text += " Changed original human constraint";
+      const history = Array.from({ length: 300 }, (_, index) => ({ ...structuredClone(job), id: `old-${index}`,
+        expectedRevision: p.revision + index }));
+      // Include an unrecognized hash: impossibility follows from today's two
+      // equality requirements, not from assuming a historical encoding/provenance.
+      history[0]!.context!.epicReview!.inputKey = "0".repeat(64);
+      const before = structuredClone(history);
+      const run = (enabled: boolean) => {
+        let savedPreparations = 0, activity = "catalog", reads = 0;
+        const plan = planEpicReview(changed, history, "orders", [], () => { reads++; return p; }, {
+          targetFirst: true, firstPending: true, ...(enabled ? {} : { exactInputPrefilter: false as const }),
+          readContentRevision: () => undefined,
+          onActivity: value => { activity = value; },
+          onPrepare: () => { if (activity === "saved-policy") savedPreparations++; },
+        });
+        return { plan, reads, savedPreparations };
+      };
+      const baseline = run(false), candidate = run(true);
+      assert.deepEqual(candidate.plan, baseline.plan);
+      assert.ok(baseline.savedPreparations > 0);
+      assert.equal(candidate.savedPreparations, 0);
+      assert.equal(candidate.reads, 0);
+      const compatible = planEpicReview(p, [job], "orders", [], () => assert.fail("Equal exact inputs need no speculative snapshot"), { targetFirst: true }).task!;
+      assert.equal(compatible.prior?.id, job.id);
+      assert.equal(compatible.prior!.retrievalWork!.attempts, 2);
+      assert.deepEqual(history, before);
+      assert.deepEqual(job.retrievalWork!.epicStages!.receipts, []);
+    } finally { store.close(); }
+  });
+
+test("exact compatibility preserves completed equivalence and skips only provably missing mandatory originals", async () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const p = seed(store, 1, 12);
+    const paid = await new DiscoveryService(store, { async analyze() { return empty(); } })
+      .analyze(p.id, p.revision, { gapMode: "epic", focusEpicID: "orders", research: false });
+    assert.equal(paid.status, "completed", paid.diagnostic);
+    assert.ok(paid.result && paid.retrievalWork?.final);
+    assert.equal(paid.retrievalWork.epicStages!.discoveryPolicy, undefined);
+    const original = structuredClone(paid);
+    const compare = (project: Project) => {
+      const before = planEpicReview(project, [paid], "orders", [], () => p, { firstPending: true,
+        targetFirst: true, exactInputPrefilter: false, readContentRevision: () => undefined });
+      let reads = 0, saved = 0, activity = "catalog";
+      const after = planEpicReview(project, [paid], "orders", [], () => { reads++; return p; }, { firstPending: true,
+        targetFirst: true, readContentRevision: () => undefined,
+        onActivity: value => { activity = value; }, onPrepare: () => { if (activity === "saved-policy") saved++; } });
+      assert.deepEqual(after, before);
+      return { after, reads, saved };
+    };
+    const unchanged = compare({ ...p, revision: p.revision + 1 });
+    assert.ok(unchanged.after.tasks.some(task => task.state === "reviewed"));
+    // A changed semantic input cannot by itself reject lossless equivalence.
+    // Rationale is excluded by gapEvidence but remains exact record evidence.
+    const changedBody = structuredClone(p); changedBody.revision++; changedBody.requirements[0]!.rationale += " New explanation";
+    compare(changedBody);
+    const added = structuredClone(p); added.revision++;
+    added.sources.push({ id: "new-project-note", kind: "note", epicID: "project", text: "A new exact global human rule" });
+    const missing = compare(added);
+    assert.equal(missing.reads, 0); assert.equal(missing.saved, 0);
+    assert.deepEqual(paid, original); assert.deepEqual(store.getJob(paid.id), original);
+    // A missing/unknown schedule key cannot support the arithmetic proof.
+    const unknown = structuredClone(paid); delete unknown.retrievalWork!.epicStages;
+    assert.deepEqual(planEpicReview(added, [unknown], "orders", [], () => p, { targetFirst: true }),
+      planEpicReview(added, [unknown], "orders", [], () => p, { targetFirst: true, exactInputPrefilter: false }));
+  } finally { store.close(); }
+});
+
+test("resolved blocked groups survive unrelated appended work and reopen without repacking; relevant history and evidence invalidate", async () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "resolved-groups-")), file = join(directory, "state.sqlite");
+  let store = new ProjectStore(file);
+  try {
+    const p = seed(store, 13, 14), key = epicPlanningContextInputKey(p);
+    const block = () => new DiscoveryService(store, { async analyze() {
+      return { reviewBlocked: { reason: "An indispensable comparison is missing in this synthetic packet." } };
+    } }).analyze(p.id, p.revision, { gapMode: "epic", focusEpicID: "orders", candidateFirst: true, research: false });
+    const first = await block(); assert.equal(first.status, "completed", first.diagnostic);
+    const contexts = new Map<string, EpicContextCheckpoint>(); let firstPreparations = 0;
+    const one = planEpicReview(p, store.jobs(p.id), "orders", [], r => store.get(p.id, r),
+      { targetFirst: true, firstPending: true, contexts, onPrepare: () => { firstPreparations++; },
+        onContext: (id, value, reused) => { if (!reused) store.saveEpicPlanningContext(p.id, p.revision, key, id, value); } });
+    assert.ok(one.task); assert.ok([...contexts.values()].some(v => v.outcome === "resolved-group"));
+    store.close(); store = new ProjectStore(file);
+    const second = await block(); assert.equal(second.status, "completed", second.diagnostic);
+    assert.notEqual(second.context!.epicReview!.packageID, first.context!.epicReview!.packageID);
+    const history = store.jobs(p.id);
+    const run = (jobs: Job[], project = p, memo = store.epicPlanningContexts(p.id, key)) => {
+      let preparations = 0, reusedGroups = 0; const reusedPackages: string[] = [];
+      const result = planEpicReview(project, jobs, "orders", [], r => store.get(p.id, r),
+        { targetFirst: true, firstPending: true, contexts: memo, onPrepare: () => { preparations++; },
+          onContext: (_id, value, reused) => { if (reused && value.outcome === "resolved-group") {
+            reusedGroups++; reusedPackages.push(...value.value.tasks.map(task => task.review.packageID));
+          } } });
+      return { result, preparations, reusedGroups, reusedPackages };
+    };
+    const baseline = run(history, p, new Map()), warm = run(history);
+    assert.deepEqual(warm.result.task, baseline.result.task);
+    assert.deepEqual(warm.result.report, baseline.result.report);
+    assert.deepEqual(warm.result.planningDecisions, baseline.result.planningDecisions);
+    assert.ok(warm.reusedGroups >= 1); assert.ok(warm.preparations < baseline.preparations);
+    const changed = structuredClone(history);
+    changed.find(j => j.id === first.id)!.retrievalWork!.attempts++;
+    const invalidated = run(changed);
+    assert.ok(!invalidated.reusedPackages.includes(first.context!.epicReview!.packageID), "A changed relevant paid ledger cannot borrow eligibility; exact packing may still be reused");
+    const revised = structuredClone(p); revised.sources[0]!.text += " New human evidence";
+    const material = run(history, revised);
+    assert.equal(material.reusedGroups, 0, "Changed original evidence invalidates every resolved group");
+    assert.deepEqual(store.getJob(first.id), first);
+    assert.deepEqual(store.getJob(second.id), second);
+    console.log(JSON.stringify({ fixtureOnly: true, blockedGroups: 2, firstPreparations,
+      coldPreparations: baseline.preparations, warmPreparations: warm.preparations, reusedGroups: warm.reusedGroups }));
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
 import { contextPreparationIndex, planContext } from "../core/working-set.js";
 import { rememberEpicContext, type EpicPlanningCheckpoint, type EpicContextCheckpoint } from "../core/epic-planning-checkpoint.js";
 import { epicReviewContext, stagedEpicReview, epicBatchKey, epicReviewBatches } from "../core/epic-review.js";
@@ -372,7 +494,7 @@ for (const targetFirst of [false, true]) test(`96 to 97 keeps old paid packing a
     const old = await pause(oldProject), current = await pause(project);
     assert.equal(old.status, "interrupted", old.diagnostic); assert.equal(current.status, "interrupted", current.diagnostic);
     assert.equal(old.context!.epicReview!.recordGrouping, targetFirst ? "target-decision-units-v3" : "pending-question-units-v2");
-    assert.equal(current.context!.epicReview!.recordGrouping, targetFirst ? "target-decision-units-v4" : "pending-question-units-v3");
+    assert.equal(current.context!.epicReview!.recordGrouping, targetFirst ? "decision-support-units-v5" : "pending-question-units-v3");
     assert.deepEqual(epicReviewBatches(oldProject, old.context!.epicReview!), oldTask.batches);
     assert.ok(current.discoveryMetrics!.planningProgress!.recordStagePacking!.detailedCharacters > 0);
     const saved = [store.getJob(old.id), store.getJob(current.id)], originals = [oldProject, project]; store.close();
@@ -391,8 +513,8 @@ for (const targetFirst of [false, true]) test(`96 to 97 keeps old paid packing a
       assert.deepEqual(originals.map(p => store.get(p.id)), originals); if (i === 0) store.close();
     }
     const wire = renderWorkspace(project, undefined, continuationState(project, store.jobs(project.id), [], revision => store.get(project.id, revision)));
-    const state = JSON.parse(wire["state.json"]!); assert.equal(state.formatVersion, 67, "Fresh work also retains its exact check contract");
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...state, formatVersion: 65 }) }, project.model), /format 67/);
+    const state = JSON.parse(wire["state.json"]!); assert.equal(state.formatVersion, targetFirst ? 70 : 67, "Fresh work retains its grouping and exact check contracts");
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...state, formatVersion: 65 }) }, project.model), targetFirst ? /format 70/ : /format 67/);
     const older = renderWorkspace(oldProject, undefined, continuationState(oldProject, store.jobs(oldProject.id), [], revision => store.get(oldProject.id, revision)));
     assert.ok(JSON.parse(older["state.json"]!).formatVersion < 66, "Old marked paid work does not acquire a new reader requirement");
     const folder = join(directory, "portable"); mkdirSync(folder); store.connectWorkspace(project.id, project.revision, folder);
@@ -503,7 +625,7 @@ test("target-first candidate screens front-load exact saved decisions without ch
     const old = planEpicReview(p, [], "orders", [], undefined, { freshRecordGrouping: "pending-question-units-v2" }).task!;
     assert.equal(old.review.recordGrouping, "pending-question-units-v2");
     const ranked = planEpicReview(p, [], "orders", [], undefined, { targetFirst: true }).task!;
-    assert.equal(ranked.review.recordGrouping, "target-decision-units-v4");
+    assert.equal(ranked.review.recordGrouping, "decision-support-units-v5");
     assert.ok(!old.batches![0]!.manifest.includedIDs.includes("zz-answer"));
     assert.ok(ranked.batches![0]!.manifest.includedIDs.includes("zz-answer"));
     assert.ok(ranked.batches![0]!.manifest.includedIDs.includes("zz-question"));
@@ -1313,6 +1435,7 @@ test("new mandatory originals reject completed record-policy history before pack
     const prepare = (history: Job[], contentAvailable = true) => {
       let saved = 0, activity = "catalog";
       const plan = planEpicReview(changed, history, "orders", [], rev => store.get(p.id, rev), {
+        exactInputPrefilter: false,
         readContentRevision: rev => contentAvailable ? store.get(p.id, rev) : undefined,
         targetFirst: true, onActivity(value) { activity = value; }, onPrepare() { if (activity === "saved-policy") saved++; } });
       return { plan, saved };
@@ -1351,16 +1474,16 @@ test("changed record contents reject historical packing with stable IDs; specula
     const next = planEpicReview(changed, [job], "orders", [], rev => store.get(p.id, rev), { targetFirst: true,
       onActivity(value) { activity = value; }, onPrepare() { if (activity === "saved-policy") optimized++; } });
     const full = planEpicReview(changed, [job], "orders", [], rev => store.get(p.id, rev), { targetFirst: true,
-      readContentRevision: () => undefined, onActivity(value) { activity = value; }, onPrepare() { if (activity === "saved-policy") baseline++; } });
+      exactInputPrefilter: false, readContentRevision: () => undefined, onActivity(value) { activity = value; }, onPrepare() { if (activity === "saved-policy") baseline++; } });
     assert.deepEqual(next.task!.review, full.task!.review); assert.deepEqual(next.task!.batches, full.task!.batches);
     assert.ok(optimized < baseline, `${optimized} content-prefilter preparations versus ${baseline} full-policy preparations`);
     let snapshotReads = 0;
     const unavailable = await prepareEpicReview(changed, [job], "orders", [], { targetFirst: true,
       signal: new AbortController().signal, onProgress() {}, readRevision() { snapshotReads++; throw new Error("Historical snapshot unavailable"); } });
-    assert.deepEqual(unavailable.task!.review, full.task!.review); assert.equal(snapshotReads, 1);
+    assert.deepEqual(unavailable.task!.review, full.task!.review); assert.equal(snapshotReads, 0);
     const history = Array.from({ length: 12 }, (_, i) => ({ ...job, id: `content-${i}`, expectedRevision: p.revision + i + 10 }));
     let boundedReads = 0;
-    planEpicReview(changed, history, "orders", [], revision => { boundedReads++; return { ...p, revision }; }, { targetFirst: true });
+    planEpicReview(changed, history, "orders", [], revision => { boundedReads++; return { ...p, revision }; }, { targetFirst: true, exactInputPrefilter: false });
     assert.equal(boundedReads, 4, "Only four speculative immutable revisions may be examined before normal validation resumes");
     assert.deepEqual(store.getJob(job.id), original);
     console.log(JSON.stringify({ fixtureOnly: true, stableIDContentPreparations: optimized, fullPolicyPreparations: baseline, speculativeRevisionLimit: boundedReads }));
@@ -1402,7 +1525,7 @@ for (const policy of ["staged-guardrails-v1", "staged-headroom-v2", "staged-curr
       const changed = structuredClone(p); changed.revision++; changed.sources[0]!.text += " Changed exact human constraint";
       const run = (history: Job[], available = true) => {
         let saved = 0, activity = "catalog", reads = 0;
-        const plan = planEpicReview(changed, history, "orders", [], () => p, { targetFirst: true,
+        const plan = planEpicReview(changed, history, "orders", [], () => p, { targetFirst: true, exactInputPrefilter: false,
           readContentRevision() { reads++; return available ? p : undefined; },
           onActivity(value) { activity = value; }, onPrepare() { if (activity === "saved-policy") saved++; } });
         return { plan, saved, reads };
@@ -1427,7 +1550,7 @@ for (const targets of [1, 2]) test(`large stale staged history skips exact layou
     const original = structuredClone(history), changed = structuredClone(p); changed.revision++; changed.sources[0]!.text += " Changed original constraint";
     const run = (available: boolean) => {
       let saved = 0, activity = "catalog";
-      const plan = planEpicReview(changed, history, "orders", [], () => p, { targetFirst: true,
+      const plan = planEpicReview(changed, history, "orders", [], () => p, { targetFirst: true, exactInputPrefilter: false,
         readContentRevision: () => available ? p : undefined,
         onActivity(value) { activity = value; }, onPrepare() { if (activity === "saved-policy") saved++; } });
       return { plan, saved };
@@ -1443,8 +1566,8 @@ for (const targets of [1, 2]) test(`large stale staged history skips exact layou
     const progress: PlanningProgress[] = []; let reads = 0;
     const worker = await prepareEpicReview(changed, history, "orders", [], { targetFirst: true,
       signal: new AbortController().signal, onProgress: value => progress.push(value), readRevision: () => { reads++; return p; } });
-    assert.deepEqual(worker.task, optimized.plan.task); assert.equal(reads, 1);
-    assert.equal(progress.at(-1)!.revisionsLoaded, 1); assert.deepEqual(history, original);
+    assert.deepEqual(worker.task, optimized.plan.task); assert.equal(reads, 0);
+    assert.equal(progress.at(-1)!.revisionsLoaded, 0); assert.deepEqual(history, original);
     console.log(JSON.stringify({ fixtureOnly: true, targets, stalePolicyPreparations: full.saved, negativeProofPreparations: optimized.saved }));
   } finally { store.close(); }
 });
@@ -1458,16 +1581,16 @@ test("semantic prefilters bound speculative reads and retained proofs, and equal
     const revisions = new Set<number>();
     const dated = Array.from({ length: 12 }, (_, i) => ({ ...job, id: `dated-${i}`, expectedRevision: p.revision + i }));
     planEpicReview(changed, dated, "orders", [], revision => { reads++; return { ...p, revision }; },
-      { targetFirst: true, contentPrefilterRevisions: revisions });
+      { targetFirst: true, exactInputPrefilter: false, contentPrefilterRevisions: revisions });
     assert.equal(reads, 4); assert.equal(revisions.size, 4);
     const semanticRejections = new Map<string, boolean>();
     const distinct = Array.from({ length: 300 }, (_, i) => ({ ...job, id: `unknown-${i}`,
       context: { ...job.context!, epicReview: { ...job.context!.epicReview!, inputKey: i.toString(16).padStart(64, "0") } } }));
-    planEpicReview(changed, distinct, "orders", [], () => p, { targetFirst: true, semanticRejections });
+    planEpicReview(changed, distinct, "orders", [], () => p, { targetFirst: true, exactInputPrefilter: false, semanticRejections });
     assert.equal(semanticRejections.size, 256); assert.ok([...semanticRejections.values()].every(value => value === false));
     const prepare = (source: Project, before: Project | undefined) => {
       let activity = "catalog", saved = 0;
-      const plan = planEpicReview(source, [job], "orders", [], () => p, { targetFirst: true,
+      const plan = planEpicReview(source, [job], "orders", [], () => p, { targetFirst: true, exactInputPrefilter: false,
         readContentRevision: () => before, onActivity(value) { activity = value; }, onPrepare() { if (activity === "saved-policy") saved++; } });
       return { plan, saved };
     };
@@ -1487,22 +1610,22 @@ test("appended history reuses exact negative CPU proofs without borrowing model 
     const changed = structuredClone(p); changed.revision += 10; changed.sources[0]!.text += " Changed explicit constraint";
     const contexts = new Map<string, EpicContextCheckpoint>();
     const original = structuredClone(job);
-    planEpicReview(changed, [job], "orders", [], () => p, { targetFirst: true, contexts });
+    planEpicReview(changed, [job], "orders", [], () => p, { targetFirst: true, exactInputPrefilter: false, contexts });
     // Appending a new task invalidates the group/history scheduling proof, not
     // the old job's exact negative proof. Forget larger wire computations too.
     for (const [key, value] of contexts) if (value.outcome !== "policy-miss") contexts.delete(key);
     const appended = { ...structuredClone(job), id: "appended-paid-history" };
     const reads: number[] = []; let reused = 0;
     const warm = planEpicReview(changed, [job, appended], "orders", [], revision => { reads.push(revision); return p; },
-      { targetFirst: true, contexts, onContext(_key, value, hit) { if (hit && value.outcome === "policy-miss") reused++; } });
-    const cold = planEpicReview(changed, [job, appended], "orders", [], () => p, { targetFirst: true });
+      { targetFirst: true, exactInputPrefilter: false, contexts, onContext(_key, value, hit) { if (hit && value.outcome === "policy-miss") reused++; } });
+    const cold = planEpicReview(changed, [job, appended], "orders", [], () => p, { targetFirst: true, exactInputPrefilter: false });
     assert.deepEqual(warm, cold); assert.ok(reused > 0); assert.ok(reads.length <= 1);
     // The cached proof cannot reject unchanged material under the original input.
     const equal = planEpicReview(p, [job], "orders", [], () => p, { targetFirst: true, contexts });
     assert.equal(equal.task?.prior?.id, job.id);
     const unknown = structuredClone(job); unknown.context!.epicReview!.inputKey = "0".repeat(64);
     let examined = 0;
-    planEpicReview(changed, [unknown], "orders", [], () => { examined++; return p; }, { targetFirst: true, contexts });
+    planEpicReview(changed, [unknown], "orders", [], () => { examined++; return p; }, { targetFirst: true, exactInputPrefilter: false, contexts });
     assert.ok(examined > 0, "Changed paid receipt cannot inherit its old exact negative proof");
     assert.deepEqual(job, original);
   } finally { store.close(); }
@@ -1525,7 +1648,7 @@ test("bounded semantic-proof eviction cannot cycle worker history retries throug
       } });
     const fallback = planEpicReview(changed, history, "orders", [], () => p, { firstPending: true, targetFirst: true,
       readContentRevision: () => undefined });
-    assert.deepEqual(actual.task, fallback.task); assert.equal(reads.size, 4);
+    assert.deepEqual(actual.task, fallback.task); assert.equal(reads.size, 0, "Impossible exact matches need no speculative snapshots");
   } finally { store.close(); }
 });
 

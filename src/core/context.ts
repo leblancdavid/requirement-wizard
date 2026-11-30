@@ -10,6 +10,8 @@ export type ContextPack = { data: unknown; manifest: NonNullable<Job["context"]>
     draftRawCharacters: number; envelopeRawCharacters: number };
   /** Transient protocol correction only; never evidence, a receipt or a new allowance. */
   submissionLookupCorrection?: { unknown: number; duplicate: number; alreadyLoaded: number };
+  /** Prompt-only protocol advice on explicit retry; never a plan, authority or allowance. */
+  submissionQuestionTargetCorrection?: true;
   answerGroupResponseCharacters?: number;
   answerGroupRepairAdvice?: { targetIDs: string[]; witnessIDs: string[] };
   answerGroupProgressPolicy?: boolean;

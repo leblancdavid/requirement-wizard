@@ -6,6 +6,8 @@ import { expandedEvidence, retrievalEvidenceBasis, type EpicStages } from "./gap
 import { epicStageContext, reservedStageCharacters } from "./epic-stage-context.js";
 import { shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure } from "./working-set.js";
 import { ContextBudgetError } from "./context.js";
+import { epicDiscoveryBatch } from "./epic-candidate-frontiers.js";
+import { epicVerificationContexts } from "./epic-verification.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type Support = NonNullable<EpicStages["linkedEvidence"]>[number];
@@ -34,6 +36,25 @@ export function questionAnswerUnitIndex(project: Project) {
   };
 }
 
+/** Fresh v5 packing: direct requirement-linked question/answer decisions travel
+ * with their requirement, including the question's current answer. Do not follow
+ * question motivation back through the entire requirement graph. Other originals
+ * remain mandatory in the full read/check union, never presumed reviewed here. */
+export function requirementDecisionUnitIndex(project: Project) {
+  const pairs = questionAnswerUnitIndex(project);
+  const questions = new Set(project.questions.map(q => q.id));
+  const sources = new Map(project.sources.map(s => [s.id, s]));
+  const requirements = new Map(project.requirements.map(r => [r.id, r]));
+  return (included: Iterable<string>): string[] => {
+    const ids = new Set(included);
+    for (const id of [...ids]) for (const sourceID of requirements.get(id)?.sourceIDs ?? []) {
+      const source = sources.get(sourceID);
+      if (questions.has(sourceID) || source?.questionID) ids.add(sourceID);
+    }
+    return pairs(ids);
+  };
+}
+
 /** Existing proposals are duplicate-check material, not confirmed preferences. */
 export function pendingQuestionIDs(project: Project, review: EpicReview, union: Iterable<string>): string[] {
   const included = new Set(union);
@@ -41,12 +62,12 @@ export function pendingQuestionIDs(project: Project, review: EpicReview, union: 
     && (review.epicIDs.includes(q.epicID) || q.epicID === "project" || included.has(q.id))).map(q => q.id);
 }
 
-function supportingContext(project: Project, base: ContextPack, pending = false): { context: ContextPack; addedIDs: string[] } {
+function supportingContext(project: Project, base: ContextPack, pending = false, decisions = false): { context: ContextPack; addedIDs: string[] } {
   const original = new Set(base.manifest.includedIDs);
   const union = new Set([...original, ...base.manifest.omittedIDs]);
   const pendingIDs = pending ? pendingQuestionIDs(project, base.manifest.epicReview!, union) : [];
   const seeds = pending ? [...original, ...pendingIDs] : original;
-  const addedIDs = questionAnswerUnitIDs(project, seeds).filter(id => !original.has(id)).sort();
+  const addedIDs = (decisions ? requirementDecisionUnitIndex(project)(seeds) : questionAnswerUnitIDs(project, seeds)).filter(id => !original.has(id)).sort();
   const allowed = new Set([...union, ...(pending ? questionAnswerUnitIDs(project, pendingIDs) : [])]);
   if (addedIDs.some(id => !allowed.has(id))) throw new Error("Linked recovery cannot expand beyond original evidence and exact scoped pending question units.");
   const data = expandedEvidence(base.data), additions = new Set(addedIDs);
@@ -69,6 +90,26 @@ function supportingContext(project: Project, base: ContextPack, pending = false)
  * blocker is resolved. A new paid verdict must check the unchanged draft. */
 export function planLinkedEvidenceRecovery(project: Project, review: EpicReview, work: EpicStages, attempts: number,
   reason: string | undefined, contexts: ContextPack[]): Support | undefined {
+  // Existing paid candidate schedules keep their exact layout, prefix and
+  // attempts. Supplement only this reached step from its ORIGINAL union; a new
+  // paid response is still required. No new allowance or automatic retry.
+  if (work.discoveryPolicy) {
+    if (work.phase === "complete" || attempts < 1 || attempts >= 3 || !reason
+      || !/\b(original|linked|supporting|source|question|answer|decision)s?\b/i.test(reason)
+      || !/\b(not displayed|not shown|missing|unavailable|needed|provide)\b/i.test(reason)
+      || work.linkedEvidence?.some(s => s.fromReceipt === work.receipts.length)
+      || work.citationCorrections?.some(c => c.fromReceipt === work.receipts.length)) return;
+    try {
+      const base = work.phase === "discover" ? contexts[epicDiscoveryBatch(work, work.nextBatch)]!
+        : epicVerificationContexts(project, contexts, work)[work.nextBatch]!;
+      const { context, addedIDs } = supportingContext(project, base, false, true);
+      if (!addedIDs.length || addedIDs.length > 32) return;
+      epicStageContext(context, work);
+      return { format: 1, kind: "requirement-decisions-v2", fromReceipt: work.receipts.length, addedIDs,
+        prefixKey: hash(work.receipts), draftKey: hash(work.candidates),
+        beforeEvidenceKey: retrievalEvidenceBasis(base).key, afterEvidenceKey: retrievalEvidenceBasis(context).key };
+    } catch (error) { if (error instanceof ContextBudgetError) return; throw error; }
+  }
   if (!["staged-records-v4", "staged-dense-records-v5"].includes(review.contextPolicy ?? "") || work.phase === "complete" || work.verification || work.discoveryPolicy
     || attempts < 1 || attempts >= 3 || !reason || work.linkedEvidence?.some(support => support.fromReceipt === work.receipts.length || support.kind === "pending-questions-v1")
     || work.citationCorrections?.some(correction => correction.fromReceipt === work.receipts.length)) return;
@@ -102,7 +143,7 @@ export function linkedEvidenceStageBase(project: Project, work: EpicStages, base
   const support = work.linkedEvidence?.find(value => value.fromReceipt === index)
     ?? work.linkedEvidence?.find(value => value.kind === "pending-questions-v1" && value.fromReceipt < index);
   if (!support) return base;
-  const { context, addedIDs } = supportingContext(project, base, support.kind === "pending-questions-v1");
+  const { context, addedIDs } = supportingContext(project, base, support.kind === "pending-questions-v1", support.kind === "requirement-decisions-v2");
   // Replay authenticates the frozen activation boundary before any later receipt.
   // Later batches have their own deterministic supplemented evidence hashes.
   if (support.prefixKey !== hash(work.receipts.slice(0, support.fromReceipt)) || support.fromReceipt === index && (support.draftKey !== hash(draft)

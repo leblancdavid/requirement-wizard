@@ -9,7 +9,7 @@ import { assertSpecificationAuthorization, specificationAuthorizationSources } f
 import { refinementEvidenceRecords } from "./refinement-context.js";
 import { canonicalJSON } from "./assessment-identity.js";
 import { validateScopedAnswerResult } from "./input-scope.js";
-import { currentSavedResponseResolution } from "./submission-resolution.js";
+import { currentSavedResponseResolution, savedResponseConflict, savedResponseNeedsScopeDecision } from "./submission-resolution.js";
 import { PackingSizes } from "./packing-sizes.js";
 import type { SubmissionPlanningDiagnostic } from "./submission-planning-diagnostics.js";
 
@@ -67,7 +67,8 @@ export const submissionDraftSchema = analysisSchema.extend({ goals: z.tuple([]),
   reviewChanges: z.array(z.discriminatedUnion("type", [analysisSchema.shape.reviewChanges.unwrap().element.options[0],
     analysisSchema.shape.reviewChanges.unwrap().element.options[1]])).max(30).optional() });
 export const submissionWorkSchema = z.object({ format: z.literal(1), policy: z.literal("exact-submission-batches-v1"), submissionID: z.string().uuid(),
-  humanResolution: z.object({ format: z.literal(1), resolutionID: z.string().uuid(), sourceJobID: z.string().uuid(), sourceID: z.string().uuid() }).strict().optional(),
+  humanResolution: z.object({ format: z.literal(1), resolutionID: z.string().uuid(), sourceJobID: z.string().uuid(), sourceID: z.string().uuid(),
+    taskPolicy: z.literal("decision-target-support-v1").optional() }).strict().optional(),
   supportPolicy: z.literal("target-originals-v1").optional(),
   supportRecovery: z.object({ format: z.literal(1), policy: z.literal("target-originals-v1"), sourceJobID: z.string().uuid(),
     originalMaterialKey: key, originalPlanKey: key, priorAttempts: z.number().int().min(4).max(12), additionalRequests: z.literal(4),
@@ -248,8 +249,10 @@ export function submissionDraftRepair(m: SubmissionMaterials, w: SubmissionWork,
     if (!original || source!.projectID !== m.project.id || job.projectID !== m.project.id || source!.status !== "failed"
       || !source!.context?.submissionIDs?.includes(w.submissionID)
       || task.checkKey !== hash([original.materialKey, original.planKey, original.receipts.at(-1)])
-      || original.draftRepair || original.materialKey !== w.materialKey || original.planKey !== w.planKey
-      || JSON.stringify(original.receipts) !== JSON.stringify(w.receipts)) continue;
+       || original.draftRepair || original.materialKey !== w.materialKey || original.planKey !== w.planKey
+       || JSON.stringify(original.receipts) !== JSON.stringify(w.receipts)) continue;
+    if (savedResponseNeedsScopeDecision(m.project, m.item, source!, savedResponseConflict(m.project,
+      { ...m.item, jobID: source!.id, status: "needs-attention" }, source!))) return undefined;
     const beforeVerdict = { ...w, receipts: w.receipts.slice(0, -1) };
     const draft = replaySubmissionStages(m, beforeVerdict).draft;
     const context = submissionStageContext(m, beforeVerdict, draft);

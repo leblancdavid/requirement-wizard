@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { conflictGuideSchema } from "./conflict-guide-schema.js";
 import { folderPreviewSchema } from "./folder-preview.js";
 import type { GapReport, gapCheckSchema } from "./gap-types.js";
 import { wordingKey } from "./similarity.js";
@@ -59,13 +60,17 @@ export const questionHelpRequestSchema = z.object({
   action: z.enum(["rephrase", "why", "example", "decide", "follow-up", "define"]),
   message: z.string().min(1).max(4000).refine((value) => !!value.trim()).optional(),
   word: z.object({ phrase: z.string().trim().min(1).max(160), text: z.string().min(1).max(12000) }).strict().optional(),
+  conflictGuide: z.object({ format: z.literal(1), jobID: z.string().uuid(), conflictKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
 }).strict().refine((value) => value.action !== "follow-up" || !!value.message, "A follow-up needs a message.")
-  .refine((value) => value.action === "define" ? !!value.word && !value.message : !value.word, "Only word definitions require a word and its displayed text.");
+  .refine((value) => value.action === "define" ? !!value.word && !value.message : !value.word, "Only word definitions require a word and its displayed text.")
+  .refine(value => !value.conflictGuide || value.action === "decide" && !value.message && !value.word,
+    "Conflict guidance is one explicit decision-help request.");
 export type QuestionHelpRequest = z.infer<typeof questionHelpRequestSchema>;
 export const questionHelpResponseSchema = z.object({
   explanation: z.string().trim().min(1).max(6000),
   assumptions: z.array(z.string().trim().min(1).max(600)).max(5),
   followUp: z.string().trim().min(1).max(1000).nullable(),
+  conflictGuide: conflictGuideSchema.optional(),
 }).strict();
 export type QuestionHelpResponse = z.infer<typeof questionHelpResponseSchema>;
 
@@ -484,12 +489,13 @@ export function validateAnalysisReferences(project: Project, result: Analysis, b
 
 /** Targets restrict writes; supporting citations retain the original evidence and
  * dependency links. Absence preserves every legacy question's original scope. */
+export const questionUpdateTargetsErrorMessage = "Question update targets must cite existing active requirements in the question's own feature.";
 export function validateQuestionUpdateTargets(project: Project, question: Analysis["questions"][number], defaultEpicID?: string) {
   const epicID = question.epicID ?? defaultEpicID;
   if (question.updateTargets && (epicID === "project" || question.updateTargets.requirementIDs.some(id =>
     !question.evidenceIDs?.includes(id) || !project.requirements.some(r => r.id === id && r.epicID === epicID && r.status !== "rejected"
       && project.epics.some(e => e.id === r.epicID && !e.archived)))))
-    throw new Error("Question update targets must cite existing active requirements in the question's own feature.");
+    throw new Error(questionUpdateTargetsErrorMessage);
 }
 
 /** Optional presentation metadata must not prevent otherwise valid discovery work. */

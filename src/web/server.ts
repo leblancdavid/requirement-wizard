@@ -6,6 +6,7 @@ import { defaultDataDirectory } from "../storage/paths.js";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { applicationBuildIdentification } from "../runtime/build-identification.js";
 import { requirementResolutionSchema } from "../core/requirement-resolution.js";
 import { processingPolicyChangeSchema } from "../core/processing-policy.js";
 import { answerGroupProgress, answerGroupClarificationView } from "../core/answer-group.js";
@@ -387,10 +388,12 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
       const raw = await body(req);
       if (action === "resolve-saved-response") {
         const input = z.object({ revision, requestID: z.string().uuid(), jobID: z.string().uuid(), conflictKey: z.string().regex(/^[a-f0-9]{64}$/),
-          choice: savedResponseChoiceSchema, continueReview: z.literal(true), confirmAIUsage: z.literal(true) }).strict().parse(raw);
+          choice: savedResponseChoiceSchema, requirementIDs: z.array(z.string().min(1).max(500)).min(1).max(8)
+            .refine(ids => new Set(ids).size === ids.length).optional(),
+          continueReview: z.literal(true), confirmAIUsage: z.literal(true) }).strict().parse(raw);
         const alreadySaved = options.store.submissions(id).some(s => s.resolutions?.some(r => r.id === input.requestID));
         if (!alreadySaved && (queue.isActive(id) || implementation.isActive(id) || workflow.active(id))) throw new OperationConflictError("Pause active work before resolving the saved response.");
-        const saved = options.store.resolveSavedResponse(id, input.revision, input.requestID, input.jobID, input.conflictKey, input.choice);
+        const saved = options.store.resolveSavedResponse(id, input.revision, input.requestID, input.jobID, input.conflictKey, input.choice, input.requirementIDs);
         if (saved.reused) { json(res, 200, { ...saved, continued: queue.isActive(id) }); return; }
         try {
           queue.resume(id, { processOnly: true, submissionIDs: [saved.submissionID], research: false });
@@ -424,7 +427,7 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
       }
       if (action === "discovery-diagnostics") {
         const input = z.object({ jobIDs: z.array(z.string().uuid()).min(1).max(20) }).strict().parse(raw);
-        json(res, 200, options.store.discoveryDiagnostics(id, input.jobIDs)); return;
+        json(res, 200, options.store.discoveryDiagnostics(id, input.jobIDs, applicationBuildIdentification())); return;
       }
       if (action === "execution-config") {
         const input = z.object({ revision, version: z.number().int().nonnegative(), config: executionConfigSchema }).strict().parse(raw);
@@ -474,6 +477,13 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
       }
       if (action === "question-help") {
         const input = z.object({ revision, request: questionHelpRequestSchema }).strict().parse(raw);
+        if (input.request.conflictGuide) {
+          const project = options.store.get(id);
+          if (project.revision !== input.revision) throw new StaleRevisionError();
+          options.store.conflictGuideView(project, input.request);
+          const completed = options.store.completedConflictGuide(id, input.revision, input.request);
+          if (completed) { json(res, 200, { jobID: completed.id, reused: true }); return; }
+        }
         const controller = new AbortController();
         let job: Job | undefined;
         const promise = service.clarify(id, input.revision, input.request, { signal: controller.signal, onJob: (created) => { job = created; } });

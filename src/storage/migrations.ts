@@ -7,7 +7,7 @@ import { validateOrganizationJob } from "../core/organization-check.js";
 import { organizationReviewSchema } from "../core/epics.js";
 import { answerGroupWorkSchema, answerGroupStageSchema } from "../core/answer-group.js";
 import { submissionWorkSchema } from "../core/submission-stages.js";
-import { questionUpdateTargetsSchema } from "../core/model.js";
+import { questionUpdateTargetsSchema, questionHelpRequestSchema, questionHelpResponseSchema } from "../core/model.js";
 import { decisionIdentity, executionSchemaVersion } from "../core/assessment-identity.js";
 import type { ExecutionState } from "../core/execution.js";
 import { createActivityIndex } from "./activity.js";
@@ -38,6 +38,12 @@ import { savedResponseResolutionSchema } from "../core/submission-resolution.js"
 import { createRevisionStorage, assertRevisionStorage } from "./revision-storage.js";
 
 export { databaseSchemaVersion } from "./schema-version.js";
+const unsupportedConflictGuide = `json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL AND (
+  json_type(payload,'$.helpRequest.conflictGuide')<>'object'
+  OR json_extract(payload,'$.helpRequest.conflictGuide.format') IS NOT 1
+  OR json_extract(payload,'$.helpRequest.action') IS NOT 'decide'
+  OR (json_extract(payload,'$.status')='completed' AND json_extract(payload,'$.helpResponse.conflictGuide.format') IS NOT 1)
+  OR (json_type(payload,'$.helpResponse.conflictGuide') IS NOT NULL AND json_extract(payload,'$.helpResponse.conflictGuide.format') IS NOT 1))`;
 const changeReviewValue = "CASE WHEN json_valid(payload) THEN json_extract(payload, '$.definitionChangeReviews') END";
 const changeReviewPredicate = `CASE WHEN json_valid(payload) THEN json_type(payload, '$.definitionChangeReviews') IS NOT NULL
   ELSE instr(payload, '"definitionChangeReviews"') > 0 END`;
@@ -107,6 +113,11 @@ export function upgradeExecutionPayload(raw: unknown): ExecutionState {
   return state as ExecutionState;
 }
 
+const unsupportedDiscoveryDiagnostics = `(
+  (json_type(payload, '$.discoveryMetrics.build') IS NOT NULL
+    AND COALESCE(json_extract(payload, '$.discoveryMetrics.build.format'), 0) != 1)
+  OR (json_type(payload, '$.discoveryMetrics.epicDecisionTrace') IS NOT NULL
+    AND COALESCE(json_extract(payload, '$.discoveryMetrics.epicDecisionTrace.format'), 0) != 1))`;
 const migrations = [{ version: 2, name: "execution-schema-and-assessment-identity-v1", apply(db: Database.Database) {
   db.exec(`CREATE TABLE migration_history (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
     CREATE TABLE execution_migration_backups (
@@ -514,6 +525,31 @@ const migrations = [{ version: 2, name: "execution-schema-and-assessment-identit
 } }, { version: 101, name: "saved-answer-first-proposals", apply() {
   // Reader fence only. New individual answer work may draft once before full
   // frozen verification. Never rewrite old paid layouts, receipts or attempts.
+} }, { version: 102, name: "discovery-linked-decision-support", apply() {
+  // Reader fence only. Fresh v5 packets co-locate direct original decisions;
+  // historical layouts, paid attempts and completed results are not rewritten.
+} }, { version: 103, name: "build-and-discovery-decision-diagnostics", apply(db: Database.Database) {
+  // Optional local diagnostics only. No paid work, prompts, evidence identities,
+  // assessments or portable continuation are rewritten.
+  db.exec(`CREATE INDEX IF NOT EXISTS jobs_unsupported_discovery_diagnostics ON jobs(id) WHERE ${unsupportedDiscoveryDiagnostics}`);
+} }, { version: 104, name: "saved-decision-target-support", apply() {
+  // Reader fence only. Historical tasks, paid receipts, attempts and decisions
+  // are untouched. Only a newly saved explicit decision uses the new task policy.
+} }, { version: 105, name: "guided-saved-conflict-help", apply(db: Database.Database) {
+  // Advisory help only; do not rewrite old requests, decisions or paid stages.
+  db.exec(`CREATE INDEX IF NOT EXISTS jobs_conflict_guide ON jobs (project_id,
+    json_extract(payload,'$.helpRequest.conflictGuide.jobID'),
+    json_extract(payload,'$.helpRequest.conflictGuide.conflictKey'),
+    json_extract(payload,'$.expectedRevision'))
+    WHERE json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS jobs_conflict_guide_revision ON jobs (project_id,json_extract(payload,'$.expectedRevision'))
+      WHERE json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS jobs_active_help ON jobs (project_id,json_extract(payload,'$.status'))
+      WHERE json_type(payload,'$.helpRequest')='object';
+    CREATE INDEX IF NOT EXISTS jobs_ordinary_help ON jobs (project_id)
+      WHERE json_extract(payload,'$.helpRequest') IS NOT NULL
+      AND json_type(payload,'$.helpRequest.conflictGuide') IS NULL;
+    CREATE INDEX IF NOT EXISTS jobs_unsupported_conflict_guide ON jobs(id) WHERE ${unsupportedConflictGuide}`);
 } }];
 
 /** Ordered, synchronous, transactional startup upgrades; never performs model calls
@@ -522,6 +558,7 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
   db.transaction(() => {
     let version = db.pragma("user_version", { simple: true }) as number;
     if (version > databaseSchemaVersion) throw new Error("Unsupported project database version.");
+    const validateGuideUpgrade = version < 105;
     createRevisionStorage(db);
     db.exec(`CREATE INDEX IF NOT EXISTS startup_revision_checks_change_reviews ON revision_checks ((${changeReviewValue})) WHERE ${changeReviewPredicate};
       CREATE INDEX IF NOT EXISTS startup_revision_checks_organization_reviews ON revision_checks ((${organizationReviewValue})) WHERE ${organizationReviewPredicate};
@@ -536,6 +573,8 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       version = migration.version;
     }
     // Refuse future/corrupt payloads even when the database schema is supported.
+    if (db.prepare(`SELECT 1 FROM jobs INDEXED BY jobs_unsupported_discovery_diagnostics WHERE ${unsupportedDiscoveryDiagnostics} LIMIT 1`).get())
+      throw new Error("Unsupported build or discovery diagnostic format. Saved work was not overwritten.");
     for (const row of db.prepare(`SELECT CASE WHEN length(CAST(payload AS BLOB)) <= 4194304 THEN payload END AS payload
       FROM jobs WHERE json_type(payload, '$.organizationCheck') IS NOT NULL OR json_type(payload, '$.context.organizationCheck') IS NOT NULL
       OR json_extract(payload, '$.kind') = 'organization-check'`).iterate() as Iterable<{ payload: string | null }>) {
@@ -636,6 +675,21 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       WHERE instr(payload, '"humanResolution"') > 0 AND json_type(payload, '$.submissionWork.humanResolution') IS NOT NULL`).iterate() as Iterable<{ marker: string | null }>) {
       if (!row.marker) throw new Error("Unsupported saved-response resolution continuation. Original work was retained.");
       submissionWorkSchema.shape.humanResolution.unwrap().parse(JSON.parse(row.marker));
+    }
+    if (db.prepare(`SELECT 1 FROM jobs INDEXED BY jobs_unsupported_conflict_guide WHERE ${unsupportedConflictGuide} LIMIT 1`).get())
+      throw new Error("Unsupported saved decision guidance format. Saved work was not overwritten.");
+    // Full advisory-shape validation once at upgrade, then lazily on reading a
+    // guide. Routine startup checks an indexed future-format fence only.
+    if (validateGuideUpgrade) for (const row of db.prepare(`SELECT
+      CASE WHEN length(CAST(json_extract(payload,'$.helpRequest') AS BLOB)) <= 8192 THEN json_extract(payload,'$.helpRequest') END AS request,
+      CASE WHEN length(CAST(json_extract(payload,'$.helpResponse') AS BLOB)) <= 524288 THEN json_extract(payload,'$.helpResponse') END AS response,
+      json_extract(payload,'$.status') AS status
+      FROM jobs INDEXED BY jobs_conflict_guide WHERE json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL`).iterate() as Iterable<{ request: string | null; response: string | null; status: string }>) {
+      if (!row.request) throw new Error("Unsupported or oversized decision guidance. Saved work was not overwritten.");
+      questionHelpRequestSchema.parse(JSON.parse(row.request));
+      if (row.response) questionHelpResponseSchema.parse(JSON.parse(row.response));
+      if (row.status === "completed" && (!row.response || !questionHelpResponseSchema.parse(JSON.parse(row.response)).conflictGuide))
+        throw new Error("Completed decision guidance is missing its original options. Saved work was not overwritten.");
     }
     for (const row of db.prepare(`SELECT json_extract(payload, '$.submissionWork.supportPolicy') AS policy,
       CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.supportRecovery') AS BLOB)) <= 4096

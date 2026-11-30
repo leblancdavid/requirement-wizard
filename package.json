@@ -67,7 +67,7 @@
     "test:browser:models": "npm run build:ui && tsx src/web/model-selection-browser-check.ts",
     "test:browser:connections": "npm run build:ui && tsx src/web/connection-management-browser-check.ts",
     "test:browser:transport-recovery": "npm run build:ui && tsx src/web/transport-recovery-browser-check.ts",
-    "test:browser:saved-conflict": "npm run build:ui && tsx src/web/saved-response-conflict-browser-check.ts",
+    "test:browser:saved-conflict": "npm run build:ui && tsx src/web/saved-response-conflict-browser-check.ts && tsx src/web/saved-response-conflict-browser-check.ts --uncited && tsx src/web/saved-response-conflict-browser-check.ts --legacy && tsx src/web/saved-response-conflict-browser-check.ts --narrow-decision && tsx src/web/saved-response-conflict-browser-check.ts --guided",
     "test:browser:exploration": "npm run build:ui && tsx src/web/exploration-browser-check.ts",
     "test:browser:assessment-tools": "npm run build:ui && tsx src/web/assessment-tools-browser-check.ts",
     "test:browser:retrieval": "npm run build:ui && tsx src/web/gap-retrieval-browser-check.ts",

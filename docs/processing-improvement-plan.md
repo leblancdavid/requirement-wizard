@@ -1,5 +1,62 @@
 # Processing improvement plan — 2026-11-28
 
+## Real-store acceptance gate — 2026-11-30
+
+The new diagnostics already use the latest linked-decision packing and still
+retain only one question. Do not repeat prior recommendations as if those routes
+were absent. An explicitly authorized isolated SQLite copy now supplies local
+qualification inputs; it is opened with workspace publication disabled and no
+adapter/model calls. The live store and workspace are not modified.
+
+Implemented necessary-condition historical admission must be compared against
+the same evidence/history before being
+called a performance fix. Preserve exact task/context identities, examined-prefix
+reports, blockers, completed work and spent attempts. Existing planning/protocol
+tests remain required; fixture work reductions alone do not qualify the reported
+latency or question yield. See
+[measured scope and outstanding gates](discovery-performance.md#real-workload-qualification-exact-admission-and-partial-roots-2026-11-30).
+
+The current-revision direct-planner attempt still exceeded two minutes after
+eliminating historical snapshot reads. Admission inspection subsequently found
+a queued, unapplied answer saved after the exported collection; it blocks all
+525 examined records, and the browser queue already stops for it before planning.
+This is not a reproduced browser end-to-end latency failure. Do not optimize away
+that guard or introduce a waiting-package shortcut based on an unadmitted input.
+Separately reconstruct the recorded successful selection and repeated sibling
+collection to measure the affected path. Saved submission statuses may have
+changed since the original click; report this limitation even when the selected
+task identity matches. Useful-question quality requires a separately agreed,
+bounded live check; no such call is authorized by this offline phase.
+
+The stable child-receipt experiment was removed: a controlled two-stage real-store
+comparison had identical output hashes but no packet-probe or character-work
+reduction. Do not ship it on the strength of its synthetic fixture alone.
+
+The retained historical-admission change passed a controlled cold comparison:
+102.6 to 66.1 seconds local planning, 6,565 to 3,089 packet probes and 60.4% fewer
+detailed record-array characters. Full selected task/context bodies, report and
+planning decisions match exactly. This qualifies that local path only; admitted
+next-task latency and useful-question yield remain open.
+
+## Follow-up delivery — 2026-11-29
+
+The supplied latest collection still took 505.6 seconds/48 attempts for two
+questions. This follow-up implements requirement/decision co-location, a supported
+single-proposal route before full checks, compatible missing-original recovery for
+old candidate blockers without resetting spend, and bounded resolved-group CPU
+reuse across unrelated appended jobs. See
+[work counts and limits](discovery-performance.md#linked-decisions-and-repeated-blocked-groups-2026-11-29)
+and [upgrade behavior](migrations.md#linked-discovery-decisions-sqlite-101--102-conditional-portable-70-2026-11-29).
+
+The supported fixture dispatches five requests (one proposal/four full-union
+checks); cold/warm blocked-prefix preparation counts are 39/13 with identical next
+work. This is not a production speed/yield qualification. Next measure fresh
+user-requested discovery on an updated build, including compatible old blockers and
+unfit linked chains. Publication remains a separate throughput bottleneck; neither
+the 69.5-second pending publication nor larger surviving-draft check inventories
+are fixed by this slice. Do not raise budgets, replay old paid work or run automatic
+paid probes to conceal those limits.
+
 ## Baseline and acceptance
 
 The latest supplied export has seven completed saved-response runs: 859.9 seconds,

@@ -8,6 +8,7 @@ files:
   - web/**/*
   - assets/**/*
   - package.json
+  - build-identification.json
 asar: true
 asarUnpack:
   - "**/*.node"

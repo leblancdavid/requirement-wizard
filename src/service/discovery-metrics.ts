@@ -3,11 +3,13 @@ import type { ContextPack } from "../core/context.js";
 import { contextDiagnostics, type DiscoveryMetrics, type PlanningProgress } from "../core/discovery-diagnostics.js";
 import type { PackingSizeStats } from "../core/packing-sizes.js";
 import { captureRuntimeTimings } from "../runtime/timings.js";
+import { applicationBuildIdentification } from "../runtime/build-identification.js";
+import type { EpicDecisionEvent } from "../core/epic-decision-diagnostics.js";
 
 /** Bounded metadata only. Saved before inference so interruption cannot look like zero calls. */
 export class DiscoveryMeasurement {
   readonly value: DiscoveryMetrics = { format: 1, state: "recording", elapsedMs: 0, planningMs: null,
-    planningDecisions: null, initialContext: null, requests: [] };
+    planningDecisions: null, initialContext: null, requests: [], build: applicationBuildIdentification() };
   private readonly started: number;
   private lastRequestEnd?: number;
   private persistenceMs = 0;
@@ -44,6 +46,13 @@ export class DiscoveryMeasurement {
     for (const key of ["probes", "measuredPackets", "reusedMeasurements", "evictions"] as const) total[key] += stats[key];
     total.peakEntries = Math.max(total.peakEntries, stats.peakEntries);
     total.peakKeyCharacters = Math.max(total.peakKeyCharacters, stats.peakKeyCharacters);
+  }
+  /** No additional persistence or model calls. Explicit overflow is metadata,
+   * never permission to truncate evidence or paid receipts. */
+  epicEvent(event: EpicDecisionEvent) {
+    const trace = this.value.epicDecisionTrace ??= { format: 1, events: [], omittedEvents: 0 };
+    if (trace.events.length < 96) trace.events.push(event);
+    else trace.omittedEvents++;
   }
   private checkpoint() {
     this.value.bookkeepingMs ??= {};

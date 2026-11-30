@@ -37,21 +37,28 @@ function fixture(notes = 0, noteLength = 1000) {
 }
 
 for (const mode of ["success", "cancelled", "stale", "timeout", "research", "model", "malformed"] as const)
-test(`owned change review preserves exact publication, allowance and failure boundaries: ${mode}`, async () => {
+test(`owned change review preserves exact publication, allowance and failure boundaries: ${mode}`, async t => {
   const { store, p, original, task, response, owner } = fixture(), controller = new AbortController(); let requests = 0;
+  if (mode === "timeout") t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const adapter: DiscoveryAdapter = { async analyze(snapshot, options) {
       assert.deepEqual(snapshot, p); assert.deepEqual(options.context.data, task.context.data); assert.equal(options.research, false);
       assert.deepEqual(expandChangeCitationAuthority(options.context.data, options.context.definitionChangeCitationAuthority!), (task.context.data as { evidenceCitationIDs: string[] }).evidenceCitationIDs);
       if (mode === "cancelled") controller.abort();
       if (mode === "stale") store.note(p.id, p.revision, "Concurrent exact decision", "project");
-      if (mode === "timeout") return new Promise(() => {});
+      if (mode === "timeout") {
+        // Expire the request only after it is actually dispatched. A 20 ms
+        // wall-clock grant can instead expire during local preparation under
+        // suite load, correctly spending zero attempts.
+        queueMicrotask(() => t.mock.timers.tick(300000));
+        return new Promise(() => {});
+      }
       if (mode === "research") { try { options.onResearch([{ url: "https://example.com", excerpt: "Unrequested research", retrievedAt: new Date().toISOString(), kind: "fetched-page" }]); } catch { /* A swallowed callback cannot clear the violation. */ } }
       if (mode === "model") { try { options.onTelemetry({ actualModel: { providerID: "other", modelID: "other" }, usage: null, runtimeReportedCost: null }); } catch { /* Sticky profile failure. */ } }
       return mode === "malformed" ? { ...response, taskKey: "0".repeat(64) } : response;
     } };
     const service = new DiscoveryService(store, adapter, { workflow: { owner,
-      beforeJob: () => ({ requests: 1, durationMs: mode === "timeout" ? 20 : 300000 }), beforeRequest: () => { requests++; } } });
+      beforeJob: () => ({ requests: 1, durationMs: 300000 }), beforeRequest: () => { requests++; } } });
     const job = await service.reviewDefinitionChanges(p.id, p.revision, "project", controller.signal);
     assert.equal(requests, 1); assert.equal(job.definitionChangeWork!.attempts, 1);
     assert.equal(job.status, mode === "success" ? "completed" : mode === "timeout" ? "interrupted" : ["research", "model", "malformed"].includes(mode) ? "failed" : mode);
@@ -63,6 +70,22 @@ test(`owned change review preserves exact publication, allowance and failure bou
       assert.equal(store.get(p.id).definitionChangeReviews, undefined);
       assert.equal(!!job.definitionChangeWork!.response, mode === "stale");
     }
+  } finally { store.close(); }
+});
+
+test("an expired change-review grant pauses before dispatch without spending an attempt", async () => {
+  const { store, p, original, owner } = fixture();
+  try {
+    const service = new DiscoveryService(store, { async analyze() { assert.fail("Expired preparation cannot dispatch"); } }, {
+      workflow: { owner, beforeJob: () => ({ requests: 1, durationMs: 0 }),
+        beforeRequest() { assert.fail("Expired preparation cannot reserve an attempt"); } },
+    });
+    const job = await service.reviewDefinitionChanges(p.id, p.revision, "project", new AbortController().signal);
+    assert.equal(job.status, "interrupted");
+    assert.equal(job.definitionChangeWork!.attempts, 0);
+    assert.equal(job.definitionChangeWork!.response, undefined);
+    assert.deepEqual(store.get(p.id).assessments, original.assessments);
+    assert.equal(store.get(p.id).definitionChangeReviews, undefined);
   } finally { store.close(); }
 });
 

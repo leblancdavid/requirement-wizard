@@ -398,7 +398,8 @@ export function ReviewQueue({ project, submissions, jobs = [], epicID, sending, 
         return false;
       };
       return <article className="question-card review-card" key={item.id}>
-        <ItemProcessingNotice submission={latest && (!focusRequirementID || !latest.conflict) && !resolvedAttempts.has(latest.id) ? latest : undefined} error={itemErrors[`review:${r.id}`]} resume={resume} disabled={disabled} />
+        <ItemProcessingNotice submission={latest && (!focusRequirementID || !latest.conflict) && !resolvedAttempts.has(latest.id) ? latest : undefined} error={itemErrors[`review:${r.id}`]} resume={resume}
+          resolve={latest && jobs.some(j => j.id === latest.jobID && j.submissionConflict) && openIssue ? () => openIssue(latest.id) : undefined} disabled={disabled} />
         {latest && !resolvedAttempts.has(latest.id) && <RetainedReviewNotice project={project} submissions={submissions} jobs={jobs} submission={latest} openQuestion={openQuestion} resume={processBlocking ? () => processBlocking(availability.submissionIDs) : resume} disabled={disabled} reviewCurrent={() => {
           if (latest.input.type !== "review") return;
           drafts.current[r.id] ??= reviewDraft(project, r, latest.input.action === "changes-requested" ? "" : latest.input.note);

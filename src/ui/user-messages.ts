@@ -10,6 +10,7 @@ export function issueSummary(detail: string, fallback = "The app couldn’t fini
     "Load failed": "The app couldn’t connect. Check that Reqwizit is still running, then try again.",
     "Invalid local app session. Reload this app's page.": "Your connection to this app has expired. Reload the page to reconnect.",
     "Invalid request fields.": "Some information wasn’t accepted. Check what you entered before trying again.",
+    "Question update targets must cite existing active requirements in the question's own feature.": "The AI returned invalid clarification links. This is an AI output-format error, not a request for another product decision.",
     "Invalid connection request fields.": "The connection settings weren’t accepted. Check your account and AI selection.",
     "This project already has an active discovery job.": "A review is already running for this project. Wait for it to finish, or stop it in Processing & queue.",
     "Reqwizit is shutting down.": "Reqwizit is closing. Reopen the app to continue.",

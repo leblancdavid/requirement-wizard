@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, cp, lstat, readdir } from "node:fs/promises
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { validateDesktopDependencies } from "./desktop-package.mjs";
 
 // Stage independent dependencies: Electron's native SQLite build must never replace
@@ -20,6 +21,8 @@ if (staging !== compiled && (await readdir(staging)).length) {
   if (existing?.name !== pkg.name || existing?.main !== "app/desktop/main.js") throw new Error("Use an empty output directory or an existing managed desktop stage; unfamiliar files were not overwritten.");
 }
 if (staging !== compiled) await cp(resolve(compiled, "app"), resolve(staging, "app"), { recursive: true });
+const { collectBuildIdentification } = await import(pathToFileURL(resolve(compiled, "app/runtime/build-identification.js")).href);
+await writeFile(resolve(staging, "build-identification.json"), JSON.stringify({ ...collectBuildIdentification(cwd), mode: "packaged" }, null, 2) + "\n");
 await writeFile(resolve(staging, "package.json"), JSON.stringify({
   name: pkg.name, version: pkg.version, private: true, type: "module",
   description: "Local-first requirements discovery workspace",

@@ -4,7 +4,7 @@ import type { EpicStages } from "./gap-retrieval.js";
 import { expandedEvidence } from "./gap-retrieval.js";
 import { epicStageContext } from "./epic-stage-context.js";
 import { canonicalJSON } from "./assessment-identity.js";
-import { questionAnswerUnitIDs } from "./epic-linked-evidence.js";
+import { questionAnswerUnitIDs, requirementDecisionUnitIndex } from "./epic-linked-evidence.js";
 import { shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure } from "./working-set.js";
 import { epicCandidateFrontiers } from "./epic-candidate-frontiers.js";
 
@@ -36,9 +36,11 @@ function inventory(contexts: ContextPack[]) {
 }
 function renderer(project: Project, contexts: ContextPack[]) {
   const { first, records, pins } = inventory(contexts), all = [...records.keys()];
-  const pinned = questionAnswerUnitIDs(project, pins);
+  const units = contexts[0]!.manifest.epicReview?.recordGrouping === "decision-support-units-v5"
+    ? requirementDecisionUnitIndex(project) : (ids: Iterable<string>) => questionAnswerUnitIDs(project, ids);
+  const pinned = units(pins);
   const render = (ids: string[]): ContextPack => {
-    const included = new Set(questionAnswerUnitIDs(project, [...pinned, ...ids]));
+    const included = new Set(units([...pinned, ...ids]));
     if ([...included].some(id => !records.has(id))) throw new Error("Discovery verification cannot add unseen original records.");
     const data = { ...first, ...Object.fromEntries(fields.map(field => [field,
       [...records].filter(([id, record]) => included.has(id) && record.field === field).map(([, record]) => record.value)])) };

@@ -195,6 +195,7 @@ function App() {
     closeLogs();
     const submission = data.submissions.find(s => s.id === submissionID);
     navigate("workspace");
+    if (focusSavedConflict([submissionID])) return;
     if (additionalReview(project, data.submissions, data.jobs)?.item.id === submissionID) {
       setIssue(undefined); setReviewNavigation(undefined); setEpicID("all");
       setTab(submission?.input.type === "review" ? "review" : "discover");
@@ -526,10 +527,11 @@ function App() {
     }
   };
 
-  const focusSavedConflict = (ids: string[]) => {
-    const conflict = data?.jobs.find(j => j.submissionConflict && ids.includes(j.submissionConflict.submissionID))?.submissionConflict;
+  const focusSavedConflict = (ids: string[], includeUncited = true) => {
+    const conflict = data?.jobs.find(j => j.submissionConflict && (includeUncited || !j.submissionConflict.clarificationOnly)
+      && ids.includes(j.submissionConflict.submissionID))?.submissionConflict;
     if (!conflict) return false;
-    closeLogs(); setIssue(undefined); navigate("workspace");
+    closeLogs(); setIssue(undefined); navigate("workspace"); setTab("review"); setEpicID("all");
     window.requestAnimationFrame(() => { const card = document.getElementById(`saved-conflict-${conflict.submissionID}`); card?.scrollIntoView({ block: "start" }); card?.focus(); });
     return true;
   };
@@ -546,7 +548,9 @@ function App() {
   const processSavedResponses = () => void act(async () => {
     if (!project || !data) return;
     const ids = processableSavedResponses(project, data.submissions).slice(0, 128).map(s => s.id);
-    if (focusSavedConflict(ids)) return;
+    // This explicit technical action retains bounded clarification/draft repair
+    // for uncited blockers; the ordinary Design/Review action opens the form.
+    if (focusSavedConflict(ids, false)) return;
     if (connectionChanged) throw new Error("Save your connection and model selection in Settings before processing.");
     await api(`projects/${project.id}/process-responses`, savedResponseReviewRequest(project, data.submissions, data.jobs,
       ids));
@@ -561,7 +565,10 @@ function App() {
     if (!project || !data) return null;
     const submission = [...data.submissions].reverse().find((s) => s.input.type === "answer" && s.input.questionID === question.id && !s.conflict && ["queued", "saved", "processing", "needs-attention"].includes(s.status)
       && (s.applied ? question.sourceID === s.appliedSourceID : s.input.questionText === question.text && (s.input.sourceID ?? null) === (question.sourceID ?? null)));
-    if (submission) return <section className="save-notice" key={question.id} aria-label={`Updating clarification: ${question.text}`}><h5>{question.text}</h5><p>Answer saved. Process its follow-up, then review the updated requirement here. Your review note is retained.</p><ItemProcessingNotice submission={submission} error={itemErrors[question.id]} resume={() => processBlocking([submission.id])} disabled={busy || connectionChanged} /><ActionButton className="secondary" disabled={busy || connectionChanged} onClick={() => processBlocking([submission.id])}>Process this clarification</ActionButton></section>;
+    if (submission) {
+      const decision = data.jobs.some(j => j.id === submission.jobID && j.submissionConflict);
+      return <section className="save-notice" key={question.id} aria-label={`Updating clarification: ${question.text}`}><h5>{question.text}</h5><p>Answer saved. Process its follow-up, then review the updated requirement here. Your review note is retained.</p><ItemProcessingNotice submission={submission} error={itemErrors[question.id]} resume={() => processBlocking([submission.id])} resolve={decision ? () => focusSavedConflict([submission.id]) : undefined} disabled={busy || connectionChanged} />{!decision && <ActionButton className="secondary" disabled={busy || connectionChanged} onClick={() => processBlocking([submission.id])}>Process this clarification</ActionButton>}</section>;
+    }
     const source = project.sources.find((s) => s.id === question.sourceID);
     return <QuestionCard key={`${project.id}:review:${question.id}:${question.sourceID ?? "new"}`} inline question={question} area={areaTitle(epics.find((e) => e.id === question.epicID))} expanded={true} onToggle={() => {}} onCancel={() => { drafts.current.delete(question.id); }} help={help} draft={drafts.current.get(question.id)} onDraft={(draft) => drafts.current.set(question.id, draft)} initialText={source?.text} initialKind="answer" number={0} disabled={sending.includes(question.id)} dismissDisabled={true} onSave={(kind, text) => saveAnswer(question, kind, text)} notice={<ItemProcessingNotice error={itemErrors[question.id]} />} />;
   };
@@ -623,7 +630,7 @@ function App() {
     await load().catch((cause: Error) => setError(cause.message));
     return result;
   }
-  async function saveSavedResponseDecision(input: { requestID: string; jobID: string; conflictKey: string; choice: SavedResponseChoice }) {
+  async function saveSavedResponseDecision(input: { requestID: string; jobID: string; conflictKey: string; choice: SavedResponseChoice; requirementIDs: string[] }) {
     if (!project) throw new Error("Refresh before saving your decision.");
     if (connectionChanged) throw new Error("Save your connection and model selection before continuing review.");
     setPending(true); setActionLabel("Saving your decision and continuing review…");
@@ -637,6 +644,9 @@ function App() {
   }
   const renderInputConflict = (ids: string[], onBegin?: () => void) => {
     if (!project || !data) return null;
+    const decision = data.jobs.find(j => j.submissionConflict && ids.includes(j.submissionConflict.submissionID))?.submissionConflict;
+    if (decision) return <section className="save-notice" aria-label="Saved answer decision needed"><h4>A saved answer needs your decision</h4>
+      <p>{decision.reason}</p><button className="primary" disabled={busy || connectionChanged} onClick={() => { onBegin?.(); focusSavedConflict([decision.submissionID]); }}>Make a decision</button></section>;
     const job = sharedConflictJob(data.jobs, ids);
     return job?.answerGroupClarification ? <SharedAnswerClarification key={job.answerGroupClarification.jobID} project={project} conflict={job.answerGroupClarification}
       disabled={busy || connectionChanged} working={data.submissions.some(s => job.context?.submissionIDs?.includes(s.id) && s.status === "processing")} save={async (jobID, text) => { onBegin?.(); return saveConflictDecision(jobID, text); }} resume={async () => { onBegin?.(); await continueConflictReview(); }} /> : null;
@@ -646,6 +656,9 @@ function App() {
   const issueQuestion = issueSubmission?.input.type === "answer" ? project?.questions.find((q) => issueSubmission.input.type === "answer" && q.id === issueSubmission.input.questionID) : undefined;
   const issueWorkJob = data?.jobs.find(j => j.id === issueSubmission?.jobID);
   const issueConflict = issueWorkJob?.answerGroupClarification;
+  const savedDecisionConflicts = new Map(data?.jobs.filter(j => j.submissionConflict).map(j => [j.id, j.submissionConflict!] as const));
+  const savedDecisionItems = data?.submissions.filter(item => !!item.jobID && savedDecisionConflicts.has(item.jobID)
+    || !!item.resolutions?.length && ["saved", "processing", "needs-attention"].includes(item.status)) ?? [];
   const issueHistory = data?.submissions.filter((s) => issueRequirementID ? s.input.type === "review" && s.input.requirementID === issueRequirementID : issueQuestion ? s.input.type === "answer" && s.input.questionID === issueQuestion.id : s.id === issueSubmission?.id) ?? [];
   const resolvedAttempts = useMemo(() => project && data ? resolvedReviewAttempts(project, data.submissions) : new Map(), [project, data?.submissions]);
   const reviewPermission = project && data ? additionalReview(project, data.submissions, data.jobs) : undefined;
@@ -768,10 +781,12 @@ function App() {
           }, "Exploring this scope again…")} />}
       </ProjectProgress>}
       {!showSettings && !creating && project && data && tab !== "review" && <SharedConflictNotice conflicts={currentSharedConflicts(project, data.jobs, data.submissions)} open={openIssue} />}
-      {!showSettings && !creating && project && data && data.submissions.filter(item => data.jobs.some(j => j.id === item.jobID && j.submissionConflict)
-        || !!item.resolutions?.length && ["saved", "processing", "needs-attention"].includes(item.status)).map(item => <SavedResponseConflictCard key={`${project.id}:${item.id}`}
-          item={item} conflict={data.jobs.find(j => j.id === item.jobID)?.submissionConflict} disabled={busy || connectionChanged}
-          working={item.status === "processing"} save={saveSavedResponseDecision} resume={() => processBlocking([item.id])} />)}
+      {!showSettings && !creating && project && data && !!savedDecisionItems.length && (tab === "discover" || tab === "review") && <section aria-label="Decisions to resolve">
+      {!!savedDecisionConflicts.size && <><h2>Decisions to resolve</h2><p>Choose the intended rule below. Continue review alone cannot settle conflicting rules.</p></>}
+      {savedDecisionItems.map(item => <SavedResponseConflictCard key={`${project.id}:${item.id}`}
+          item={item} conflict={item.jobID ? savedDecisionConflicts.get(item.jobID) : undefined} disabled={busy || connectionChanged}
+          working={item.status === "processing"} save={saveSavedResponseDecision} resume={() => processBlocking([item.id])} help={help} />)}
+      </section>}
       {pending && <ActivityFeedback label="Working on your project…" />}
       {showSettings && <nav className="page-navigation" aria-label="Page navigation"><button className="quiet" onClick={backToWorkspace}>← Back to workspace</button></nav>}
       {error && <div className="error"><DiagnosticNotice detail={error} next="Check the current screen before trying again. More information is available in Technical details." alert /><button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
@@ -863,7 +878,13 @@ function App() {
                 const submission = latestSubmission(question.id);
                 const response = submission?.input.type === "answer" ? submission.input.answer : undefined;
                 const source = project.sources.find((item) => item.id === question.sourceID);
-                return <QuestionCard key={`${project.id}:${question.id}:${submission?.id ?? question.sourceID ?? "new"}`} question={question} area={areaTitle(epics.find((epic) => epic.id === question.epicID))} purpose={epics.find((epic) => epic.id === question.epicID)?.purpose} expanded={activeQuestionID === question.id} onToggle={() => setExpandedQuestion(activeQuestionID === question.id ? null : question.id)} onCancel={() => { drafts.current.delete(question.id); setExpandedQuestion(null); }} help={help} draft={drafts.current.get(question.id)} onDraft={(draft) => drafts.current.set(question.id, draft)} initialText={response?.text ?? source?.text} initialKind={response?.kind ?? (source && ["answer", "delegation", "deferral"].includes(source.kind) ? source.kind as Draft["kind"] : undefined)} number={index + 1} disabled={sending.includes(question.id)} dismissDisabled={busy || connectionChanged} onDismiss={question.status === "pending" && !question.sourceID && !protectedQuestionIDs.has(question.id) ? () => act(() => dismissQuestions([question.id])) : undefined} status={sending.includes(question.id) ? "Saving…" : responseStatus(question.id)} onSave={(kind, text) => saveAnswer(question, kind, text)} notice={<><ItemProcessingNotice error={itemErrors[question.id]} submission={[...data.submissions].reverse().find((s) => s.input.type === "answer" && s.input.questionID === question.id)} resume={() => void act(explore)} disabled={busy || connectionChanged} /><ReviewUpdateNotice project={project} recordType="question" recordID={question.id} /></>} />;
+                const followup = [...data.submissions].reverse().find(s => s.input.type === "answer" && s.input.questionID === question.id);
+                const decision = followup && data.jobs.some(j => j.id === followup.jobID && j.submissionConflict);
+                const notice = <><ItemProcessingNotice error={itemErrors[question.id]} submission={followup}
+                  resume={followup ? () => processBlocking([followup.id]) : undefined}
+                  resolve={decision ? () => focusSavedConflict([followup!.id]) : undefined} disabled={busy || connectionChanged} />
+                  <ReviewUpdateNotice project={project} recordType="question" recordID={question.id} /></>;
+                return <QuestionCard key={`${project.id}:${question.id}:${submission?.id ?? question.sourceID ?? "new"}`} question={question} area={areaTitle(epics.find((epic) => epic.id === question.epicID))} purpose={epics.find((epic) => epic.id === question.epicID)?.purpose} expanded={activeQuestionID === question.id} onToggle={() => setExpandedQuestion(activeQuestionID === question.id ? null : question.id)} onCancel={() => { drafts.current.delete(question.id); setExpandedQuestion(null); }} help={help} draft={drafts.current.get(question.id)} onDraft={(draft) => drafts.current.set(question.id, draft)} initialText={response?.text ?? source?.text} initialKind={response?.kind ?? (source && ["answer", "delegation", "deferral"].includes(source.kind) ? source.kind as Draft["kind"] : undefined)} number={index + 1} disabled={sending.includes(question.id)} dismissDisabled={busy || connectionChanged} onDismiss={question.status === "pending" && !question.sourceID && !protectedQuestionIDs.has(question.id) ? () => act(() => dismissQuestions([question.id])) : undefined} status={sending.includes(question.id) ? "Saving…" : responseStatus(question.id)} onSave={(kind, text) => saveAnswer(question, kind, text)} notice={notice} />;
               })}
                {questionPaging.pages > 1 && <Pagination paging={questionPaging} label="Design bottom" onNavigate={() => setExpandedQuestion(null)} />}
                <ItemProcessingNotice error={itemErrors.note} />

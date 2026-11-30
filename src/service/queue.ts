@@ -4,6 +4,7 @@ import { safeMessage } from "../runtime/contract.js";
 import { DiscoveryService } from "./discovery.js";
 import { planContext, planExactTaskContext } from "../core/working-set.js";
 import { canStageSubmission, planSubmissionStages, submissionMaterials, submissionDraftRepair } from "../core/submission-stages.js";
+import { savedResponseNeedsScopeDecision, savedResponseNeedsGuidance } from "../core/submission-resolution.js";
 import { eligibleGroupAnswer } from "../core/answer-group.js";
 import { answerIntegrationReasons, type AnswerIntegrationDiagnostic, type AnswerIntegrationCost, type AnswerCohortSearch } from "../core/answer-integration-diagnostics.js";
 import { selectAnswerCohort } from "../core/answer-cohorts.js";
@@ -458,8 +459,11 @@ export class DiscoveryQueue {
   }
 
   private async prepareSubmissionClarification(id: string, source: Job, signal: AbortSignal, report: (message: string) => void, automatic = false) {
-    if (this.service.store.submissionConflictView(this.service.store.get(id), source)) {
-      report("This saved answer needs your decision. Use the conflict card to compare the original records and save the rule to follow; no clarification request was started.");
+    const project = this.service.store.get(id);
+    const conflict = this.service.store.submissionConflictView(project, source);
+    const item = conflict && this.service.store.submissions(id).find(s => s.id === conflict.submissionID);
+    if (conflict && (!conflict.clarificationOnly || item && savedResponseNeedsGuidance(project, item, source, conflict))) {
+      report("This saved answer needs your decision. Use Show decision choices in Design or Specification for one focused question and a preview; no automatic clarification request was started.");
       return;
     }
     if (this.coordinator || source.submissionWork?.draftRepair || !submissionQuestionBlock(source)) return;
@@ -484,7 +488,8 @@ export class DiscoveryQueue {
         : job.diagnostic ?? "Question preparation stopped. Continue the saved clarification explicitly; no earlier response was repeated.");
       if (job.status === "completed" && job.result?.questions.length === 0) {
         const current = this.service.store.get(id);
-        return !!submissionDraftRepair(submissionMaterials(current, item, source.submissionWork!.task), source.submissionWork!, this.service.store.jobs(id));
+        return !!submissionDraftRepair(submissionMaterials(current, item, source.submissionWork!.task, undefined, source.submissionWork!.supportPolicy),
+          source.submissionWork!, this.service.store.jobs(id));
       }
     } catch (error) {
       if (signal.aborted) throw error;
@@ -945,6 +950,22 @@ export class DiscoveryQueue {
         let clarificationJobs: Job[] | undefined;
         const saved = applied.filter((item) => {
           if (item.overlapFollowup?.state === "pending") return true;
+          if (item.resolutions?.length && item.jobID) {
+            const source = this.service.store.getJob(item.jobID);
+            const conflict = this.service.store.submissionConflictView(current, source);
+            const scopeDecision = savedResponseNeedsScopeDecision(current, item, source, conflict);
+            const guidance = savedResponseNeedsGuidance(current, item, source, conflict);
+            // Preserve compatible paid no-question repair receipts. A new guide
+            // is advisory only and can never stand in for that verification.
+            const paidRepair = guidance && !scopeDecision && source.submissionWork && (source.submissionWork.draftRepair
+              || submissionDraftRepair(submissionMaterials(current, item, source.submissionWork.task, undefined, source.submissionWork.supportPolicy),
+                source.submissionWork, this.service.store.submissionRecoveryJobs(id, item.id)));
+            if (scopeDecision || guidance && !paidRepair) {
+              item.status = "needs-attention"; this.service.store.saveSubmission(item);
+              report("Your decision is saved. Use Make a decision in Design or Specification, then Show decision choices for the remaining behavior. No review or question-generation request was repeated.");
+              return false;
+            }
+          }
           if (submissionClarificationQuestions(current, clarificationJobs ??= this.service.store.jobs(id).filter((j) => j.context?.readinessQuestions?.format === 3), item.id).some(({ questions }) =>
             questions.some((q) => ["pending", "deferred", "delegated"].includes(q.status)))) {
             item.status = "needs-attention"; this.service.store.saveSubmission(item);

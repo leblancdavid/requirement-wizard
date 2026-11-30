@@ -2,6 +2,102 @@
 
 ## Efficiency design checklist
 
+The 2026-11-30 planning correction checks necessary input/plan-key equalities
+before rendering historical partitions. A bounded 32-entry invocation-local
+mandatory-original subset index can reject completed equivalence, never grant
+it. Historical reads are not needed for this exclusion. Complete ordinary
+record-equivalence validation, equal/unknown schedule admission and every paid
+check remain unchanged. Existing cache pools are unchanged. An experimental
+extension of stable root receipts to children was removed after it failed to
+reduce work on the real-store comparison. There is no startup backfill, schema
+change or additional model call. See the
+[real-workload measurements](discovery-performance.md#real-workload-qualification-exact-admission-and-partial-roots-2026-11-30).
+
+Guided saved-conflict help (2026-11-30) is one explicitly requested advisory
+help job, not another discovery/read/check schedule. Its evidence comes from
+the exact affected rules, complete direct source support, enclosing questions
+and original/current human choice within a 96,000-character evidence budget.
+Oversized originals fail closed before inference. Examples are generated once
+with the alternatives and compared locally. Completed help is reused by exact
+conflict/revision identity. No model work runs on load, selection or comparison.
+Rejected saved decisions use the direct card instead of automatically preparing
+whole-project clarification; compatible previously paid repair work is retained.
+
+Current guide refresh/reuse uses SQLite expression/partial indexes; old guide
+payloads are not deserialized on routine workspace refresh. An indexed future
+format fence handles routine startup, with full shape validation at upgrade or
+on explicit reading. A 1,000-old-guide fixture returns only its one current
+guide; a 1,000-unrelated-source fixture adds zero model-visible evidence bytes.
+Current source/conflict authentication remains project-size-dependent, normal
+question-help history retains its previous behavior, and index construction
+costs one transactional upgrade scan. No live time/token savings are claimed.
+
+Saved decision target support (2026-11-30) adds at most eight explicit target IDs
+to a newly confirmed decision task, reusing the existing bounded support,
+proposal and verification planners. Retained jobs are not rescanned/repacked
+under that policy. Decision authentication traverses current sources once,
+retaining only the at-most-64 referenced decision sources instead of scanning
+the source inventory per historical decision. No archive/revision traversal or
+new startup/model work is introduced. Full target support remains subject to
+existing packet limits; oversized support is not silently truncated. In the
+actual read-only diagnostic case the joint first packet was 18 records and
+42,974 characters, versus the failed run's initial seven-record packet; this
+spends more context up front to avoid missing joint evidence, not a claim of
+verified live token/time savings.
+
+Staged question-target authoring (2026-11-30) builds one available-ID set and
+groups only current packet/retained question references by feature. JSON schema
+intersects one common question body with small feature/target branches rather
+than copying the whole body per feature. A deterministic 1,000-extra-omitted-rule
+fixture adds no schema bytes, and the shared question body appears once. Local
+project scanning remains size-dependent; this is not a constant-CPU claim.
+Explicit protocol correction uses the original request ceiling and reuses paid
+lookups, with no startup work, evidence copies or automatic model retry.
+
+Narrow saved-decision recovery (2026-11-30) uses exact requirement IDs already in
+the retained inventory and blocker, never a model call to infer a related rule.
+Only submissions with saved decisions inspect their owning job for the early
+scope stop; authenticated snapshot/receipt checks remain unchanged. Three repeated
+unchanged retries are tested to create no jobs and make no adapter calls. The
+prior paid no-question result remains available but cannot establish human scope.
+Original support-policy reconstruction avoids a false local replay failure;
+no evidence/attempt reset, startup backfill or increased request limit is added.
+
+Saved-answer decision navigation (2026-11-30) reuses the reached ledger's exact
+inventory and a requirement-ID set rather than searching the entire activity
+archive or making an AI call to infer affected records. Optional other-rule
+selection uses existing snapshot authentication; current/original requirement
+maps avoid a per-candidate whole-project lookup. UI search/pagination renders
+25 candidates at a time (a 1,000-candidate rendering regression asserts that bound).
+Computed candidate data and snapshot validation still scale with the retained
+inventory/project; pagination is not a constant-memory backend claim. There is
+no startup migration scan, evidence duplication in storage or automatic retry.
+
+The diagnostic follow-up adds fixed-code/numeric check events to existing metric
+checkpoints, not additional model calls or per-event database writes. A job-local
+linked-decision index serves structural gap counts; no source text or record IDs
+are retained in the export. The 96-event bound explicitly reports overflow.
+Application identification is cached per process (one stamped manifest in desktop,
+bounded local Git/source reads in source mode). Unsupported diagnostic formats use
+a partial SQLite index at startup; no history replay or metadata backfill is
+introduced. See [semantics and bounds](discovery-performance.md#build-identification-and-check-local-diagnostic-trail-2026-11-29).
+
+The 2026-11-29 discovery slice adds versioned direct requirement/decision units,
+not whole-graph pinning: linked questions/current answers accompany requirements
+in fresh proposal and verification packets, while all other originals remain
+mandatory. Compatible old candidate blockers use authenticated one-step
+supplementation, not a replacement schedule or new attempt allowance.
+
+Resolved non-pending scheduling groups now reuse metadata in the existing bounded
+CPU pool across unrelated appended jobs. Keys retain exact project/submission
+inputs, relevant paid jobs and recursively referenced sources. An invocation-local
+first-target index avoids hashing the entire archive once per group. No full
+contexts or new model authority are stored in these receipts; root generation 12
+invalidates older eligibility computations. Cache eviction, new evidence and
+relevant job changes cause local recomputation. Initial project/job decoding and
+large immutable input hashing remain size-dependent. See
+[measurements and remaining limits](discovery-performance.md#linked-decisions-and-repeated-blocked-groups-2026-11-29).
+
 Large portable publication now stages selected paid jobs before historical reads,
 streams distinct delta objects and execution JSON through existing bounded
 artifacts, and preserves exact format selection with transient metadata-only

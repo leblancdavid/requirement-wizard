@@ -1,4 +1,4 @@
-import { StaleRevisionError, type Job, type Project, type Submission } from "../core/model.js";
+import { StaleRevisionError, questionUpdateTargetsErrorMessage, type Job, type Project, type Submission } from "../core/model.js";
 import type { ContextTask } from "../core/working-set.js";
 import type { ContextBudgetError } from "../core/context.js";
 import { acceptSubmissionStage, planSubmissionStages, recoverSubmissionPermissions, recoverSubmissionCheckScope, recoverSubmissionLegacyStyle, replaySubmissionStages, submissionDraftRepair, submissionMaterials, submissionStageContext, submissionStep, submissionTotalSteps, submissionRequestLimit, submissionReconciliation, submissionPublicationDraft } from "../core/submission-stages.js";
@@ -38,9 +38,9 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
     const original = local("preparation", () => submissionMaterials(store.get(project.id, previous.expectedRevision), item, previous.submissionWork!.task, undefined, previous.submissionWork!.supportPolicy));
     local("replay", () => replaySubmissionStages(original, previous.submissionWork!));
     m = local("preparation", () => submissionMaterials(project, item, { ...previous.submissionWork!.task,
-      recordIDs: [...new Set([...previous.submissionWork!.task.recordIDs, resolution.sourceID])] }, undefined, "target-originals-v1"));
+      recordIDs: [...new Set([...previous.submissionWork!.task.recordIDs, resolution.sourceID, ...resolution.requirementIDs])] }, undefined, "target-originals-v1"));
     w = { ...local("preparation", () => freshPlan(m)), humanResolution: { format: 1,
-      resolutionID: resolution.id, sourceJobID: previous.id, sourceID: resolution.sourceID } };
+      resolutionID: resolution.id, sourceJobID: previous.id, sourceID: resolution.sourceID, taskPolicy: "decision-target-support-v1" } };
     options.onProgress?.("Your explicit conflict decision is saved. Checking a new draft against that decision; original answers, rejected drafts, completed calls and spent attempts remain in their original jobs. No partial change is approved.");
   }
   if (previous && !w.receipts.length && !w.supportPolicy && submissionOriginalSupportGap(m).length) {
@@ -143,6 +143,8 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
     }
     const context = local("context", () => done ? submissionStageContext(m, { ...w, receipts: w.receipts.slice(0, -1) }, draft) : submissionStageContext(m, w, draft, !!options.measurement));
     if (lookupCorrection) context.submissionLookupCorrection = lookupCorrection;
+    if (previous?.diagnostic === questionUpdateTargetsErrorMessage && context.manifest.submissionStage?.phase === "read")
+      context.submissionQuestionTargetCorrection = true;
     context.manifest.reviewSourceIDs = item.input.type === "review" ? [item.appliedSourceID!] : [];
     context.manifest.scopedAnswerSourceIDs = item.answerScope ? [item.appliedSourceID!] : [];
     context.manifest.reviewChangeSourceIDs = item.input.type === "review" && item.input.action !== "changes-requested" && item.input.note.trim() ? [item.appliedSourceID!] : [];

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { ProjectStore } from "../storage/store.js";
@@ -19,6 +20,192 @@ import { definitionRequestLimit } from "../core/definition-budget.js";
 import { answerGroupProgress, answerGroupPageCounts, type AnswerGroupProgressInput } from "../core/answer-group.js";
 import { timeRuntimePhase } from "../runtime/timings.js";
 import { databaseSchemaVersion } from "../storage/schema-version.js";
+import { buildIdentificationSchema } from "../core/build-identification.js";
+import { applicationBuildIdentification, collectBuildIdentification, packagedBuildIdentification } from "../runtime/build-identification.js";
+import { epicDiagnosticEvidence, epicVerdictRemovals, epicDecisionEventSchema, type EpicDecisionEvent } from "../core/epic-decision-diagnostics.js";
+import { projectSchema } from "../core/model.js";
+import { expandedEvidence } from "../core/gap-retrieval.js";
+
+test("build fingerprints distinguish dirty source inputs; packaged identifiers never borrow the current checkout or export paths", () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "build-identification-"));
+  try {
+    mkdirSync(join(directory, "src"));
+    writeFileSync(join(directory, "package.json"), '{"version":"0.1.0"}');
+    writeFileSync(join(directory, "src/app.ts"), "export const value = 1;\n");
+    const git = (...args: string[]) => execFileSync("git", ["-C", directory, ...args], { stdio: "ignore" });
+    git("init"); git("add", "."); git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Curated fixture");
+    const clean = collectBuildIdentification(directory);
+    assert.equal(clean.status, "identified"); assert.equal(clean.dirty, false);
+    assert.deepEqual(collectBuildIdentification(directory), clean);
+    writeFileSync(join(directory, "src/app.ts"), "export const value = 2;\n");
+    const dirty = collectBuildIdentification(directory);
+    assert.equal(dirty.commit, clean.commit); assert.equal(dirty.dirty, true);
+    assert.notEqual(dirty.fingerprint, clean.fingerprint);
+    writeFileSync(join(directory, "src/new.ts"), "export const newCode = true;\n");
+    assert.notEqual(collectBuildIdentification(directory).fingerprint, dirty.fingerprint, "Untracked runtime inputs are included");
+    const file = join(directory, "build-identification.json");
+    writeFileSync(file, JSON.stringify({ ...dirty, mode: "packaged" }));
+    assert.deepEqual(packagedBuildIdentification(file), { ...dirty, mode: "packaged" });
+    writeFileSync(file, JSON.stringify({ ...dirty, format: 99 }));
+    const original = readFileSync(file, "utf8");
+    assert.equal(packagedBuildIdentification(file).status, "unavailable");
+    assert.equal(readFileSync(file, "utf8"), original);
+    assert.equal(packagedBuildIdentification(join(directory, "missing")).fingerprint, null);
+    for (const extra of [{ path: "PRIVATE" }, { commit: "PRIVATE" }, { fingerprint: "PRIVATE" }, { version: "PRIVATE" }])
+      assert.equal(buildIdentificationSchema.safeParse({ ...dirty, ...extra }).success, false);
+    const first = applicationBuildIdentification(), second = applicationBuildIdentification();
+    first.fingerprint = null;
+    assert.deepEqual(applicationBuildIdentification(), second, "Callers cannot mutate the process-cached identifier");
+    assert.ok(!JSON.stringify({ clean, dirty }).includes(directory));
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("epic diagnostic events are bounded, numeric, honest about missing verifier reasons, and add no persistence", () => {
+  let saves = 0; const measurement = new DiscoveryMeasurement(() => { saves++; });
+  const evidence = { scope: "direct-requirement-and-question-answer-links" as const, status: "measured" as const,
+    includedRecords: 2, omittedRecords: 3, characters: 50, budget: 96000,
+    missingLinkedRecords: 2, missingQuestions: 1, missingAnswers: 1, outsideOriginalUnion: 0 };
+  const before = { ...empty(), questions: Array.from({ length: 3 }, (_, i) => ({ text: `PRIVATE draft ${i}`,
+    whyItMatters: "PRIVATE rationale", options: [{ label: "A", consequence: "A" }, { label: "B", consequence: "B" }] })) };
+  const removals = epicVerdictRemovals(before, { guardrailVerdict: { keepQuestions: [0, 2], keepRequirements: [] } });
+  assert.deepEqual(removals.removedQuestionIndexes, [1]);
+  assert.equal(removals.rejectionReason, "not-reported-by-verifier");
+  const event: EpicDecisionEvent = { phase: "validate", batch: 2, receipt: 3, request: 4, reused: false,
+    outcome: "removed", questionsBefore: 3, questionsAfter: 2, requirementsBefore: 0, requirementsAfter: 0,
+    ...removals, evidence };
+  const writes = saves;
+  for (let n = 0; n < 100; n++) measurement.epicEvent(event);
+  assert.equal(saves, writes); assert.equal(measurement.value.epicDecisionTrace!.events.length, 96);
+  assert.equal(measurement.value.epicDecisionTrace!.omittedEvents, 4);
+  assert.ok(discoveryMetricsSchema.safeParse(measurement.value).success);
+  for (const extra of [{ reason: "PRIVATE" }, { recordIDs: ["PRIVATE"] }, { outcome: "PRIVATE" }, { request: -1 }])
+    assert.equal(epicDecisionEventSchema.safeParse({ ...event, ...extra }).success, false);
+  assert.ok(!JSON.stringify(measurement.value.epicDecisionTrace).includes("PRIVATE"));
+});
+
+test("linked diagnostic gaps are structural counts, not invented reasons or records read", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const p = projectSchema.parse({ ...create(store),
+      questions: [{ id: "PRIVATE-question", epicID: "project", text: "PRIVATE question?", whyItMatters: "PRIVATE",
+        status: "answered", sourceID: "PRIVATE-answer",
+        options: [{ label: "A", consequence: "A" }, { label: "B", consequence: "B" }] }],
+      sources: [{ id: "PRIVATE-answer", kind: "answer", epicID: "project", questionID: "PRIVATE-question", text: "PRIVATE answer" }],
+      requirements: [{ id: "PRIVATE-target", epicID: "project", statement: "PRIVATE requirement", rationale: "PRIVATE",
+        acceptance: ["PRIVATE"], status: "proposed", sourceIDs: ["PRIVATE-answer"] }] });
+    const measure = epicDiagnosticEvidence(p);
+    const context = { data: {}, manifest: { revision: p.revision, focusEpicID: "project", characters: 200,
+      budget: 96000, includedIDs: ["PRIVATE-target"], omittedIDs: ["PRIVATE-question", "PRIVATE-answer"] } };
+    const gap = measure(context);
+    assert.equal(gap.missingLinkedRecords, 2); assert.equal(gap.missingQuestions, 1); assert.equal(gap.missingAnswers, 1);
+    assert.equal(gap.outsideOriginalUnion, 0);
+    assert.equal(measure({ ...context, manifest: { ...context.manifest, omittedIDs: [] } }).outsideOriginalUnion, 2);
+    assert.equal(measure({ ...context, manifest: { ...context.manifest,
+      includedIDs: ["PRIVATE-target", "PRIVATE-question", "PRIVATE-answer"], omittedIDs: [] } }).missingLinkedRecords, 0);
+    assert.ok(!JSON.stringify(gap).includes("PRIVATE"));
+  } finally { store.close(); }
+});
+
+for (const outcome of ["removed", "blocked"] as const) test(`discovery exports the recording build and ${outcome} trail without private drafts or additional calls`, async () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    let p = create(store);
+    p = store.organize(p.id, p.revision, [{ type: "upsert", epicID: "orders", title: "PRIVATE area", purpose: "PRIVATE", dependencies: [] }]);
+    for (let n = 0; n < 14; n++) p = store.note(p.id, p.revision, `PRIVATE original ${n} ${randomBytes(5000).toString("hex")}`, "project");
+    const seed = store.beginJob(p.id, p.revision).job; store.claimJob(seed.id, Date.now() + 60000);
+    store.finishJob(seed.id, { ...empty(), requirements: [{ epicID: "orders", statement: "PRIVATE order behavior",
+      rationale: "PRIVATE", acceptance: ["PRIVATE observable outcome"], sourceIDs: p.sources.map(s => s.id) }] });
+    p = store.get(p.id); let calls = 0;
+    const done = await new DiscoveryService(store, { async analyze(_p, { context }) {
+      calls++;
+      const stage = expandedEvidence(context.data).stagedGuardrailReview as { phase: string };
+      if (outcome === "blocked") return { reviewBlocked: { reason: "PRIVATE missing original evidence comparison" } };
+      if (stage.phase === "discover") return { ...empty(), questions: [{ epicID: "orders", text: "PRIVATE recovery choice?",
+        whyItMatters: "PRIVATE", evidenceIDs: [p.requirements[0]!.id],
+        options: [{ label: "Keep", consequence: "Retain" }, { label: "Discard", consequence: "Remove" }] }] };
+      return { guardrailVerdict: { keepQuestions: [], keepRequirements: [] } };
+    } }).analyze(p.id, p.revision, { gapMode: "epic", focusEpicID: "orders", candidateFirst: true, research: false });
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(calls, outcome === "removed" ? 2 : 1, "Instrumentation must not request an explanation or repeat a check");
+    const trace = done.discoveryMetrics!.epicDecisionTrace!;
+    assert.equal(trace.events[0]!.outcome, outcome === "removed" ? "removed" : "evidence-blocked");
+    assert.equal(trace.events[0]!.request, outcome === "removed" ? 2 : 1);
+    assert.equal(trace.events[0]!.phase, outcome === "removed" ? "validate" : "discover");
+    assert.deepEqual(trace.events[0]!.removedQuestionIndexes, outcome === "removed" ? [0] : []);
+    assert.equal(trace.events[0]!.rejectionReason, outcome === "removed" ? "not-reported-by-verifier" : null);
+    if (outcome === "removed") assert.equal(trace.events.at(-1)!.outcome, "empty-screen");
+    assert.equal(store.get(p.id).questions.length, 0);
+    const exporter = { ...applicationBuildIdentification(), fingerprint: "f".repeat(64) };
+    const report = store.discoveryDiagnostics(p.id, [done.id, seed.id], exporter);
+    assert.deepEqual(report.exportedBy, exporter);
+    assert.deepEqual(report.runs[0]!.measurements!.build, done.discoveryMetrics!.build);
+    assert.equal(report.runs[1]!.measurements, null, "Do not assign today's build or trace to historical work");
+    const wire = JSON.stringify(report);
+    for (const privateValue of ["PRIVATE", p.id, done.id, p.requirements[0]!.id]) assert.ok(!wire.includes(privateValue), privateValue);
+    const portable = JSON.stringify(continuationState(p, store.jobs(p.id), [], r => store.get(p.id, r)));
+    assert.ok(!portable.includes("epicDecisionTrace")); assert.ok(!portable.includes('"fingerprint"'));
+  } finally { store.close(); }
+});
+
+test("102 to 103 diagnostics upgrade preserves original jobs, rolls back future trace formats, and retries without backfilling old builds", () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "decision-trace-upgrade-")), file = join(directory, "state.sqlite");
+  let store = new ProjectStore(file);
+  try {
+    const p = create(store), legacy = store.beginJob(p.id, p.revision).job;
+    store.failJob(legacy.id, "interrupted", "PRIVATE older evidence");
+    const job = store.beginJob(p.id, p.revision).job;
+    const measurement = new DiscoveryMeasurement(value => store.saveDiscoveryMetrics(job.id, value));
+    measurement.value.epicDecisionTrace = { format: 1, events: [], omittedEvents: 0 };
+    measurement.finish(); store.failJob(job.id, "interrupted", "PRIVATE newer evidence");
+    const saved = [store.getJob(legacy.id), store.getJob(job.id)]; store.close();
+    const db = new Database(file);
+    const original = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(job.id) as { payload: string }).payload;
+    const future = JSON.parse(original); future.discoveryMetrics.epicDecisionTrace.format = 99;
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), job.id);
+    db.exec("DELETE FROM migration_history WHERE version>=103; PRAGMA user_version=102;"); db.close();
+    assert.throws(() => new ProjectStore(file));
+    const repair = new Database(file);
+    assert.equal(repair.pragma("user_version", { simple: true }), 102);
+    assert.equal((repair.prepare("SELECT payload FROM jobs WHERE id=?").get(job.id) as { payload: string }).payload, JSON.stringify(future));
+    repair.prepare("UPDATE jobs SET payload=? WHERE id=?").run(original, job.id); repair.close();
+    for (let n = 0; n < 2; n++) {
+      store = new ProjectStore(file);
+      assert.deepEqual([store.getJob(legacy.id), store.getJob(job.id)], saved);
+      assert.equal(store.discoveryDiagnostics(p.id, [legacy.id]).runs[0]!.measurements, null);
+      store.close();
+    }
+  } finally { try { store.close(); } catch { /* Already closed for upgrade. */ } rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("diagnostic version admission uses an empty partial index with thousands of ordinary historical jobs", () => {
+  const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "diagnostic-version-index-")), file = join(directory, "state.sqlite");
+  const store = new ProjectStore(file);
+  try {
+    const p = create(store), job = store.beginJob(p.id, p.revision).job; store.failJob(job.id, "interrupted", "PRIVATE old work");
+    const db = new Database(file);
+    try {
+      const original = store.getJob(job.id), insert = db.prepare("INSERT INTO jobs(id, project_id, payload) VALUES (?, ?, ?)");
+      db.transaction(() => {
+        for (let n = 0; n < 2000; n++) {
+          const id = randomUUID();
+          insert.run(id, p.id, JSON.stringify({ ...original, id }));
+        }
+      })();
+      const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE name='jobs_unsupported_discovery_diagnostics'").get() as { sql: string }).sql;
+      const predicate = sql.slice(sql.indexOf(" WHERE ") + 7);
+      const query = `SELECT 1 FROM jobs INDEXED BY jobs_unsupported_discovery_diagnostics WHERE ${predicate} LIMIT 1`;
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${query}`).all() as { detail: string }[];
+      assert.ok(plan.some(row => row.detail.includes("USING INDEX jobs_unsupported_discovery_diagnostics")));
+      assert.equal(db.prepare(query).get(), undefined);
+      db.prepare("UPDATE jobs SET payload=json_set(payload, '$.discoveryMetrics.build', json(?)) WHERE id=?")
+        .run('{"format":99}', job.id);
+      assert.ok(db.prepare(query).get(), "The derived index detects a future envelope without reading the ordinary archive");
+    } finally { db.close(); }
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("processing diagnostics preserve old jobs and new numeric fields across interrupted 97 to 98 upgrade and repeated reopen", async () => {
   const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
@@ -317,7 +504,7 @@ test("diagnostics export retains clarification/inspection/comparison receipt pos
   try {
     const response = await fetch(`${app.origin}/api/projects/${p.id}/discovery-diagnostics`, { method: "POST",
       headers: { "Content-Type": "application/json", "X-Reqwizit-Token": app.token, Origin: app.origin }, body: JSON.stringify({ jobIDs: [job.id] }) });
-    assert.equal(response.status, 200); assert.deepEqual(await response.json(), report); assert.equal(calls, 0);
+    assert.equal(response.status, 200); assert.deepEqual(await response.json(), { ...report, exportedBy: applicationBuildIdentification() }); assert.equal(calls, 0);
     assert.deepEqual(db.prepare("SELECT payload FROM jobs WHERE id=?").get(job.id), before);
     assert.deepEqual(store.get(p.id), p);
     db.prepare("UPDATE jobs SET payload=json_set(payload, '$.answerGroupWork.receipts[2].response', json(?)) WHERE id=?").run('{"futurePrivateReply":"PRIVATE"}', job.id);

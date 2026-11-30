@@ -9,6 +9,14 @@ test("URL-loaded owned CPU workers are explicit desktop TypeScript entry points"
     assert.ok(config.include.includes(worker), `${worker} must be emitted even without a static import`);
 });
 
+test("desktop packaging carries a build-time source identifier rather than inspecting the user's checkout", async () => {
+  const config = await readFile(new URL("../electron-builder.yml", import.meta.url), "utf8");
+  const builder = await readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
+  assert.match(config, /- build-identification\.json/);
+  assert.match(builder, /collectBuildIdentification\(cwd\)/);
+  assert.match(builder, /resolve\(staging, "build-identification\.json"\)/);
+});
+
 test("desktop production graph is standalone, explicitly includes hashes and contains no repository self-link", async () => {
   const manifest = JSON.parse(await readFile(new URL("./desktop/package.json", import.meta.url), "utf8"));
   const lock = JSON.parse(await readFile(new URL("./desktop/package-lock.json", import.meta.url), "utf8"));

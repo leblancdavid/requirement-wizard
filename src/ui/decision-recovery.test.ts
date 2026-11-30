@@ -8,6 +8,7 @@ import { ItemProcessingNotice, RetainedReviewNotice } from "./decision-recovery.
 import { ReviewQueue, pendingReviews } from "./review.js";
 import { AttentionInbox, attentionGroups, attentionSummary, attentionAction } from "./attention.js";
 import { AttemptCleanup } from "./attempt-cleanup.js";
+import { SavedResponseConflictCard } from "./saved-response-conflict.js";
 
 test("item errors show saved diagnostics and distinguish follow-up retry from decision conflicts", () => {
   const { submission } = fixture();
@@ -20,10 +21,27 @@ test("item errors show saved diagnostics and distinguish follow-up retry from de
   const failed = renderToStaticMarkup(createElement(ItemProcessingNotice, { submission, resume: () => {} }));
   assert.match(failed, /Continue review/);
   assert.match(failed, /without entering the answer again/);
+  const decision = renderToStaticMarkup(createElement(ItemProcessingNotice, { submission, resolve: () => assert.fail("Only an explicit click navigates"), resume: () => assert.fail("Do not retry") }));
+  assert.match(decision, /Make a decision/); assert.match(decision, /repeating the check does not resolve/);
+  assert.doesNotMatch(decision, /Continue review/);
   submission.status = "completed";
   assert.equal(renderToStaticMarkup(createElement(ItemProcessingNotice, { submission })), "");
   const unknown = renderToStaticMarkup(createElement(ItemProcessingNotice, { error: "Request failed; draft retained" }));
   assert.match(unknown, /View logs/); assert.doesNotMatch(unknown, /draft retained/);
+});
+
+test("saved decision offers explicit additional scope with only one page of exact candidates rendered", () => {
+  const { submission } = fixture();
+  const html = renderToStaticMarkup(createElement(SavedResponseConflictCard, { item: submission, disabled: false, working: false,
+    conflict: { jobID: "job", submissionID: submission.id, key: "key", reason: "Choose a rule", clarificationOnly: true,
+      input: { sourceID: "source", text: "Saved exact input", question: "Original question" },
+      requirements: [{ id: "target", text: "Original target", acceptance: ["Original scenario"] }], sources: [],
+      relatedRequirements: Array.from({ length: 1000 }, (_, i) => ({ id: `other-${i}`, text: `Exact other rule ${i}`, acceptance: [`Exact scenario ${i}`] })) },
+    save: async () => assert.fail("Rendering never saves or requests AI"), resume: () => assert.fail("Rendering never retries") }));
+  assert.match(html, /Your decision/); assert.match(html, /Also update another affected rule/);
+  assert.equal((html.match(/Also reconcile:/g) ?? []).length, 25);
+  assert.doesNotMatch(html, /Exact other rule 25</);
+  assert.doesNotMatch(html, /checked=""/);
 });
 
 test("focused Review card contains failed review diagnostic, clarification navigation and retained note", () => {

@@ -29,7 +29,27 @@ helper diagnostics remain collapsed unless you open them.
 
 ## Project status
 
-Fresh question-batch discovery now samples up to three evidence frontiers before
+Saved-response conflicts now offer a guided decision card with one focused
+question, conditional suggestions, local examples and a changes/preservation
+preview before confirmation. Original rule editing is advanced; no option is
+selected automatically. SQLite 105 preserves old paid work and help history.
+See [guided decisions](docs/browser-workspace.md#guided-saved-response-decisions-2026-11-30);
+live recommendation quality remains unqualified.
+
+Discovery diagnostics now identify the exporting/recording build and trace
+check-local draft removals and structural linked-evidence gaps without extra
+model calls. Keep-only verifier reasons remain explicitly unknown. SQLite 103
+preserves older work; see [diagnostic semantics](docs/discovery-performance.md#build-identification-and-check-local-diagnostic-trail-2026-11-29).
+
+Fresh supported discovery now keeps requirement-linked original questions/answers
+in the same packets and uses one proposal pass before full mandatory checks.
+Compatible old candidate blockers can continue with bounded missing-original
+support without losing paid work; resolved blocked groups reuse local planning
+across unrelated tasks. SQLite 102/conditional portable 70 preserve older layouts.
+Production speed/yield and publication throughput remain unqualified. See
+[measured scope and limits](docs/discovery-performance.md#linked-decisions-and-repeated-blocked-groups-2026-11-29).
+
+Other fresh question-batch discovery samples up to three evidence frontiers before
 full mandatory verification and reports target shortfalls explicitly. Portable-save
 publication releases discarded private history before building snapshot deltas;
 exact negative CPU proofs survive appended planning history. Existing paid schedules

@@ -523,7 +523,10 @@ export function portableStateShape(project: Project, execution: ExecutionState, 
   const boundedRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairContexts);
   const responseCapacityState = !!continuation?.jobs.some(j => j.answerGroupWork?.responseCapacity || j.answerGroupWork?.responseRecovery || j.answerGroupWork?.receipts.some(r => r.recovery));
   const progressRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairPolicy);
-  const sharedFormat = continuation?.jobs.some(j => j.submissionWork?.proposalRead?.policy === "saved-answer-first-v1") ? 69
+  const sharedFormat = continuation?.jobs.some(j => j.submissionWork?.humanResolution?.taskPolicy) ? 71
+    : continuation?.jobs.some(j => j.context?.epicReview?.recordGrouping === "decision-support-units-v5"
+    || j.retrievalWork?.epicStages?.linkedEvidence?.some(s => s.kind === "requirement-decisions-v2")) ? 70
+    : continuation?.jobs.some(j => j.submissionWork?.proposalRead?.policy === "saved-answer-first-v1") ? 69
     : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.discoveryPolicy === "candidate-frontiers-v2") ? 68
     : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.checkPolicy || j.retrievalWork?.epicStages?.receipts.some(r => r.reusedFrom)) ? 67
     : continuation?.jobs.some(j => ["pending-question-units-v3", "target-decision-units-v4"].includes(j.context?.epicReview?.recordGrouping ?? "")) ? 66
@@ -691,8 +694,8 @@ export type PortableProject = { project: Project; execution: ExecutionState; con
 const portableRecordFields = ["epics", "sources", "questions", "requirements", "research", "scans"] as const;
 export function decodePortable(files: Record<string, string>, selection: ModelSelection): PortableProject {
   const read = (name: string) => { if (!files[name]) throw new Error(`Portable project is missing ${name}. Legacy exports must first be upgraded by the originating app.`); return JSON.parse(files[name]); };
-  const state = z.object({ formatVersion: z.number().int().min(1).max(69), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
-  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–69 require exact record ordering; older formats cannot carry that new metadata.");
+  const state = z.object({ formatVersion: z.number().int().min(1).max(71), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
+  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–71 require exact record ordering; older formats cannot carry that new metadata.");
   const projectIndex = z.object({ formatVersion: z.literal(2), projectID: z.string(), features: z.array(z.object({ id: z.string(), data: z.string() }).passthrough()) }).passthrough().parse(read("project.json"));
   if (state.project.id !== projectIndex.projectID) throw new Error("Portable project metadata identity mismatch.");
   for (const key of ["name", "summary", "goals", "actors", "assumptions", "origin"]) if (JSON.stringify(state.project[key]) !== JSON.stringify(projectIndex[key])) throw new Error(`Portable project metadata mismatch: ${key}. Resolve the shared checkpoint before opening.`);
@@ -736,6 +739,11 @@ export function decodePortable(files: Record<string, string>, selection: ModelSe
   }).strict().parse(decodeContinuationParts(files, rawContinuation)) as Continuation;
   if (state.formatVersion < 63 && requiresRequirementSplits(project, continuation))
     throw new Error("Requirement decomposition requires portable state format 63. Saved work was not overwritten.");
+  if (state.formatVersion < 71 && continuation.jobs.some(j => j.submissionWork?.humanResolution?.taskPolicy))
+    throw new Error("Saved decision target support requires portable state format 71. Saved work was not overwritten.");
+  if (state.formatVersion < 70 && continuation.jobs.some(j => j.context?.epicReview?.recordGrouping === "decision-support-units-v5"
+    || j.retrievalWork?.epicStages?.linkedEvidence?.some(s => s.kind === "requirement-decisions-v2")))
+    throw new Error("Discovery linked decisions require portable state format 70. Saved work was not overwritten.");
   if (state.formatVersion < 69 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.policy === "saved-answer-first-v1"))
     throw new Error("Saved-answer-first proposals require portable state format 69. Saved work was not overwritten.");
   if (state.formatVersion < 68 && continuation.jobs.some(j => j.retrievalWork?.epicStages?.discoveryPolicy === "candidate-frontiers-v2"))

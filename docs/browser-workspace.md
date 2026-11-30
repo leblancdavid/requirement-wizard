@@ -1,5 +1,259 @@
 # Browser workspace, epics, and estimated completeness
 
+## Guided saved-response decisions (2026-11-30)
+
+Design and Specification now lead with **One decision to finish this review**,
+not the requirement editor. **Already decided** displays the exact latest saved
+choice (or original answer); it is never inferred from the blocker.
+**Show decision choices · uses AI** explicitly requests one bounded advisory
+response containing:
+
+- One plain-language question about the remaining behavior.
+- Two to four alternatives with practical tradeoffs and hypothetical examples.
+- A conditional suggested approach, its reason and assumptions, or no recommendation.
+- A proposed **What will change / What stays unchanged** preview.
+
+Nothing is selected automatically. **Help me decide** reveals the saved examples
+locally, without another model call. Choosing an option shows its preview and the
+exact additional decision. **Confirm & continue** preserves the previous choice
+verbatim in a new custom clarification, names all authenticated displayed targets,
+and runs the existing full verification. Proposed previews are not verified
+specification changes. **Original records & advanced editing** remains collapsed
+for people who want original evidence, a custom rule, or exact scenario edits.
+Technical failures are not authority to invent a product preference.
+
+Guidance uses the selected connection's existing question-help/no-research
+adapter. It loads the exact affected requirements, all their direct original
+support, enclosing questions, initial input, original response and latest saved
+decision. It does not reread the whole project, stage dozens of clarification
+requests, silently truncate originals, or publish requirements. If this evidence
+cannot fit the 96,000-character evidence budget, it makes no model call and leaves
+advanced editing available. Wider project constraints still require the existing
+verification after confirmation.
+
+Completed guidance for the same conflict key and revision is reused, including
+after reload. Preparing it, reading examples, selecting an option and refreshing
+cannot save a decision. A failed confirmation keeps the selection and preview;
+request IDs retain the existing idempotent save behavior. Stale/foreign conflict
+keys, unloaded citations and malformed recommendations are rejected. Stop uses
+the existing durable help-job cancellation path; failed/cancelled jobs and
+original paid review history remain saved, without automatic retries.
+
+A rejected saved human decision with an authenticated conflict card no longer
+automatically starts whole-project clarification or repeats unchanged processing.
+Use the direct card instead. Already-paid compatible no-question repair results
+remain usable; guidance itself never counts as a verified repair or new authority.
+Previously interrupted staged clarification jobs are retained, not deleted.
+
+Deterministic tests cover one-call advisory generation, exact evidence, no archive
+deserialization, unchanged human/project state, malformed output, unloaded
+citations, cancellation, stale results, repeated reuse and upgrade recovery.
+A 1,000-old-guide fixture returns only the one current guide on routine refresh;
+1,000 unrelated source records add no model-context data. These are work/size
+bounds, not live latency or recommendation-quality claims. Browser checks cover
+no default, recommendation/assumptions, local examples, complete saved-decision
+preview, failed-save retention, mobile layout, one explicit confirmation for both
+rules and no-call reload. Live guidance quality remains unqualified.
+The actual revision-4306 blocker was inspected read-only: both rules and their
+complete direct support fit in 15 records / 19,219 evidence characters. Its two
+paid receipts were unchanged and no provider call occurred. Type checking, the
+full npm test lifecycle, full browser suite/posttests, and all five saved-conflict
+browser variants passed with deterministic adapters.
+
+## A later blocker must not narrow a two-rule decision (2026-11-30)
+
+The next diagnostic export passed question-metadata validation but failed a
+frozen-draft check: only the Inbox rule had changed while the project-wide
+partner-location rule still conflicted. The latest saved decision named only
+one rule, although an earlier still-current decision explicitly named both.
+The conflict form had reconstructed targets from the question and the latest
+blocker's citations rather than retaining the complete earlier decision scope.
+
+Conflict forms now include every unchanged original target from authenticated,
+unsuperseded saved decisions for that response. A later single-UUID blocker
+cannot silently narrow that list; all displayed targets must be included when
+saving. This is navigation and explicit consent, not retroactive expansion of
+any older decision or answer scope.
+
+Newly confirmed decisions pin every selected requirement ID in their new task.
+The existing target-original-support and answer-first planning paths then load
+both targets and their complete original support before drafting, when they fit
+the existing budget. Every mandatory original batch must still verify the frozen
+result. Existing jobs, plans, paid receipts and attempts are not rewritten or
+automatically restarted.
+
+The decision card offers **Use my saved decision for these rules** and optional
+**Edit resulting rules**. The latter starts with the original statement and
+acceptance scenarios for each selected rule; the user edits them explicitly.
+These edits are saved as ordinary custom decision text, not direct unverified
+specification writes. Blank rule/scenario edits or decisions above 12,000
+characters cannot submit. No new timing, partner or arrival policy is selected.
+
+Read-only planning against revision 4303 exposed both actual project/Inbox
+targets and fit their full direct support in an 18-record, 42,974-character first
+packet. The 13 stored paid receipts were unchanged; no provider request occurred.
+Deterministic service coverage verifies the cross-feature two-rule case,
+single-rule later blockers, rejected narrowing, complete target support, both
+resulting updates, exact failed history, portable format fencing and repeated
+schema-103 upgrades. The browser regression exercises explicit per-rule edits
+and disabled submission for a blank rule. Live model completion is unverified.
+Type checking, the full `npm test` lifecycle, the full browser suite/posttests
+and all four saved-conflict browser variants passed. These checks use
+deterministic adapters, not live subscription inference.
+
+## Invalid clarification targeting after a saved decision (2026-11-30)
+
+A later export confirmed the two-rule decision was saved. Follow-up then failed
+before accepting a draft with **Question update targets must cite existing active
+requirements in the question's own feature**. Read-only recovery of the stored
+model reply found a question with no `epicID` and `updateTargets` spanning a
+project requirement and an Inbox requirement. This is invalid AI question metadata,
+not a missing human decision.
+
+Staged prompts now include the question-target rules previously absent from this
+early-return prompt path. The dispatch schema separates broad questions (omit
+`updateTargets`) from explicitly named non-project features with only their own
+active available targets. Cross-feature evidence remains allowed as `evidenceIDs`;
+it does not make a cross-feature future-answer write boundary valid. Invalid
+stored output is not silently edited, broadened or published.
+
+An explicit **Continue review** after this exact validation error receives
+metadata-correction advice. The existing five charged requests, two accepted
+lookups, original layout and eight-request allowance remain intact; the observed
+unfinished read had three requests remaining. Nothing runs automatically on
+startup, reload or validation failure. The saved-decision card now explains this
+AI output-format error rather than suggesting another product decision.
+
+Deterministic coverage reproduces two accepted lookups plus three rejected drafts,
+then accepts the corrected sixth request without repeating lookups, resetting
+attempts or changing the plan. All original evidence checks remain mandatory.
+The actual stored reply was read without inference and tested against the new
+schema; the shared-question metadata shape is accepted while its invalid mixed
+targets are rejected. Live model completion remains unqualified.
+An inspection-only adapter plus intercepted in-memory checkpoints also replayed
+the actual saved ledger through its next correction prompt; the stored five
+attempts and two lookups remained unchanged and no provider request was made.
+Type checking, focused service/runtime/API/UI tests, all saved-conflict browser
+variants and the complete browser suite/posttests passed.
+
+## A saved decision covers only one conflicting rule (2026-11-30)
+
+Read-only investigation of an attached diagnostic export found that a custom
+decision was saved correctly, but named only its original requirement. The
+subsequent rejected draft cited a second accepted requirement with a competing
+outcome. A later no-question clarification completed without resolving that scope
+and recovery incorrectly omitted `supportPolicy`, producing a false
+**Saved response evidence or stage plan changed** error.
+
+For unscoped answers, an exact requirement ID cited by the blocker now brings
+that authenticated original into the main decision form beside the original
+target, not an optional search list. If an earlier decision omitted that rule,
+the card explains the missing scope and offers **Use my saved decision for these
+rules**. This only copies the original custom text into the editor; nothing is
+selected or applied on load. **Save decision & continue review** explicitly saves
+a new decision naming all displayed rules. The earlier narrow decision is not
+rewritten. Captured answer/review scopes are not widened.
+
+An unchanged retry of a failed narrow decision now stops before creating another
+review job or question-generation request. A completed no-question AI pass cannot
+authorize changes outside that human decision. Its paid result stays in history.
+For legitimate no-question draft correction, queue recovery carries the original
+saved support policy exactly, retaining the original receipts and attempts.
+
+Deterministic tests cover zero calls/jobs across three unchanged retries,
+preserved earlier decisions, policy-aware correction, and explicit reuse of the
+saved text to complete both named requirement updates in the browser (including
+failed save, reload and mobile). Read-only verification of the reported project
+confirmed both rules are primary and the unchanged retry is recognized. No real
+decision or model call was made; live semantic completion remains unqualified.
+Type checking, the complete browser suite/posttests, all four saved-conflict
+browser variants, and the focused service/API/UI suites passed.
+
+## Make a conflict decision in Design or Specification (2026-11-30)
+
+Both **Design** and **Specification** now show **Decisions to resolve** for
+eligible retained saved-answer blockers. A question/review notice offers
+**Make a decision**, not another **Continue review** that only repeats the check.
+Opening a saved response routes to the decision form. Enter **Your decision**
+and choose **Save decision & continue review**.
+
+For an older unscoped answer whose conflict spans several requirements, open
+**Also update another affected rule**, search the exact original requirements,
+and explicitly select the other rules that should be reconciled. Only the original
+target(s) and selected rules receive the new decision (eight total maximum);
+selecting additional rules requires custom decision text. Nothing else is checked
+by default. Scope selection does not widen a previously captured answer scope.
+The candidate list renders 25 rows at a time and search retains selected IDs.
+
+Older tasks that pin only the question/answer can recover their targets from the
+question's exact direct requirement links. Targets need not be repeated in the
+last check packet: the store authenticates them against the complete retained
+original inventory and saved revision. Ambiguous/unavailable targets still fail
+closed. Changed optional candidates are excluded with an explicit count rather
+than hiding an otherwise unchanged original target. Original sources, paid work
+and spent attempts remain saved; changed intent requires fresh full verification.
+Existing published clarification questions and bounded draft repair remain available.
+
+Read-only inspection of the reported local blocker confirmed the guarded decision
+view and the other return rule are available; no live decision or model call was
+made. Deterministic browser tests cover Design/Specification navigation and an old
+question-only task that saves a two-rule decision, completes both specification
+updates, and reloads without retrying. Live semantic completion remains unqualified.
+Type checking, focused service/API/UI tests, the complete `npm run test:browser`
+suite (including posttests), desktop build and desktop packaging-contract tests
+passed. The desktop staging output was rebuilt; no installed app was replaced.
+
+## Clarify a blocked answer without diagnostic record IDs (2026-11-29)
+
+A failed staged saved-response review with one unambiguous requirement target
+now shows **Review stopped — clarify your saved answer** even when the reviewer
+did not cite an earlier answer's record ID. The card shows why review stopped,
+your exact saved answer, and the requirement/acceptance scenarios. Explain the
+intended outcome, conditions and exceptions in **Your decision**, then choose
+**Save decision & continue review**. No repeated answer or manual history editing
+is needed. This action explicitly authorizes the fresh review's AI usage.
+
+This fallback offers only custom clarification, not guessed earlier-answer or
+precedence choices. It does not establish that diagnostic prose describes a real
+product conflict; technical failures are not fixed by changing product intent.
+Multiple ambiguous targets, missing retained evidence and changed cited originals
+still fail closed. Exact previously published clarification questions retain their
+original answer path. Original inputs, receipts and attempts stay saved; all
+mandatory current evidence still needs verification. Reload alone makes no call.
+
+The focused service regressions and both cited/uncited deterministic browser
+checks passed (including mobile, failed saves, idempotency and reload). Live model
+completion and the user's actual saved project have not been exercised.
+
+## Identifying a tested build and rejected drafts (2026-11-29)
+
+The discovery diagnostics download now includes the exporting app's build
+identifier and, for newly measured tasks, the recording build. Older runs remain
+unknown rather than being attributed to the current app.
+
+For staged discovery, a bounded event trail shows which request/check removed
+which incoming-draft indexes and where an evidence blocker occurred. It separately
+counts missing direct linked questions/answers in that packet. These counts do not
+establish the model's semantic reason. Keep-only checks still report their reason
+as unavailable; no extra AI request is made to explain a rejection.
+See [field semantics and privacy](discovery-performance.md#build-identification-and-check-local-diagnostic-trail-2026-11-29).
+
+## Supported discovery and retained blocker recovery (2026-11-29)
+
+Fresh dense question batches now keep directly linked original decisions beside
+their requirements. If this supplies the target's questions/answers, discovery
+uses one supported proposal pass before checking every mandatory original;
+unlinked targets still sample up to three frontiers. This reduces proposal calls,
+not the mandatory verification inventory, and does not guarantee a question count.
+
+Explicit discovery continuation can supplement a compatible old candidate blocker
+from its original evidence union when the exact linked originals fit. Saved
+layouts, paid stages and attempts remain intact. Missing, oversized, exhausted or
+already-supplemented evidence still blocks rather than silently retrying.
+Unchanged blocked scheduling groups can reuse bounded local computation across
+unrelated tasks. The ten-package ceiling and honest target-shortfall messages remain.
+See [measured scope](discovery-performance.md#linked-decisions-and-repeated-blocked-groups-2026-11-29).
+
 ## Bounded multi-frontier question batches (2026-11-28)
 
 Fresh explicit question batches now sample up to three distinct first/middle/last

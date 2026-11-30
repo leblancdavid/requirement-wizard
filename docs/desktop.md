@@ -1,5 +1,20 @@
 # Electron desktop application
 
+## Build identification in discovery exports (2026-11-29)
+
+`npm run build:desktop` stamps `build-identification.json` in the desktop app root;
+the installer file list explicitly includes it. The runtime reads this bounded
+format-1 manifest, never the user's repository or credentials, to identify newly
+recorded discovery runs and the app exporting diagnostics. Version, commit, dirty
+state and a source/build-input fingerprint distinguish uncommitted local builds.
+Missing/future manifests remain explicitly unavailable rather than guessed.
+The fingerprint is not a binary signature or proof of historical execution.
+
+The desktop build and compiled manifest-loading smoke check passed, alongside
+deterministic diagnostics/package tests and the focused browser export check.
+No installer was generated/activated or production store opened for this slice.
+See [diagnostic semantics](discovery-performance.md#build-identification-and-check-local-diagnostic-trail-2026-11-29).
+
 ## Data-root recovery, project history and standalone build graph (2026-11-24)
 
 A startup regression selected a newly created `reqwizit` folder merely because it

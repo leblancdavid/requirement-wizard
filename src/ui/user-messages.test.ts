@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DiagnosticNotice } from "./diagnostic-notice.js";
 import { discoveryPrompt, plainLanguagePolicy, questionHelpPrompt, scanPrompt } from "../runtime/discovery.js";
-import { projectSchema } from "../core/model.js";
+import { projectSchema, questionUpdateTargetsErrorMessage } from "../core/model.js";
 import { buildContext } from "../core/context.js";
 
 test("known connection and validation issues give practical guidance", () => {
@@ -16,6 +16,7 @@ test("known connection and validation issues give practical guidance", () => {
   assert.match(issueSummary("Transport: fetch failed"), /older log does not show whether a prompt was accepted/);
   assert.match(issueSummary("OpenCode connection failed during model request. The prompt may have been accepted."), /remaining request allowance/);
   assert.doesNotMatch(issueSummary("Transport: fetch failed"), /safe to retry|saved successfully/i);
+  assert.match(issueSummary(questionUpdateTargetsErrorMessage), /AI output-format error, not a request for another product decision/);
 });
 
 test("unknown and historical diagnostics never imply saved work or a safe retry", () => {

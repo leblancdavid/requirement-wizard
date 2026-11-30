@@ -50,6 +50,7 @@ export const epicContextCheckpointSchema = z.discriminatedUnion("outcome", [
   }).strict(),
   z.object({ format: z.literal(1), outcome: z.literal("policy-miss") }).strict(),
   z.object({ format: z.literal(1), outcome: z.literal("policy-identity"), inputKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+  z.object({ format: z.literal(1), outcome: z.literal("resolved-group"), value: epicPlanningCheckpointSchema }).strict(),
 ]).refine((value) => value.outcome !== "planning-failure" || value.kind === "stage-limit" || !!value.manifest,
   "Missing planning failure manifest.");
 // ContextPack's manifest carries optional app-owned metadata preserved by the
@@ -60,7 +61,8 @@ export type EpicContextCheckpoint = { format: 1; outcome: "context"; context: Co
   | { format: 1; outcome: "planning-failure"; kind: "context" | "target" | "seed" | "stage-limit";
       message: string; manifest?: ContextPack["manifest"] }
   | { format: 1; outcome: "policy-miss" }
-  | { format: 1; outcome: "policy-identity"; inputKey: string };
+  | { format: 1; outcome: "policy-identity"; inputKey: string }
+  | { format: 1; outcome: "resolved-group"; value: EpicPlanningCheckpoint };
 
 /** Small failed probes must not be evicted by large successful wire contexts.
  * Otherwise restarting a long partition thrashes the same 128-entry cache. */

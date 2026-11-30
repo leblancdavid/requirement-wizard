@@ -207,9 +207,9 @@ test("reused verification survives interrupted upgrade, reopen, portable adoptio
       assert.throws(() => validateEpicStages(f.current, paused.context!.epicReview!, corrupt, undefined, undefined, readSource), /differs from its original/);
     }
     const wire = renderWorkspace(f.current, undefined, continuationState(f.current, store.jobs(f.current.id), [], revision => store.get(f.current.id, revision)));
-    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 67);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 70);
     assert.ok(decodePortable(wire, model).continuation.jobs.some(j => j.id === paidSource.id));
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 66 }) }, model), /format 67/);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 66 }) }, model), /format 70/);
     const missing = JSON.parse(wire["continuation.json"]!); missing.jobs = missing.jobs.filter((j: Job) => j.id !== paidSource.id);
     assert.throws(() => decodePortable({ ...wire, "continuation.json": JSON.stringify(missing) }, model), /original paid job/);
     const changed = JSON.parse(wire["continuation.json"]!);
@@ -396,7 +396,7 @@ for (const failure of ["malformed", "cancelled", "stale"] as const) test(`multi-
   } finally { store.close(); }
 });
 
-test("multi-frontier paid screens survive portable adoption without replay, with an explicit format-68 reader fence", async () => {
+test("multi-frontier paid screens survive portable adoption without replay, retaining the newest grouping reader fence", async () => {
   mkdirSync(resolve(".reqwizit-state/tests"), { recursive: true });
   const directory = mkdtempSync(resolve(".reqwizit-state/tests/frontier-upgrade-")), file = join(directory, "state.sqlite");
   let store = new ProjectStore(file); const clone = new ProjectStore(":memory:");
@@ -422,10 +422,10 @@ test("multi-frontier paid screens survive portable adoption without replay, with
     }
     store = new ProjectStore(file);
     const wire = renderWorkspace(f.current, undefined, continuationState(f.current, store.jobs(f.current.id), [], r => store.get(f.current.id, r)));
-    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 68);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 70);
     const adopted = decodePortable(wire, model).continuation.jobs.find(j => j.id === pause.id)!;
     assert.deepEqual(adopted.retrievalWork, pause.retrievalWork);
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 67 }) }, model), /format 68/);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 67 }) }, model), /format 70/);
     const folder = join(directory, "clone"); mkdirSync(folder); store.connectWorkspace(f.current.id, f.current.revision, folder);
     clone.openWorkspace(folder, model);
     let calls = 0;

@@ -125,6 +125,12 @@ import { questionReviewFingerprint, reviewFingerprint, validateRequirementEviden
 /** Preserve legacy jobs, but never reuse an unsupported future resolution envelope. */
 function readStoredJob(payload: string): Job {
   const job = JSON.parse(payload) as Job;
+  if (job.helpRequest?.conflictGuide !== undefined) {
+    questionHelpRequestSchema.parse(job.helpRequest);
+    if (job.helpResponse !== undefined) questionHelpResponseSchema.parse(job.helpResponse);
+    if (job.status === "completed" && !job.helpResponse?.conflictGuide)
+      throw new Error("Completed decision guidance is missing its original options. Saved work was not overwritten.");
+  }
   if (job.kind !== undefined && !["scan", "definition-joint-review", "definition-scope-review", "definition-mixed-review", "definition-change-review", "definition-change-group", "organization-check"].includes(job.kind)) throw new Error("Unsupported saved job kind. Saved work was not overwritten.");
   if (job.kind === "organization-check" || job.organizationCheck || job.context?.organizationCheck) {
     validateOrganizationJob(job);
@@ -1892,8 +1898,14 @@ export class ProjectStore {
       }
       if (helpRequest) {
         helpRequest = questionHelpRequestSchema.parse(helpRequest);
-        if (!project.questions.some((q) => q.id === helpRequest!.questionID && q.status !== "retired")) throw new Error("Question is missing or retired.");
-        if (this.jobs(id).some((j) => j.helpRequest && (j.status === "pending" || (j.status === "running" && (j.leaseUntil ?? 0) > Date.now())))) throw new Error("This project already has an active question-help request.");
+        if (helpRequest.conflictGuide) {
+          this.conflictGuideView(project, helpRequest);
+          if (this.discoveryActive(id) || this.workflowBusy(id)) throw new OperationConflictError("Pause active work before requesting decision guidance.");
+          this.assertNoExecution(id);
+        } else if (!project.questions.some((q) => q.id === helpRequest!.questionID && q.status !== "retired")) throw new Error("Question is missing or retired.");
+        if (this.db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND json_type(payload,'$.helpRequest')='object'
+          AND (json_extract(payload,'$.status')='pending' OR (json_extract(payload,'$.status')='running'
+          AND json_extract(payload,'$.leaseUntil')>?)) LIMIT 1`).get(id, Date.now())) throw new Error("This project already has an active question-help request.");
       }
       const job: Job = { id: randomUUID(), projectID: id, expectedRevision: revision, createdAt: new Date().toISOString(),
         status: "pending", model: project.model, leaseUntil: Date.now() + 360_000, ...(helpRequest ? { helpRequest } : {}), ...(scan ? { kind: "scan" as const } : {}) };
@@ -2030,7 +2042,7 @@ export class ProjectStore {
   }
 
   /** Bound the selection in SQL and decode metadata, never model output/history. */
-  discoveryDiagnostics(projectID: string, input: unknown) {
+  discoveryDiagnostics(projectID: string, input: unknown, exportedBy?: unknown) {
     const ids = z.array(z.string().uuid()).min(1).max(20).refine((items) => new Set(items).size === items.length).parse(input);
     const rows = this.db.prepare(`SELECT id, json_extract(payload, '$.expectedRevision') AS revision,
       CASE WHEN (${epicBlockedReasonSQL("jobs.payload")}) IS NOT NULL THEN 'blocked' ELSE json_extract(payload, '$.status') END AS status,
@@ -2108,19 +2120,28 @@ export class ProjectStore {
       .all(projectID, ...ids) as DiagnosticSource[];
     if (rows.length !== ids.length) throw new Error("Choose discovery runs from this project only.");
     const workspace = this.workspace(projectID);
-    const report = discoveryDiagnosticReport(rows, workspace?.publicationMetrics && { ...workspace.publicationMetrics, status: workspace.status });
+    const report = discoveryDiagnosticReport(rows, workspace?.publicationMetrics && { ...workspace.publicationMetrics, status: workspace.status }, exportedBy);
     if (Buffer.byteLength(JSON.stringify(report)) > 256000) throw new Error("Diagnostics exceed the export bound. Select fewer runs.");
     return report;
   }
 
-  /** Bound ordinary job payload decoding before loading model output/checkpoints.
-   * Advisory help retains its existing full-history API behavior. */
+  /** Bound ordinary job decoding. Legacy question help retains its old history;
+   * new conflict guidance reads only this revision plus an owned active request. */
   workspaceJobs(projectID: string): { jobs: Job[]; helpJobs: Job[] } {
     const jobs = this.db.prepare(`SELECT payload FROM jobs WHERE project_id = ?
       AND json_extract(payload, '$.helpRequest') IS NULL ORDER BY rowid DESC LIMIT 20`).all(projectID) as { payload: string }[];
-    const helpJobs = this.db.prepare(`SELECT payload FROM jobs WHERE project_id = ?
-      AND json_extract(payload, '$.helpRequest') IS NOT NULL ORDER BY rowid`).all(projectID) as { payload: string }[];
-    return { jobs: jobs.reverse().map((row) => readStoredJob(row.payload)), helpJobs: helpJobs.map((row) => readStoredJob(row.payload)) };
+    const helpJobs = this.db.prepare(`SELECT payload FROM jobs INDEXED BY jobs_ordinary_help WHERE project_id = ?
+      AND json_extract(payload, '$.helpRequest') IS NOT NULL
+      AND json_type(payload,'$.helpRequest.conflictGuide') IS NULL ORDER BY rowid`).all(projectID) as { payload: string }[];
+    const guides = this.db.prepare(`SELECT payload FROM jobs INDEXED BY jobs_conflict_guide_revision WHERE project_id=?
+      AND json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL
+      AND json_extract(payload,'$.expectedRevision')=(SELECT revision FROM projects WHERE id=?) ORDER BY rowid`).all(projectID, projectID) as { payload: string }[];
+    const activeGuides = this.db.prepare(`SELECT payload FROM jobs INDEXED BY jobs_active_help WHERE project_id=?
+      AND json_type(payload,'$.helpRequest')='object' AND json_extract(payload,'$.status') IN ('pending','running')
+      AND json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL
+      AND json_extract(payload,'$.expectedRevision')<>(SELECT revision FROM projects WHERE id=?) ORDER BY rowid`).all(projectID, projectID) as { payload: string }[];
+    return { jobs: jobs.reverse().map((row) => readStoredJob(row.payload)),
+      helpJobs: [...helpJobs, ...guides, ...activeGuides].map(row => readStoredJob(row.payload)) };
   }
 
   /** Read only backlog receipts, not the growing collection of model results/manifests. */
@@ -2399,7 +2420,7 @@ export class ProjectStore {
     // for each checkpoint. Reject future variants before deleting a generation.
     if (this.db.prepare(`SELECT 1 FROM epic_planning_contexts INDEXED BY epic_planning_context_pool WHERE project_id = ? AND
       (format != 1 OR COALESCE(json_extract(payload, '$.format'), 0) != 1 OR
-       COALESCE(json_extract(payload, '$.outcome'), '') NOT IN ('context', 'staged', 'budget', 'planning-failure', 'policy-miss', 'policy-identity') OR
+       COALESCE(json_extract(payload, '$.outcome'), '') NOT IN ('context', 'staged', 'budget', 'planning-failure', 'policy-miss', 'policy-identity', 'resolved-group') OR
        (json_extract(payload, '$.outcome') = 'planning-failure' AND
         COALESCE(json_extract(payload, '$.kind'), '') NOT IN ('context', 'target', 'seed', 'stage-limit')))` ).get(projectID))
       throw new Error("Unsupported intermediate planning context format. Saved work was not overwritten.");
@@ -3187,24 +3208,32 @@ export class ProjectStore {
       // A dated blocker can be resolved after unrelated edits, never by treating
       // its old verification as current. The cited rules/input must be unchanged;
       // the new decision will trigger fresh verification of ALL current evidence.
-      for (const r of view.requirements) if (canonicalJSON(project.requirements.find(x => x.id === r.id)) !== canonicalJSON(original.requirements.find(x => x.id === r.id))) return;
+      const currentRequirements = new Map(project.requirements.map(r => [r.id, r]));
+      const originalRequirements = new Map(original.requirements.map(r => [r.id, r]));
+      const unchanged = (id: string) => canonicalJSON(currentRequirements.get(id)) === canonicalJSON(originalRequirements.get(id));
+      for (const r of view.requirements) if (!unchanged(r.id)) return;
+      const related = view.relatedRequirements?.filter(r => unchanged(r.id));
       for (const s of [...view.sources, { id: view.input.sourceID }]) {
         const current = project.sources.find(x => x.id === s.id), before = original.sources.find(x => x.id === s.id);
         if (canonicalJSON(current) !== canonicalJSON(before)) return;
         if (current?.questionID && canonicalJSON(project.questions.find(q => q.id === current.questionID)) !== canonicalJSON(original.questions.find(q => q.id === current.questionID))) return;
       }
       if (!replaySubmissionStages(submissionMaterials(original, item, w.task, undefined, w.supportPolicy), w).blocked) return;
-      return view;
+      const unavailable = (view.relatedRequirements?.length ?? 0) - (related?.length ?? 0);
+      return unavailable ? { ...view, relatedRequirements: related, unavailableRelatedRequirements: unavailable,
+        key: resolutionKey([view.key, related?.map(r => r.id), unavailable]) } : view;
     } catch { return; } // Stale/incomplete evidence cannot authorize a human-resolution write.
   }
 
-  resolveSavedResponse(projectID: string, revision: number, requestID: string, jobID: string, conflictKey: string, choice: SavedResponseChoice) {
+  resolveSavedResponse(projectID: string, revision: number, requestID: string, jobID: string, conflictKey: string, choice: SavedResponseChoice, requirementIDs?: string[]) {
     return this.db.transaction(() => {
       const items = this.submissions(projectID), priorItem = items.find(s => s.resolutions?.some(r => r.id === requestID));
       const prior = priorItem?.resolutions?.find(r => r.id === requestID);
       if (prior) {
         if (prior.blockedJobID !== jobID || prior.conflictKey !== conflictKey || canonicalJSON(prior.choice) !== canonicalJSON(choice))
           throw new OperationConflictError("This decision request was already used for different input. Refresh before saving.");
+        if (requirementIDs && canonicalJSON(prior.requirementIDs) !== canonicalJSON(requirementIDs))
+          throw new OperationConflictError("This decision request was already used for different requirements. Refresh before saving.");
         return { saved: true as const, reused: true, submissionID: priorItem!.id, resolution: prior };
       }
       this.assertNoExecution(projectID);
@@ -3215,7 +3244,7 @@ export class ProjectStore {
       const item = items.find(s => s.id === view?.submissionID);
       if (!view || !item || view.key !== conflictKey || this.latestSubmissionWorkJob(projectID, item.id, "unused")?.id !== jobID)
         throw new OperationConflictError("The saved conflict changed. Refresh its original evidence before deciding.");
-      const decision = savedResponseDecision(view, choice), priorResolution = currentSavedResponseResolution(project, item);
+      const decision = savedResponseDecision(view, choice, requirementIDs), priorResolution = currentSavedResponseResolution(project, item);
       const previous = priorResolution && canonicalJSON([...priorResolution.requirementIDs].sort()) === canonicalJSON([...decision.requirementIDs].sort()) ? priorResolution : undefined;
       const sourceID = randomUUID();
       const resolution = savedResponseResolutionSchema.parse({ format: 1, policy: "saved-response-decision-v1", id: requestID,
@@ -3246,7 +3275,8 @@ export class ProjectStore {
     if (!resolution || resolution.id !== marker.resolutionID || resolution.sourceID !== marker.sourceID
       || resolution.blockedJobID !== source.id || source.projectID !== project.id || !original
       || resolution.blockedWorkKey !== resolutionKey(original)
-      || canonicalJSON(work.task) !== canonicalJSON({ ...original.task, recordIDs: [...new Set([...original.task.recordIDs, marker.sourceID])] }))
+      || canonicalJSON(work.task) !== canonicalJSON({ ...original.task, recordIDs: [...new Set([...original.task.recordIDs, marker.sourceID,
+        ...(marker.taskPolicy ? resolution.requirementIDs : [])])] }))
       throw new Error("Saved-response resolution does not match its original blocked task and human decision.");
   }
   private submissionSupportRecovery(job: Job, project: Project) {
@@ -4033,6 +4063,27 @@ export class ProjectStore {
     }).immediate();
   }
 
+  conflictGuideView(project: Project, request: QuestionHelpRequest) {
+    const query = request.conflictGuide;
+    if (!query) throw new Error("Decision guidance requires an exact saved conflict.");
+    const view = this.submissionConflictView(project, this.getJob(query.jobID));
+    const item = view && this.submissions(project.id).find(s => s.id === view.submissionID);
+    if (!view || !item || view.key !== query.conflictKey || request.questionID !== item.id)
+      throw new OperationConflictError("This decision changed. Refresh its current evidence before requesting guidance.");
+    return { view, item };
+  }
+
+  completedConflictGuide(projectID: string, revision: number, request: QuestionHelpRequest) {
+    if (!request.conflictGuide) return;
+    const row = this.db.prepare(`SELECT id FROM jobs WHERE project_id=?
+      AND json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL
+      AND json_extract(payload,'$.helpRequest.conflictGuide.jobID')=?
+      AND json_extract(payload,'$.helpRequest.conflictGuide.conflictKey')=?
+      AND json_extract(payload,'$.expectedRevision')=? AND json_extract(payload,'$.status')='completed'
+      ORDER BY rowid DESC LIMIT 1`).get(projectID, request.conflictGuide.jobID, request.conflictGuide.conflictKey, revision) as { id: string } | undefined;
+    return row ? this.getJob(row.id) : undefined;
+  }
+
   finishHelp(id: string, raw: unknown): Job {
     const response = questionHelpResponseSchema.parse(raw);
     return this.db.transaction(() => {
@@ -4043,6 +4094,13 @@ export class ProjectStore {
       } else if (this.get(job.projectID).revision !== job.expectedRevision) {
         job.status = "stale"; job.diagnostic = "Project changed while help was being generated. Request help again for current context.";
       } else {
+        if (job.helpRequest.conflictGuide) {
+          this.conflictGuideView(this.get(job.projectID), job.helpRequest);
+          if (!response.conflictGuide) throw new Error("Decision guidance must supply focused options and a preview.");
+          const loaded = new Set(job.context?.includedIDs);
+          if (response.conflictGuide.options.some(o => o.evidenceIDs.some(id => !loaded.has(id))))
+            throw new Error("Decision guidance cites evidence outside its detailed context.");
+        } else if (response.conflictGuide) throw new Error("Conflict guidance requires its own explicit request.");
         job.status = "completed"; job.helpResponse = response;
       }
       job.leaseUntil = null;

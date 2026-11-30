@@ -9,6 +9,8 @@ import { epicResumeReasons } from "./epic-continuation-reason.js";
 import { answerGroupProgress, answerGroupPageCounts, answerGroupLimits, answerGroupPageStepLimit } from "./answer-group.js";
 import { submissionPlanningSchema } from "./submission-planning-diagnostics.js";
 import { runtimeTimingsSchema } from "./runtime-timings.js";
+import { buildIdentificationSchema } from "./build-identification.js";
+import { epicDecisionTraceSchema } from "./epic-decision-diagnostics.js";
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const duration = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -64,6 +66,8 @@ export const planningProgressSchema = z.object({ format: z.literal(1), phase: z.
 }).strict();
 export type PlanningProgress = z.infer<typeof planningProgressSchema>;
 export const discoveryMetricsSchema = z.object({ format: z.literal(1), state: z.enum(["recording", "finished"]),
+  build: buildIdentificationSchema.optional(),
+  epicDecisionTrace: epicDecisionTraceSchema.optional(),
   elapsedMs: duration, planningMs: duration.nullable(),
   planningDecisions: planningDecisionsSchema.nullable(),
   planningProgress: planningProgressSchema.optional(),
@@ -152,13 +156,16 @@ const workspacePublicationSchema = z.object({ format: z.literal(1), revision: co
     snapshotCache: z.object({ sourceReadMs: duration, sourceHashMs: duration, cacheReadMs: duration, inflateMs: duration,
       parseMs: duration, normalizeMs: duration, cacheWriteMs: duration, hits: count, misses: count, upgrades: count,
       objectReads: count, objectHits: count, sourceDigestHits: count.optional(), sourceDigestMisses: count.optional() }).optional() }).optional() });
-export function discoveryDiagnosticReport(rows: DiagnosticSource[], workspacePublication?: unknown) {
+export function discoveryDiagnosticReport(rows: DiagnosticSource[], workspacePublication?: unknown, exportedBy?: unknown) {
   if (!rows.length || rows.length > 20) throw new Error("Select between one and twenty discovery runs.");
   const packages = new Map<string, string>();
   const publication = workspacePublicationSchema.safeParse(workspacePublication);
+  const exporter = buildIdentificationSchema.safeParse(exportedBy);
   return { format: 1 as const, kind: "reqwizit-discovery-diagnostics" as const,
+    ...(exporter.success ? { exportedBy: exporter.data } : {}),
+    traceSemantics: "exportedBy identifies the exporting app, not historical runs. measurements.build identifies the recording process; absent older builds stay unknown. Source fingerprints cover bounded source/build inputs, not a binary signature. Rejection indexes refer to the incoming draft at that check, not project question IDs or stable indexes across checks. Keep-only verdicts do not supply semantic reasons. Missing linked-record counts are structural packet gaps, not proof that those gaps caused the model's blocker. Diagnostic events are bounded; omittedEvents reports overflow explicitly.",
     ...(publication.success ? { workspacePublication: { scope: "latest-workspace-publication" as const, ...publication.data } } : {}),
-    privacy: "Metadata only. No project/record/job IDs, names, paths, prompts, answers, responses, credentials or diagnostic prose. Counts and durations can still reveal project scale; review before sharing.",
+    privacy: "Metadata only, including application version/commit/source-input fingerprint when available. No project/record/job IDs, names, paths, prompts, answers, responses, credentials or diagnostic prose. Counts and durations can still reveal project scale; review before sharing.",
     limitations: "Missing measurements are null or absent, never zero. Recording-state measurements are partial, not a complete run total. Requests are adapter attempts checkpointed before dispatch, not proof of provider acceptance. Request time includes startup/tools/provider work, not pure inference. gapBeforeMs and afterLastRequestMs locate wall time outside adapter requests, not CPU attribution. Bookkeeping and phase timings overlap initial planning/intervals; do not add them together. metricsPersistence includes completed earlier metric writes; the final metrics write and its duration are excluded to avoid recursive measurement. Workflow stop reasons belong to the recorded worker receipt, not button-click history; older reasons remain unknown. Selection reasons describe structural compatibility, not semantic independence. Context characters exclude runtime prompt/schema overhead and are not tokens. Saved context may be a staged publication union; request contexts describe actual app inputs. Saved attempts may span earlier runs; measured requests belong only to this run. For shared answers, completedBatches and remainingSteps count original read/check steps, while pageAccounting.completedReplies counts successful page replies, not original steps. Historical planned extras include superseded layouts and are not spent requests or a remaining allowance. Other completedBatches count stage receipts, not distinct evidence batches. Freshness reasons describe local matching, not semantic proof. Response categories precede validation. No timestamps or model/account identifiers are exported.",
     runs: rows.map((row, index) => {
       if (row.savedStageFormat !== undefined && row.savedStageFormat !== null && row.savedStageFormat !== 1)

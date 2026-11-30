@@ -73,6 +73,14 @@ and support the main journey, including review and export.
 **RW-003 — Adjustable explanation depth.** Use plain language by default and offer
 technical detail, tradeoffs, and recommendations per question.
 
+- For a blocked saved response, offer one focused decision with optional suggested
+  approach, tradeoffs and hypothetical examples. Keep already-saved choices
+  visible; no recommendation is selected automatically.
+- Before confirmation, show proposed changes and preserved behavior. Exact
+  requirement/scenario editing remains an advanced option, not a prerequisite.
+- Explanation and option selection do not change project decisions; explicit
+  confirmation and the existing evidence verification are still required.
+
 - Expanding an explanation does not alter the selected answer.
 - Users can supply technical constraints directly without following every suggested option.
 - Unfamiliar concepts in question text, rationale, and suggested answers can carry

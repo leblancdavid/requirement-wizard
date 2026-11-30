@@ -1,5 +1,204 @@
 # Discovery and answer-processing performance
 
+## Real-workload qualification: exact admission and partial roots (2026-11-30)
+
+The next supplied diagnostics still report one retained question from six drafts,
+with five removals and four evidence-blocked tasks. Across 20 tasks, not one
+continuous action, recorded elapsed time is 895.9 seconds: 477.3 initial planning,
+341.3 adapter requests and 77.2 other local work. These runs already use
+`decision-support-units-v5`; this is not explained simply by an old packing build.
+Keep-only verifier receipts still do not explain semantic removal reasons.
+
+With explicit user consent, an isolated SQLite backup was used without model
+calls or publication to its bound workspace. Preparing the next task at revision
+4316 exceeded the existing two-minute planning bound. This is a different
+eligibility state from the earlier successful click, not an exact replay of it.
+Subsequent admission inspection found a queued, unapplied answer saved after the
+exported collection: it blocks all 525 examined records under current saved-input
+rules. Browser collection's existing `waitingInput()` guard stops before this
+planner call. The direct-core timeout therefore does **not** qualify a browser
+latency regression or justify bypassing that guard. Terminal/direct-service
+admission and other genuinely eligible next-task states remain separate checks.
+A bounded 20-second CPU capture made 1,034 packet probes over 101.6 million
+detailed record-array characters without reaching a task.
+
+Implemented CPU-only correction:
+
+- Check the necessary staged input/plan-key equality before reconstructing an
+  impossible historical layout. Preserve complete ordinary record-equivalence
+  admission unless a cheap mandatory-original subset already disproves its full
+  inventory equality. This needs no speculative snapshot reads or larger budget.
+
+An experimental extension of stable root receipts to partially processed children
+was **removed** after real-store comparison showed no reduction. Both variants
+performed 3,100 packet probes for the first cold selection and 135 for the next
+selection using the existing caches; task/context/report output hashes matched
+exactly in both stages. Synthetic 49-to-44 preparation savings were not enough
+to justify retaining an optimization that did not help this measured workload.
+
+The intermediate copied-store worker attempt eliminated snapshot reads and spent
+only 14.9 ms in saved-policy work, but **still timed out**: it spent 56.1 seconds
+staging, 38.8 splitting and 20.9 in new-package work. It examined 53 packages
+(47 waiting, six blocked) and made 5,529 packing probes. This is the unadmitted
+direct-core state above, not a reproduction of the exported browser collection.
+
+Compatibility/qualification gates: exact next task and mandatory contexts,
+examined-prefix report, paid work and blockers must be retained. Cold work,
+repeated collection and reopen must be distinguished. Historical replay uses
+saved revision/history with current retained submission statuses filtered by
+submission time; those mutable statuses are not claimed to reconstruct the
+original click. A reconstructed revision-4315 selection did reproduce the recorded
+successful task's exact input key, but cold planning still took 66.1 seconds.
+The repeated sibling experiment above keeps necessary-input admission enabled in
+both arms; it does not measure that prefilter's benefit. Its first cold selections
+took 58.7/68.3 seconds and next selections 3.1/2.7 seconds. Equal work counts and
+single-pair timing variability do not establish a benefit for the removed change.
+The controlled cold historical-admission comparison used the same saved revision,
+857 earlier epic jobs, 1,026 retained submissions and no preloaded CPU receipts:
+
+| Measurement | Previous admission | Necessary-input admission |
+| --- | ---: | ---: |
+| Local planning elapsed (one sample each) | 102.6 s | 66.1 s |
+| Context preparations | 6,787 | 3,231 |
+| Packet probes | 6,565 | 3,089 |
+| Detailed record-array characters processed | 556,979,674 | 220,758,940 |
+| Historical snapshot reads | 4 | 0 |
+
+Assertions compared the **complete selected task and all context bodies**, report
+and planning decisions exactly, not only their IDs. Both selected the original
+recorded successful task's input key. This is a 60.4% deterministic character-work
+reduction and 35.5% lower observed local planning time in that pair. It is not a
+live end-to-end speed guarantee or a question-yield improvement. A genuinely
+admitted next-task workload still needs qualification. Private data and replay
+artifacts stay outside committed fixtures.
+
+Post-check read-only comparisons against the live store found identical target
+project rows in all five checked authoritative tables: project (one), revisions
+(4,316), jobs (3,875), submissions (1,027) and execution state (one). Only disposable
+planning caches in the isolated copy were written. The production store was
+never opened by the application store/migration writer during this qualification.
+
+No faster model, automatic retry, raised timeout or increased package allowance
+is part of these changes. Question yield and publication throughput remain
+separate unresolved qualification requirements.
+
+Verification: all **289 targeted discovery/planning/reuse/collection tests**,
+`npm run check`, desktop TypeScript checking (`tsc -p tsconfig.desktop.json
+--noEmit`) and `git diff --check` passed. Coverage includes cancellation, stale
+edits, malformed replies, preserved paid layouts/attempts, completed lossless
+equivalence, portable continuation and upgrade/reopen behavior.
+
+Follow-up commit qualification: `npm test` passed its 1,168-test pretest and
+921-test main phases; its posttest phase initially had one timing-dependent
+failure (486/487). A 20 ms fixture grant could expire during preparation before
+the intended request-timeout assertion. The fixture now advances a mocked request
+timer only after dispatch, with a separate zero-allowance test proving that
+pre-dispatch expiry spends no attempt. All 21 tests in that file and the rerun
+488-test posttest phase pass. Production timeout behavior was not relaxed.
+`npm run check`, `npm run build:desktop`, all five
+`npm run test:browser:saved-conflict` scenarios and diff checks also pass. The
+existing large UI-chunk warning remains. No installer activation or live-model
+run was performed.
+
+## Build identification and check-local diagnostic trail (2026-11-29)
+
+Discovery exports now distinguish `exportedBy` (the app producing the download)
+from `measurements.build` (the process recording a run). Optional historical build
+fields stay absent. Version/commit alone cannot distinguish dirty development
+builds, so the descriptor also contains a source/build-input fingerprint and dirty
+flag. Packaged desktop builds use a build-time artifact, never inspect the user's
+repository. Source processes collect once; Git failures, deleted/unavailable
+inputs, symlinks or bounded size limits produce explicit unknown identification.
+The fingerprint excludes test/check files where selected by its versioned rule
+and is not a binary signature.
+
+New staged discovery metrics retain at most 96 decision events, with an explicit
+overflow count. Each validated check identifies its request/receipt/batch, reused
+status, incoming/outgoing proposal counts and removed incoming-draft indexes.
+The current keep-only verifier does **not** explain why it removed a question:
+the export says `not-reported-by-verifier`, never invents a duplicate/conflict or
+preference verdict. Model evidence blockers, local response/attempt limits,
+citation rejection and empty screens are separate fixed categories.
+
+Blocker/check packets also record numeric direct requirement/question/answer
+link gaps, including how many are outside the original union. These are structural
+packet observations, **not proof they caused the model's blocker**; missing
+records that prevent measurement produce null/`unavailable`, not zero.
+No record IDs, drafts, prompts, blocker prose, paths or credentials enter this
+metadata report. Private logs retain their existing separate privacy warning.
+
+Instrumentation changes no model prompt, scheduling, verification verdict or
+attempt ledger. Events add no persistence calls; they ride existing measurement
+checkpoints. A single job-local link index serves its events. Retained trace size
+is bounded, but stored diagnostics still grow with job count. Source identification
+uses bounded local Git/file reads once per process (up to 10,000 inputs, 16 MiB per
+file/64 MiB total); packaged identification reads one manifest capped at 16 KiB.
+SQLite 103's unsupported-format partial index keeps routine version admission off
+full diagnostic-history decoding. No production latency gain is claimed for this
+visibility-only change.
+
+Verification: **39 diagnostics/package tests**, type check, complete desktop build,
+compiled packaged-manifest smoke check and the focused epic-review browser check
+passed. The index regression includes 2,000 ordinary historical jobs and checks
+the actual query plan; trace overflow and zero-extra-write/call behavior are
+asserted deterministically. The desktop UI retains its existing large-chunk build
+warning. No live inference, installed-app activation or production data write was
+performed.
+
+## Linked decisions and repeated blocked groups (2026-11-29)
+
+The latest user-supplied collection took **505.6 seconds** for two questions:
+48 adapter attempts, 128.6 seconds initial planning, 329.9 seconds inside requests
+and 47.0 seconds other local work. Five of ten packages blocked on missing
+supporting originals; three completed with no surviving questions. The two
+successful packages used 31 requests combined. The ten-package safety ceiling,
+not a complete scope review, ended collection below target 10.
+Across all 20 exported tasks (two collections), elapsed task time was 956.4 seconds,
+with 72 attempts and 13 evidence-blocked tasks. These are not one uninterrupted
+wall-clock interval. Separately, the latest publication measurement was still
+pending at 69.5 seconds and about 208 MB of artifacts; it must not be added as a
+known serial part of discovery.
+
+Implemented:
+
+- Fresh `decision-support-units-v5` packing carries direct requirement-linked
+  questions, original answers and declared current answers with the requirement.
+  Previous grouping paired answers with questions but could still separate both
+  from the target. Other originals are retained in full mandatory verification;
+  broad motivation/dependency closure is not presumed read.
+- Supported targets use one proposal pass rather than three sampled passes.
+  Unsupported/unlinked targets retain multi-frontier selection. This trades
+  unsampled candidate breadth for a supported target pass, never verification
+  coverage or a fabricated question quota.
+- Compatible old candidate blockers can explicitly continue with bounded
+  original-union supplementation, retaining their layout, paid prefix and attempts.
+  No-fit, exhausted or already-supplemented steps do not obtain new allowances.
+- Non-pending root groups reuse bounded local scheduling receipts after unrelated
+  jobs append. An invocation-local first-target index and memoized relevant-job
+  hashes avoid serializing the growing full job archive per group. Exact project,
+  submission, relevant-job and referenced-source changes invalidate the receipt.
+  Existing 4,096-entry/8 MiB failure-pool limits also bound these receipts.
+
+Deterministic checks so far:
+
+| Fixture | Result |
+| --- | --- |
+| Late-sorted original question/answer, 30 large shared notes | Old first packet lacks the pair; new proposal and check packets retain exact pair |
+| Supported surviving question | One proposal + four checks = five requests; all 34 mandatory originals checked |
+| Proposal pass count on that original layout | Three before, one for supported fresh work |
+| Two blocked groups followed by new work, including reopen | 39 cold context preparations versus 13 warm; identical next task/report |
+| Historical blocked multi-frontier candidate | Same layout/plan key, first accepted receipt retains two charged attempts; portable continuation never repeats it |
+
+All **234 targeted discovery/planning/reuse tests** pass, along with the type check,
+desktop TypeScript emission and diff check. Malformed/cancelled/stale checks cannot
+publish the draft. Future grouping markers
+roll back the forward migration; old paid schedules and portable continuation remain
+covered. These are fixture work counts, **not production speed or yield gains**.
+There were no live model calls, production-store edits or installer activation.
+Publication throughput, large mandatory-check counts, absent provenance and
+original chains that cannot fit remain limitations. This does not qualify every
+reported production blocker as recoverable.
+
 ## Planning overhead: action-local cache reads and scalar revision checks (2026-11-28)
 
 Source tracing found avoidable work around the CPU planner, independently of model

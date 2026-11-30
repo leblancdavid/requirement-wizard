@@ -22,14 +22,16 @@ export function BlockingInputList({ availability, submissions, open }: {
   </section>;
 }
 
-export function ItemProcessingNotice({ submission, error, resume, disabled }: {
-  submission?: Submission; error?: string; resume?: () => void; disabled?: boolean;
+export function ItemProcessingNotice({ submission, error, resume, resolve, disabled }: {
+  submission?: Submission; error?: string; resume?: () => void; resolve?: () => void; disabled?: boolean;
 }) {
   if (!error && submission?.status !== "needs-attention") return null;
   return <section className="error item-processing-error" aria-label="Item processing error">
     <DiagnosticNotice detail={error || submission?.diagnostic} summary={submission?.status === "needs-attention" ? submission.contextBlock ? "Your response is saved, but there is too much related information to review in one step." : "Your response is saved, but its review needs attention." : undefined} alert />
     {submission?.status === "needs-attention" && submission.conflict && <p>Review the current item and any linked decisions before submitting again. Logs describe the earlier attempt, not necessarily the current blocker.</p>}
-    {submission?.status === "needs-attention" && !submission.conflict && <><p>Your answer and progress are saved. Continue its review without entering the answer again. Uses your AI plan.</p>{resume && <button type="button" className="secondary" disabled={disabled} onClick={resume}>Continue review</button>}</>}
+    {submission?.status === "needs-attention" && !submission.conflict && (resolve
+      ? <><p>A decision is needed before review can finish. Choose the rule to follow in Design or Review; repeating the check does not resolve a conflict.</p><button type="button" className="primary" disabled={disabled} onClick={resolve}>Make a decision</button></>
+      : <><p>Your answer and progress are saved. Continue its review without entering the answer again. Uses your AI plan.</p>{resume && <button type="button" className="secondary" disabled={disabled} onClick={resume}>Continue review</button>}</>)}
   </section>;
 }
 
