@@ -433,12 +433,15 @@ function computeRecordStagedReview(project: Project, base: EpicReview, onPrepare
       epicWorkflowReview: { kind: review.kind, recordIDs: review.recordIDs, epicIDs: review.epicIDs, finalResponseRequired: true,
         instruction: "QUESTIONS ONLY exact-record fallback. The full mandatory evidence union is distributed across saved batches; links are navigation, not evidence detailed here. Exact targets and initial human input are repeated. Other linked sources, answers, confirmations and dependency constraints are read and checked separately, not dropped or assumed reviewed. Return consequential gap questions only; requirements and unrelated arrays must be empty. Do not infer missing choices from an omitted linked record. A human answer without its question, or a confirmation without its target, is insufficient to invent intent. If an indispensable comparison cannot be made safely, return reviewBlocked. Proposals remain untrusted drafts until every original record batch has independently checked them. No edits, research, loads, approval, completeness or implementation claims." },
     };
-    let wire: unknown = data;
+    // Encoders are pure: reuse the measured size of the representation actually
+    // adopted instead of serializing that same growing packet again per encoder.
+    let wire: unknown = data, wireCharacters = JSON.stringify(data).length;
     for (const encode of [shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure]) {
-      const next = encode(wire).data; if (JSON.stringify(next).length < JSON.stringify(wire).length) wire = next;
+      const next = encode(wire).data, nextCharacters = JSON.stringify(next).length;
+      if (nextCharacters < wireCharacters) { wire = next; wireCharacters = nextCharacters; }
     }
     const context: ContextPack = { data: wire, manifest: { revision: project.revision, focusEpicID: review.epicID,
-      characters: JSON.stringify(wire).length, budget: 96000, includedIDs: records.filter((r) => included.has(r.record.id)).map((r) => r.record.id),
+      characters: wireCharacters, budget: 96000, includedIDs: records.filter((r) => included.has(r.record.id)).map((r) => r.record.id),
       omittedIDs: [...ids].filter((id) => !included.has(id)), epicIDs: original.epicIDs, partial: true, isolatedTask: true,
       taskRecordIDs: review.recordIDs, epicReview: review,
       sectionCharacters: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, JSON.stringify(value).length])),

@@ -4,7 +4,7 @@ import { currentDecisionProjection, reviewSnapshot } from "./current-decisions.j
 import { gapInstructions, type GapLens } from "./gap-types.js";
 import { evidenceGraph, type EvidenceGraph } from "./evidence-graph.js";
 import { createHash } from "node:crypto";
-import { literalSharingCache, type LiteralSharingCache } from "./literal-sharing.js";
+import { encodeLiteralSharing, literalSharingCache, type LiteralSharingCache } from "./literal-sharing.js";
 
 export type ContextTask = {
   focusEpicID?: string; requiredEpicIDs?: string[]; recordIDs?: string[]; budget?: number;
@@ -58,21 +58,9 @@ export function shareRepeatedText(data: unknown, compactInstructions = false, sh
   const encode = (value: unknown, field = ""): unknown => {
     if (typeof value === "string") {
       if (!textFields.has(field) || value.length < minimumTextLength) return value;
-      let parts: Array<string | { sharedTextID: string }> = [value];
-      for (const [index, text] of repeated.entries()) {
-        const id = `text-${index + 1}`;
-        parts = parts.flatMap((part): Array<string | { sharedTextID: string }> => {
-          if (typeof part !== "string" || !part.includes(text)) return [part];
-          const pieces = part.split(text);
-          const result: Array<string | { sharedTextID: string }> = [];
-          pieces.forEach((piece, index) => {
-            if (index) { result.push({ sharedTextID: id }); values[id] = text; references++; }
-            if (piece) result.push(piece);
-          });
-          return result;
-        });
-      }
-      return parts.length === 1 ? parts[0] : { textParts: parts };
+      const encoded = encodeLiteralSharing(value, repeated, values);
+      references += encoded.references;
+      return encoded.value;
     }
     if (Array.isArray(value)) return value.map((item) => encode(item, field));
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, encode(item, key)]));

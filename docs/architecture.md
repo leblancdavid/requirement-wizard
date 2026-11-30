@@ -2,6 +2,47 @@
 
 ## Efficiency design checklist
 
+Publication can reuse bounded current-snapshot string references after first-use
+historical object authentication, not on digest membership alone. At most 4,096
+current strings already owned by delta comparison receive reference metadata;
+ordinary historical strings retain their 16-MiB memo. Exact byte lengths are
+reused only for immutable authenticated matches and still charged on every
+occurrence against the expanded-snapshot limit. History sharing defers building
+cache-hit containers without adding a new cache to its existing 8-MiB structural
+pool. An experimental short primitive-digest cache was removed after the
+actual-workload sample failed to improve history time. No growing
+history index, startup scan, persisted format or model request is added. See
+[qualification](storage-optimization.md#authenticated-current-snapshot-references-and-history-allocation-2026-11-30).
+
+The next planning slice (2026-11-30) reuses already-measured wire sizes, measures
+evidence only once for stage reservation and memoizes at most eight numeric
+app-owned envelope sizes. Actual evidence is always measured, including after
+caller mutation; no context/body cache is introduced, and fixed policy slots do
+not retain caller-held strings or their possible parent JSON buffers. Literal-plan keys hash
+length-framed UTF-16 directly without per-input JSON escaping. Existing literal
+cache bounds remain 64 plans/2 MiB; a per-text cache experiment was discarded.
+No source/history/model identity changes or startup scans are added. See
+[same-input measurements](discovery-performance.md#exact-planning-size-reuse-and-utf-16-literal-keys-2026-11-30).
+
+Publication snapshot sharing retains the same estimated 16-MiB string-memo bound.
+After failed admission signals pressure, the next authenticated manifest releases
+only memoized versions absent from that snapshot. The temporary needed-key set is
+bounded by already-cached entries, not the full history. Still-needed entries are
+not displaced during a sequential oversized scan, avoiding ordinary LRU thrashing.
+Every uncached record still undergoes the existing read, inflate, digest and size
+checks. No derived-cache generation, artifact bytes or authoritative state change;
+there is no startup work or model call. See
+[snapshot-reader measurements](storage-optimization.md#pressure-aware-publication-snapshot-sharing-2026-11-30).
+
+Literal substitution (2026-11-30) keeps the same longest-first plan and exact
+wire representation, but allocates a replacement array only after a match. Once
+every literal fragment is shorter than the shortest candidate it stops scanning;
+this is an exact impossibility test, not evidence truncation. Temporary parts
+remain bounded by the input and actual substitutions, with no new retained cache,
+startup work, history scan or AI request. Packing counts/characters are unchanged;
+the affected cost is per-probe encoding and transient allocation, not fewer
+mandatory checks. See [measurements and limits](discovery-performance.md#literal-substitution-without-negative-replacement-arrays-2026-11-30).
+
 The 2026-11-30 planning correction checks necessary input/plan-key equalities
 before rendering historical partitions. A bounded 32-entry invocation-local
 mandatory-original subset index can reject completed equivalence, never grant

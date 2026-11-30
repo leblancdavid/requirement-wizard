@@ -1,5 +1,189 @@
 # Lossless local database compaction
 
+## Authenticated current-snapshot references and history allocation (2026-11-30)
+
+Publication can borrow up to **4,096** already-live current comparison strings.
+Their digest index does **not** grant authority: the first historical occurrence
+must still load, inflate and authenticate its cached object (or use an existing
+authenticated memo entry). Only then can later matching identities reuse the
+current string and its exact measured byte length. Every occurrence still counts
+toward the 64-MiB expanded-snapshot bound. Other historical strings retain the
+existing 16-MiB pressure-aware memo. This avoids retaining a second historical
+copy of evidence that the delta builder already needs as its current baseline.
+
+The additional index and reader-local authentication set are bounded metadata,
+not another growing history/body cache. The index copies string references, not
+caller-owned arrays/objects; caller mutations cannot change its contents.
+Changing reference sets, clearing the reader, failed authentication and failed
+transactions release the associated authentication grants. The store clears the
+reader before continuation staging. Oversized current inventories beyond 4,096
+distinct strings use the ordinary validated path. Cold/older cache computation
+and its generation-1/2 upgrades are unchanged; matching current identities never
+excuse a missing/corrupt cached object's first authentication.
+
+History structural sharing now constructs a replacement array/object only after
+its exact signature misses the sharing cache. The existing 8-MiB/8,192-entry
+structural sharing pool, signature hashes, negative-zero treatment, evidence
+values and sharing/admission decisions are unchanged; no extra text cache is
+introduced. An experimental 256-entry short primitive-digest cache was removed:
+it avoided only 268,219 of 4,891,052 hashes in the actual history and its measured
+history replay increased from 9.2 to 11.4 seconds. The experiment also used
+per-node deferred-construction closures, replaced by plain child references.
+These samples do not isolate the cache's contribution, and neither that cache
+nor the closure implementation is retained.
+
+Neither optimization adds startup work, model calls, database/artifact growth or
+new persisted formats/freshness keys. These are publication-local computations;
+SQLite 105, portable files and disposable snapshot generation 3 remain compatible.
+
+### Actual-workload qualification
+
+Fresh processes published the same already-audited private revision-4316 copy
+under the unchanged `--max-old-space-size=256` cap. The baseline includes the
+preceding pressure-aware memo optimization:
+
+| Stored publication measurement | Previous optimized baseline | Final reference/deferred-container implementation |
+| --- | ---: | ---: |
+| Object reads / inflates / authentications | 259,427 | 5,108 |
+| Authenticated object/reference hits | 1,714,679 | 1,968,998 |
+| Snapshot-read interval | 19.5 s | 2.0 s |
+| History preparation | 9.0 s | 9.7 s |
+| Selection interval | 12.1 s | 12.1 s |
+| Total publication interval | 50.4 s | 31.9 s |
+
+The same actual save performs **98.0% fewer object reads**; this final elapsed
+sample is **36.8% shorter overall**, not a guaranteed percentage or installed-app
+result. History/selection speed is **not** established by that pair. The earlier
+identity-only trial took 37.4 seconds, with a 7.95-second snapshot-read interval:
+it did not yet reuse exact immutable reference byte lengths. An intermediate
+byte-length implementation with the subsequently rejected primitive cache and
+closures took 33.4 seconds (2.03-second snapshot reads, 11.3-second history).
+The final version retains byte-length reuse but not that extra digest cache.
+Timing variability and the earlier non-improving memo-only pair below remain
+part of the qualification record.
+
+All **eight** publications (the four prior trials and these four) preserve all
+**2,318 file hashes**, all authoritative physical table hashes, 1,341 selected
+jobs, 865 snapshots, 162,171,083 continuation bytes and 216,313,651 artifact bytes.
+Warm snapshot normalization, cache writes, full source reads and source hashing
+remain zero. No live-store/workspace write or model call was made. Private
+research copies/exports stay ignored, separate from application state.
+
+The independent history replay covers all **3,875** stored jobs, not just the
+1,341 selected for publication. Its deferred-only sample took 9.1 seconds versus
+9.2 seconds before: essentially similar time, not a qualified history speedup.
+Exact job hashes, ordered sharing hits/misses and the 7,452,288-byte peak sharing
+cache estimate are preserved. A separate work-count run compares **448,712**
+container occurrences (which the previous implementation always materialized)
+with **134,947** output containers actually constructed now: **69.9% fewer
+replacement containers**, not fewer decoded input/temporary signature containers
+or a measured peak-memory reduction. All 4,891,052 signature hashes remain.
+That count run overlaps the test suite; its 13.6-second timing is excluded from
+the elapsed comparison. Selection (~12 seconds) and history (~9–10 seconds)
+are now the major remaining local-save phases. All-cold publication, real-export
+import memory, peak heap/RSS, full repository/browser checks and an installed
+desktop activation remain unqualified for this slice.
+
+All **564 targeted tests**, `npm run check`, desktop TypeScript checking and diff
+checks passed. Coverage includes bounded/reference-index mutation, oversized
+repeated scans, initial corrupt-object authentication, every-occurrence size
+accounting, changed-reference/failed-transaction grant clearing, old cache/schema
+upgrades, source invalidation, portable adoption and publication failure/recovery.
+
+## Pressure-aware publication snapshot sharing (2026-11-30)
+
+The existing publication-local 16-MiB exact-string memo admitted its first fitting
+records forever, even when later snapshots stopped using those versions.
+Under pressure it now releases only versions absent from the next authenticated
+manifest. It retains needed records during an oversized scan rather than evicting
+them to admit the scan's tail; ordinary LRU would make repeated scans all misses.
+The temporary needed-key set contains at most the already-memoized entries.
+Oversized/unretained originals still load and validate in full. Retention before
+pressure, cache clearing and transactional failure behavior remain unchanged.
+
+Read-only SQLite comparison on the isolated real copy covers all **868** existing
+generation-3 warm snapshots (not exactly the export's 865 selected snapshots).
+Each revision's complete encoded fields/order/scalar-array-null distinctions
+produced identical content hashes:
+
+| Reader-only measurement | First-fill memo | Pressure-aware memo |
+| --- | ---: | ---: |
+| Object reads / inflates / authentications | 415,007 | 261,832 |
+| Authenticated memo hits | 1,567,648 | 1,720,823 |
+| Observed elapsed including content hashing | 45.9 s | 34.7 s |
+| Normalizations / cache writes / full source reads | 0 | 0 |
+
+This is 36.9% fewer object reads, with the same long-lived memo bound and exact
+snapshot outputs. The single elapsed pair is a reader replay, not a full-save,
+all-cold, peak-memory or live-workspace performance qualification. Original
+revision authentication, record digests, size bounds and fallback were not relaxed;
+SQLite/portable formats and disposable generation remain unchanged.
+
+All **551 targeted tests**, the ordinary TypeScript check and desktop TypeScript
+check passed, including a moving-working-set memo regression and an independently
+implemented first-fill reference, repeated oversized scans, bounded retention,
+clearing, source replacement/corruption, generation-1/2 upgrades, portable adoption
+and publication ownership/failure recovery. No model call or production-folder
+write was made.
+
+### Full capped-memory publication qualification
+
+The current copied revision 4316 was also published to fresh private folders with
+`--max-old-space-size=256`. This state includes the queued, unapplied answer saved
+after the diagnostics export, so it is not an exact replay of that earlier save.
+Both source variants preserve the same input state and export 1,341 jobs,
+865 snapshots, 162,171,083 continuation bytes and 216,313,651 total artifact bytes.
+All **2,318 actual file hashes** match between variants. Physical-row audits match
+the target project's project/revision/job/submission/execution tables and the
+shared immutable revision-object/check tables; no authoritative data was changed.
+Only copied folder bindings and disposable computation are allowed to differ.
+
+| First full-save sample (stored publication metrics) | First-fill memo | Pressure-aware memo |
+| --- | ---: | ---: |
+| Object reads | 411,859 | 259,427 |
+| Snapshot-read interval | 30.3 s | 25.6 s |
+| History preparation | 9.1 s | 12.4 s |
+| Total publication interval | 62.8 s | 65.7 s |
+
+**This first full-save pair does not qualify an overall speedup.** Lower read work
+and its shorter interval were offset by slower history/selection and other phases.
+The saved publication interval is not the whole qualification-script duration.
+The baseline reached durable `saved` state with its lease released, but a naive
+post-publication audit rebuilt every full historical revision and hit the
+300-second wrapper limit. A separate read-only recovery verified its completed
+journal, every file hash and exact physical source rows. Subsequent audits compare
+raw manifests and shared objects once instead of reconstructing thousands of full
+projects; the application timeout and memory limits were not raised.
+
+A second comparison used the corrected physical audits for **both** variants,
+fresh processes/folders and the same already-audited private database:
+
+| Repeat full-save sample | First-fill memo | Pressure-aware memo |
+| --- | ---: | ---: |
+| Object reads | 411,859 | 259,427 |
+| Snapshot-read interval | 40.3 s | 26.7 s |
+| History preparation | 12.9 s | 12.9 s |
+| Total publication interval | 82.1 s | 70.4 s |
+
+Every file hash, authoritative table hash, selected-job/snapshot count and byte
+total matches across **all four** publications. All finish under the unchanged
+old-space cap. The repeat demonstrates a shorter save in that pair, but the
+62.8–82.1-second baseline range and overlapping candidate range mean these few
+samples do **not** establish a reliable fixed-percentage overall improvement.
+The repeatable work result is 37.0% fewer object reads in the actual save path;
+selection, history preparation and total-save variability remain open bottlenecks.
+
+The memo adds a manifest-key/memo pass only under pressure. Histories with few
+obsolete versions can receive little read benefit; preserved oversized-scan hits
+are not a claim of universal faster execution. Switching repeatedly among disjoint
+historical working sets can reload versions that were evicted as unnecessary for
+the intervening snapshot. All-cold publication, real-export
+import memory, peak heap/RSS and an updated installed desktop remain unqualified.
+Qualification retained two secondary database copies and four generated export
+folders separately for review. Those finite private research artifacts are not
+created by application startup, refresh or the memo optimization; production
+database/artifact growth is unchanged.
+
 ## Portable-save memory qualification on an isolated real copy (2026-11-28)
 
 The user approved investigating the reported save crash. A read-only SQLite backup

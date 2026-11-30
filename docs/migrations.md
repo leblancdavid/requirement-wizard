@@ -1,5 +1,70 @@
 # Data migrations and upgrade compatibility
 
+## Borrowed snapshot references and deferred history containers (2026-11-30)
+
+SQLite remains 105; portable formats and disposable snapshot generation 3 are
+unchanged. No forward migration, startup backfill or paid-work replay is needed.
+Publication borrows a bounded index of current comparison strings but still
+authenticates each matching historical object on first use. Subsequent uses
+reuse only that reader's authenticated identities, including their exact size;
+expanded snapshot bounds, original revision authentication and corrupt-cache
+fallback remain mandatory. No persisted digest or source is reinterpreted.
+
+History sharing defers constructing cache-hit containers under the identical
+ordered signature/hash rules, without introducing another cache.
+It changes no saved job/evidence values, IDs, receipts, attempts or freshness.
+The extra indexes are discarded on clear/failure, never exported or migrated.
+All 564 targeted tests and both TypeScript checks pass, including old-format
+upgrade/reopen, interruption, corruption, reference changes, failed transactions,
+expanded-size bounds and portable adoption. Eight real-copy capped publications
+retain all 2,318 artifact hashes and authoritative table hashes.
+See [implementation and qualification](storage-optimization.md#authenticated-current-snapshot-references-and-history-allocation-2026-11-30).
+
+## Exact planning measurements and publication memo reclamation (2026-11-30)
+
+SQLite remains 105. Portable formats, cache generation 3, assessments, paid
+layouts/attempts and all persisted context/freshness keys remain unchanged.
+No forward data migration or startup backfill is needed:
+
+- Reusing a pure encoder's measured size and deriving phase reservation from exact
+  evidence plus fixed app-owned envelopes preserves the previous complete JSON
+  sizes. Evidence itself is never cached by the envelope memo.
+- The literal-plan cache uses a new **process-local disposable** key namespace,
+  `literal-utf16-frames-v1`. Length-framed UTF-16 preserves exact string identity,
+  order and repetition without JSON escaping. No old persisted key is
+  reinterpreted, and the legacy substitution plan/wire representation is unchanged.
+- Publication's bounded exact-string memo can reclaim obsolete versions under
+  pressure. Eviction changes only which original strings need reauthentication,
+  not their content, admission or authority. Existing generation-1/2 upgrades,
+  source-digest invalidation, transactional recovery and original fallback remain.
+
+Saved work must not be reset or repeated because of any of these internal
+computation changes. The 551-test targeted run covers old reader upgrades, repeated
+reopen, source invalidation, interrupted recovery, preserved paid layouts and
+portable continuation. Four capped-memory publications preserve all 2,318 artifact
+hashes and the authoritative physical project/history tables. See
+[planning qualification](discovery-performance.md#exact-planning-size-reuse-and-utf-16-literal-keys-2026-11-30)
+and [snapshot qualification](storage-optimization.md#pressure-aware-publication-snapshot-sharing-2026-11-30).
+
+## Exact literal substitution work (2026-11-30)
+
+SQLite remains 105; portable, evidence and assessment formats are unchanged.
+The literal encoder applies the same frozen longest-first substitution plan,
+with identical reference IDs/counts, dictionary insertion order and encoded bytes.
+It avoids replacement-array allocation for an unsuccessful candidate and stops
+only when no remaining literal fragment can contain even the shortest planned
+candidate. No context selection, hash, freshness rule or admission policy changes.
+
+No data migration, startup backfill, cache generation change or model replay is
+needed. Existing paid layouts/attempts and compatible completed work remain valid.
+Independent legacy-encoder comparisons cover all three phrase policies, Unicode,
+overlapping matches and exact dictionary/JSON order. The real-store replay
+compares complete selected task/context bodies, report and planning decisions,
+not merely expanded meaning or selected IDs. A separate real-store audit preserved
+all saved plan keys for 19 schedules/274 packets; the 494-test targeted run includes
+portable adoption, reopen, old paid layouts, cancellation and stale-input gates. See
+[qualification](discovery-performance.md#literal-substitution-without-negative-replacement-arrays-2026-11-30).
+
 ## Exact negative planning admission (2026-11-30)
 
 SQLite remains 105; portable formats and all semantic/model identities are

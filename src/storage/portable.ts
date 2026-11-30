@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { SnapshotReferences } from "./portable-snapshots.js";
 import { decodeContinuationParts } from "./continuation-parts.js";
 import { validateEpicStages } from "../core/epic-stages.js";
 import { z } from "zod";
@@ -79,7 +80,7 @@ function portableJob(job: Job, linked: boolean, definitionKey: (epicID: string) 
 /** Retain reusable outcomes and unfinished work, not the activity stream. Snapshots
  * are exact deltas against the current project, not every intermediate revision. */
 export function continuationState(project: Project, jobs: Job[], submissions: Submission[], snapshot: (revision: number) => Project,
-  portableSnapshot: (revision: number) => Project | PortableSnapshotRecords = snapshot,
+  portableSnapshot: (revision: number, references?: () => SnapshotReferences) => Project | PortableSnapshotRecords = snapshot,
   refinementSnapshot: (revision: number) => DecisionEvidenceProject = snapshot, profile?: ContinuationProfile,
    options: { transferJobs?: boolean; releaseHistory?: () => void; consumeJobs?: (jobs: Job[]) => boolean;
      consumeObjects?: (objects: Record<string, unknown>, shape: ReturnType<typeof portableStateShape>) => void } = {}): Continuation {
@@ -309,6 +310,10 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
   const baseJSON = new Map(Object.entries(base).filter(([, value]) => !Array.isArray(value)).map(([key, value]) => [key, JSON.stringify(value)]));
   const baseItems = new Map(Object.entries(base).filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
     .map(([key, value]) => [key, value.map((item) => JSON.stringify(item))]));
+  let references: SnapshotReferences | undefined;
+  // Readers that do not use identity reuse incur no index/hash construction.
+  const currentReferences = () => references ??= new SnapshotReferences({ format: "portable-records-v1",
+    fields: Object.keys(base).map(key => [key, baseItems.get(key) ?? baseJSON.get(key) ?? null]) });
   const snapshots: Record<string, Delta> = {};
   const objects: Record<string, unknown> = {};
   const consumedObjects = new Set<string>(), compatibilityObjects: Record<string, unknown> = {};
@@ -337,7 +342,7 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
     // set by its number of areas, even when the resulting deltas are tiny.
     let original: Project | PortableSnapshotRecords;
     const readStarted = performance.now();
-    try { original = portableSnapshot(revision); }
+    try { original = portableSnapshot(revision, currentReferences); }
     catch (error) {
       if (optionalBaselineRevisions.has(revision) && !requiredRevisions.has(revision)
         && error instanceof Error && error.message === "Project or revision not found.") continue;

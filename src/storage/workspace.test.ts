@@ -235,6 +235,28 @@ test("streamed continuation preserves artifact/manifest bytes, journal compatibi
   } finally { f.cleanup(); }
 });
 
+test("publication sharing avoids constructing already-shared containers without another text cache", () => {
+  const pool = new PublicationObjects();
+  const input = { status: "completed", attempt: 0, records: ["é😀", null, undefined, -0] };
+  const original = structuredClone(input), first = pool.share(input), initial = pool.workProfile();
+  for (let index = 0; index < 5000; index++) {
+    assert.equal(pool.share(structuredClone(input)), first);
+    assert.equal(pool.share("completed"), "completed");
+  }
+  assert.deepEqual(first, original); assert.deepEqual(input, original);
+  const repeated = pool.workProfile();
+  assert.equal(repeated.containers, initial.containers, "Cache hits cannot construct temporary replacement containers");
+  assert.equal(repeated.hashes - initial.hashes, 45000, "Exact signature hashing and traversal are not skipped");
+  for (let index = 0; index < 1000; index++) {
+    const value = `${index}-${"x".repeat(245)}`;
+    assert.equal(pool.share(value), value);
+  }
+  const long = "Original evidence".repeat(1000);
+  assert.equal(pool.share(long), long);
+  pool.clear();
+  assert.deepEqual(pool.share(input), original);
+});
+
 test("publication sharing preserves exact ordered JSON and copy-on-write portable sanitization", () => {
   const f = fixture();
   try {

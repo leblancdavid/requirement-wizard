@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 /** Pure literal-compression work only, never context, permission or model verdict
  * reuse. The key includes every participating string in its exact traversal order.
- * JSON escaping distinguishes lone surrogates that UTF-8 hashing would collapse. */
+ * Length-framed UTF-16 distinguishes lone surrogates without repeated JSON escaping. */
 export class LiteralSharingCache {
   private readonly entries = new Map<string, { repeated: readonly string[]; bytes: number }>();
   private bytes = 0;
@@ -11,8 +11,11 @@ export class LiteralSharingCache {
   constructor(private readonly limits = { entries: 64, bytes: 2 * 1024 * 1024 }) {}
   profile() { return { hits: this.hits, misses: this.misses, entries: this.entries.size, bytes: this.bytes }; }
   plan(strings: readonly string[], sharePhrases: boolean, phrasePolicy?: "joint-v1"): readonly string[] {
-    const digest = createHash("sha256").update(JSON.stringify([sharePhrases, phrasePolicy]));
-    for (const text of strings) digest.update(JSON.stringify(text)).update("\0");
+    // Disposable cache identity only, not any persisted context/evidence hash.
+    // A decimal code-unit length followed by exactly that many UTF-16 units
+    // preserves boundaries, order and multiplicity even with embedded NUL/colon.
+    const digest = createHash("sha256").update(JSON.stringify(["literal-utf16-frames-v1", sharePhrases, phrasePolicy]));
+    for (const text of strings) digest.update(`${text.length}:`).update(text, "utf16le");
     const key = digest.digest("hex"), cached = this.entries.get(key);
     if (cached) {
       this.hits++; this.entries.delete(key); this.entries.set(key, cached); return cached.repeated;
@@ -36,6 +39,46 @@ export class LiteralSharingCache {
   }
 }
 export const literalSharingCache = new LiteralSharingCache();
+
+type LiteralPart = string | { sharedTextID: string };
+
+/** Apply the frozen longest-first plan without allocating an array for every
+ * unsuccessful candidate. Reference IDs, first-use dictionary order and counts
+ * are identical to the original flatMap/split encoder. The pass counter is local
+ * work metadata only; it is never included in the encoded evidence. */
+export function encodeLiteralSharing(value: string, repeated: readonly string[], values: Record<string, string>) {
+  let parts: LiteralPart[] = [value], references = 0, passes = 0;
+  let longest = value.length;
+  const minimum = repeated.at(-1)?.length ?? Infinity;
+  for (const [index, text] of repeated.entries()) {
+    // Plans are longest-first. Once every remaining literal is shorter than the
+    // smallest candidate, later substitutions are impossible, not just unlikely.
+    if (longest < minimum) break;
+    passes++;
+    const id = `text-${index + 1}`;
+    let next: LiteralPart[] | undefined;
+    longest = 0;
+    for (let at = 0; at < parts.length; at++) {
+      const part = parts[at]!;
+      if (typeof part === "string") {
+        if (part.length >= text.length && part.includes(text)) {
+          next ??= parts.slice(0, at);
+          const pieces = part.split(text);
+          for (let piece = 0; piece < pieces.length; piece++) {
+            if (piece) { next.push({ sharedTextID: id }); values[id] = text; references++; }
+            const literal = pieces[piece]!;
+            if (literal) { next.push(literal); longest = Math.max(longest, literal.length); }
+          }
+          continue;
+        }
+        longest = Math.max(longest, part.length);
+      }
+      next?.push(part);
+    }
+    if (next) parts = next;
+  }
+  return { value: parts.length === 1 ? parts[0]! : { textParts: parts }, references, passes };
+}
 
 function prepareLiteralSharing(strings: readonly string[], sharePhrases: boolean, phrasePolicy?: "joint-v1") {
   const frequencies = new Map<string, number>();

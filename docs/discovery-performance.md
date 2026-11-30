@@ -1,5 +1,119 @@
 # Discovery and answer-processing performance
 
+## Exact planning-size reuse and UTF-16 literal keys (2026-11-30)
+
+This follow-up keeps the preceding literal-substitution change as its frozen
+source baseline. It changes neither proposal selection nor any paid schedule:
+
+- Record-staged packing reuses the size of the exact representation adopted at
+  each compression step, rather than serializing it again for the next comparison.
+- Draft reservation serializes the actual evidence once, not once per phase.
+  Only fixed app-owned envelope sizes are memoized (at most eight policy entries);
+  existing stage fields are overwritten exactly, and manifest size claims are
+  never trusted instead of actual data.
+- The disposable literal-plan key streams length-framed UTF-16 code units instead
+  of JSON-escaping every participating string. Order, multiplicity, embedded NULs,
+  colons and lone surrogates remain distinct. The longest-first plan, reference
+  IDs, encoded bodies and all persisted fingerprints remain unchanged. The
+  existing 64-plan/2-MiB accounting bounds are unchanged; no per-text cache remains.
+
+On the same isolated revision-4315 successful task, a native-JSON-call-counted
+comparison retained the complete selected task/context bodies, report and planning
+decisions exactly:
+
+| Instrumented local-planning measurement | Before | Combined candidate |
+| --- | ---: | ---: |
+| `JSON.stringify` calls | 2,137,761 | 1,236,143 |
+| Serialized JSON characters | 5,669,946,099 | 4,221,985,816 |
+| Observed elapsed | 42.9 s | 32.2 s |
+
+This is 42.2% fewer serialization calls and 25.5% fewer serialized characters.
+These totals include local keys/measurements, not only model-visible evidence.
+Both arms still make 3,231 preparations/3,089 packet probes over 220,758,940
+detailed record-array characters, select the recorded task and read zero historical
+snapshots. The elapsed pair is instrumented and is not a fixed-percentage production
+or live end-to-end guarantee.
+
+A separate fresh-process **uninstrumented** comparison took **48.6 → 44.2
+seconds**, with the same complete task/context bodies, report, planning decisions
+and work counts. It is a separate elapsed pair, not interchangeable with the
+instrumented timings or proof of a fixed 25% runtime gain. Timing variation remains
+material; the deterministic serialization reduction is the stronger work result.
+
+An intermediate exact size/envelope-only variant took 40.6 seconds. A bounded
+per-text digest cache experiment took 37.5 seconds and retained about 520 KiB of
+input metadata; it was removed in favor of the simpler direct-framing variant.
+Those single samples do not establish a universal ranking of cache policies.
+No budget, model call, original evidence or verification step was removed.
+Known envelope slots are initialized from app-owned policy constants; the cache
+does not retain caller-provided strings that might pin a large historical JSON
+buffer. An additional real-copy check preserved all 19 saved schedule keys across
+274 original packets.
+
+Verification: **551 targeted tests**, `npm run check` and desktop TypeScript
+checking passed. Coverage includes all saved reservation policies, stale manifest
+sizes, stage-field replacement, exact compressed/raw section sizes, UTF-16/frame
+boundaries, cache bounds, paid continuation, failure/cancellation, portable adoption,
+snapshot invalidation/upgrades and publication ownership/recovery. The full
+repository suite, browser checks and installer activation were not rerun.
+
+## Literal substitution without negative replacement arrays (2026-11-30)
+
+The next offline slice changes encoding work only, not discovery selection.
+The existing longest-first literal plan, every exact substitution/reference and
+dictionary insertion order remain unchanged. Unsuccessful candidates no longer
+allocate replacement arrays. Once every remaining literal fragment is shorter
+than the shortest planned candidate, substitution stops by exact impossibility.
+No additional cache or retained project/history graph is introduced.
+
+An independent pre-change encoder compares exact JSON, reference counts and
+dictionary order across all three phrase policies, overlapping strings, CRLF,
+Unicode and lone surrogates. A 256-original repeated-use fixture reduces candidate
+passes from 131,072 to 65,792 (49.8%) with identical output. Separately, the recorded
+successful task's 15 real packets contain 2,303 eligible text fields:
+5,134 candidate passes become 4,270 (16.8%), with exact encoded values, counts and
+dictionary order. These pass counts are not fewer evidence records or model calls.
+
+The same revision-4315 successful selection is compared with a detached
+`6b936a7` source baseline and the candidate, using fresh processes and cold
+invocation-local planning caches on the isolated store. All selected task/context
+bodies, reports and planning decisions are compared deeply. Packing work remains
+3,231 preparations, 3,089 probes, 220,758,940 detailed record-array characters and
+zero historical snapshot reads. The effect is lower encoding/allocation overhead
+inside those unchanged probes, not a new eligibility or verification shortcut.
+
+| Fresh-process local planning | Original encoder | Allocation-reduced encoder |
+| --- | ---: | ---: |
+| First unprofiled sample | 47.4 s | 42.0 s |
+| Second unprofiled sample | 64.1 s | 40.6 s |
+
+Both pairs retain exactly the recorded successful task and all compared output
+bodies. Samples ran sequentially, candidate then baseline; the baseline's wide
+variation means these are observations, not a fixed-percentage speed guarantee.
+No startup, live end-to-end, publication-throughput or peak-memory improvement
+is established. A separate profiled original run took 58.1 seconds; it is not
+used as the unprofiled comparison baseline.
+
+An additional saved-layout audit reconstructed 19 schedules/274 packets in the
+selected 19:40–20:12 historical interval and matched every saved plan key. This
+interval contains 19 saved epic jobs, not all 20 runs in the diagnostics export;
+an initial private-script expectation of 20 was corrected before running that
+layout audit. No failed layout comparison was excluded.
+
+Verification: all **494 targeted tests** passed across working-set/epic review,
+planning/reuse/linked evidence, question collection, saved-response stages,
+portable state and migrations. `npm run check`, desktop TypeScript checking and
+`git diff --check` passed. The full repository suite, browser checks, desktop
+build/installer activation and live inference were not rerun for this CPU-only
+change. Private replay artifacts stay excluded from Git; no production store or
+bound workspace was modified.
+
+Question yield is still unqualified. Additional private pre-packing experiments
+with primary-text ranking, provenance-expanded queries and direct-question
+priority still missed important comparison rules or displaced useful evidence.
+They remain unadopted; no larger context budget, extra model request or replacement
+of a historical paid schedule is justified by those experiments.
+
 ## Real-workload qualification: exact admission and partial roots (2026-11-30)
 
 The next supplied diagnostics still report one retained question from six drafts,

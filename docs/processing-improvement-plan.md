@@ -2,6 +2,33 @@
 
 ## Real-store acceptance gate — 2026-11-30
 
+The next implemented slice preserves output while reducing per-probe
+serialization: measured wire-size reuse, exact fixed-envelope accounting and
+length-framed UTF-16 literal-cache keys remove repeated encoding work without a
+new text cache. The counted saved-task replay reduces JSON serialization calls
+42.2% with identical complete task/context/report output; see
+[scope and measurements](discovery-performance.md#exact-planning-size-reuse-and-utf-16-literal-keys-2026-11-30).
+A separate uninstrumented same-input pair took 48.6/44.2 seconds; do not present
+the instrumented 42.9/32.2-second pair as an uninstrumented or guaranteed speedup.
+
+Publication snapshot sharing also reclaims obsolete memoized versions under the
+same 16-MiB bound. All 868 warm snapshot outputs match and object reads fall
+36.9%; [reader qualification](storage-optimization.md#pressure-aware-publication-snapshot-sharing-2026-11-30)
+is separate from overall latency. A full capped-memory pair preserves all 2,318
+files but takes 62.8/65.7 seconds, so total save speed is not yet improved by that
+comparison. A matched-audit repeat takes 82.1/70.4 seconds with the same files;
+37.0% fewer actual-save object reads are established for that memo-only change,
+not a reliable fixed total speedup. See [full-save scope](storage-optimization.md#full-capped-memory-publication-qualification).
+The next authenticated-current-reference implementation reduces actual-save reads
+another 98.0% (259,427 to 5,108); the fresh final pair takes 50.4/31.9 seconds with
+every artifact/source hash preserved under the unchanged cap. This sample
+establishes improvement on the copied workload, not a universal time guarantee.
+History container allocation is reduced without another cache; its near-equal
+9.2/9.1-second replay does not establish a history-time gain. A slower primitive
+digest-cache experiment was removed. History and ~12-second selection remain the
+next bottlenecks; see [scope and limits](storage-optimization.md#actual-workload-qualification).
+Question yield remains separate and unresolved.
+
 The new diagnostics already use the latest linked-decision packing and still
 retain only one question. Do not repeat prior recommendations as if those routes
 were absent. An explicitly authorized isolated SQLite copy now supplies local
@@ -48,6 +75,14 @@ already had its near-duplicate decision visible. See
 Investigate relevance before fresh proposal packing, not another append-only cache
 or a larger request budget. Preserve full-union verification, old paid layouts and
 attempts; offline evidence visibility does not establish improved model yield.
+
+The subsequent CPU-only slice retains exact proposal selection and instead removes
+unsuccessful literal replacement-array allocations inside each packing probe.
+Reference-encoder tests and the saved successful task compare exact output bytes;
+all planning/probe counts remain unchanged. See
+[literal substitution qualification](discovery-performance.md#literal-substitution-without-negative-replacement-arrays-2026-11-30).
+This is independent of the unresolved evidence-selection/yield design; it cannot
+establish that a different first packet would produce better questions.
 
 ## Follow-up delivery — 2026-11-29
 

@@ -16,7 +16,7 @@ import { retrievalEvidenceBasis } from "./gap-retrieval.js";
 import { epicReviewContext, planEpicReview } from "./epic-review.js";
 import { createHash } from "node:crypto";
 import { gapEvidence } from "./gap-backlog.js";
-import { LiteralSharingCache, literalSharingCache } from "./literal-sharing.js";
+import { encodeLiteralSharing, LiteralSharingCache, literalSharingCache } from "./literal-sharing.js";
 
 /** Historical compression-plan oracle. Keep the original traversal and repeated
  * substring counting independent from the memoized/frequency implementation. */
@@ -50,6 +50,71 @@ function legacyLiteralPlan(strings: string[], sharePhrases: boolean, phrasePolic
   }).sort((a, b) => b.length - a.length);
 }
 
+/** Independent pre-optimization encoder, including exact dictionary insertion
+ * order and repeated/overlapping substring behavior. */
+function legacyLiteralEncoding(value: string, repeated: readonly string[], values: Record<string, string>) {
+  let parts: Array<string | { sharedTextID: string }> = [value], references = 0;
+  for (const [index, text] of repeated.entries()) {
+    const id = `text-${index + 1}`;
+    parts = parts.flatMap((part): Array<string | { sharedTextID: string }> => {
+      if (typeof part !== "string" || !part.includes(text)) return [part];
+      const pieces = part.split(text), result: Array<string | { sharedTextID: string }> = [];
+      pieces.forEach((piece, index) => {
+        if (index) { result.push({ sharedTextID: id }); values[id] = text; references++; }
+        if (piece) result.push(piece);
+      });
+      return result;
+    });
+  }
+  return { value: parts.length === 1 ? parts[0] : { textParts: parts }, references };
+}
+
+test("literal substitution preserves historical bytes, reference counts and dictionary order for every compression policy", () => {
+  const line = "Preserve exact human choices, café cafe\u0301 😀, escaped \\quotes\\, and original acceptance evidence. ";
+  const strings = [line, line, line.repeat(2), `${line}\r\n${line}`, `Prefix ${line} suffix`,
+    `${line}\ud800`, `${line}\ud801`, line.slice(1), "x".repeat(161), "x".repeat(80)];
+  // Repeated overlapping and near-matching fragments, in reproducible order.
+  for (let index = 0; index < 48; index++)
+    strings.push(`${index % 5}: ${line.slice(index % 13)}${line.repeat(index % 4)}${index % 7}`);
+  for (const [phrases, policy] of [[false, undefined], [true, undefined], [true, "joint-v1"]] as const) {
+    const plan = legacyLiteralPlan(strings, phrases, policy);
+    const oldValues: Record<string, string> = {}, newValues: Record<string, string> = {};
+    for (const text of ["", "short", ...strings]) {
+      const expected = legacyLiteralEncoding(text, plan, oldValues);
+      const actual = encodeLiteralSharing(text, plan, newValues);
+      assert.equal(JSON.stringify({ value: actual.value, references: actual.references }), JSON.stringify(expected));
+      assert.equal(JSON.stringify(newValues), JSON.stringify(oldValues));
+    }
+    const wire = shareRepeatedText({ sources: strings.map((text, index) => ({ id: `s-${index}`, text })) }, false, phrases, [], policy);
+    assert.deepEqual(decodeContext<{ sources: { id: string; text: string }[] }>(wire.data).sources.map(r => r.text), strings);
+  }
+  assert.deepEqual(encodeLiteralSharing("", [], {}).value, "");
+});
+
+test("large repeated literal packets stop impossible passes without retaining a new cache or changing any wire bytes", () => {
+  const strings = Array.from({ length: 256 }, (_, index) =>
+    `Exact independent original ${index.toString().padStart(4, "0")}: ${String.fromCharCode(0x400 + index).repeat(96)}`);
+  const plan = legacyLiteralPlan([...strings, ...strings], false);
+  assert.equal(plan.length, strings.length);
+  const oldValues: Record<string, string> = {}, newValues: Record<string, string> = {};
+  let passes = 0;
+  for (const value of [...strings, ...strings]) {
+    const expected = legacyLiteralEncoding(value, plan, oldValues), actual = encodeLiteralSharing(value, plan, newValues);
+    assert.deepEqual({ value: actual.value, references: actual.references }, expected);
+    assert.equal(actual.references, 1);
+    passes += actual.passes;
+  }
+  assert.equal(passes, strings.length * (strings.length + 1));
+  assert.ok(passes < 0.51 * plan.length * strings.length * 2, "Skip all candidates after exact replacement");
+  assert.equal(JSON.stringify(newValues), JSON.stringify(oldValues));
+  // Stop with literal fragments still present when every remaining candidate is
+  // too long, without discarding the fragments or reinterpreting them.
+  const fragments = encodeLiteralSharing(`a${strings[0]}z`, plan, {});
+  assert.equal(fragments.passes, 1);
+  assert.deepEqual(fragments.value, { textParts: ["a", { sharedTextID: "text-1" }, "z"] });
+  assert.equal(encodeLiteralSharing("unrelated short input", plan, {}).passes, 0);
+});
+
 test("literal compression memo preserves the historical plan for ordered duplicates, substrings, phrase limits and Unicode", () => {
   const memo = new LiteralSharingCache(), line = "Keep original café, cafe\u0301, 😀 and \\quoted\\ details without guessing intended recovery behavior. ";
   const cases = [[], [line], [line, line], [line.repeat(2)], [line, `First\r\n${line}\nLast`, line.slice(1)],
@@ -74,6 +139,41 @@ test("literal compression cache keys distinguish exact order, repetition, policy
   const reversed = new LiteralSharingCache(); reversed.plan([text, text + "y"], false); reversed.plan([text + "y", text], false);
   reversed.plan([text, text + "y"], true); reversed.plan([text, text + "y"], true, "joint-v1");
   assert.equal(reversed.profile().misses, 4);
+});
+
+test("overlapping literal probes preserve exact plans without JSON-escaping input strings or adding retained caches", t => {
+  let stringSerializations = 0;
+  const stringify = JSON.stringify;
+  t.mock.method(JSON, "stringify", (value: unknown, ...args: unknown[]) => {
+    if (typeof value === "string") stringSerializations++;
+    return Reflect.apply(stringify, JSON, [value, ...args]) as string;
+  });
+  const memo = new LiteralSharingCache(), originals = Array.from({ length: 128 }, (_, index) =>
+    `Original ${index.toString().padStart(4, "0")}: preserve human wording, café cafe\u0301 😀, \\escapes\\ and \ud800${index}. `.repeat(2));
+  for (let probe = 0; probe < 32; probe++) {
+    const selected = originals.slice(probe, probe + 80), strings = [...selected, ...selected];
+    assert.deepEqual(memo.plan(strings, false), legacyLiteralPlan(strings, false));
+  }
+  const profile = memo.profile();
+  assert.equal(stringSerializations, 0, "Fingerprint exact UTF-16 units directly rather than JSON-escaping every repeated input");
+  assert.ok(profile.bytes <= 2 * 1024 * 1024);
+  const bounded = new LiteralSharingCache({ entries: 2, bytes: 4096 });
+  for (const text of originals) {
+    assert.deepEqual(bounded.plan([text, text], false), legacyLiteralPlan([text, text], false));
+    const current = bounded.profile();
+    assert.ok(current.bytes <= 4096 && current.entries <= 2);
+  }
+  const large = originals[0]!.repeat(100), before = bounded.profile();
+  assert.deepEqual(bounded.plan([large, large], false), legacyLiteralPlan([large, large], false));
+  assert.equal(bounded.profile().bytes, before.bytes, "Oversized plans must not evict or retain large buffers");
+  const disabled = new LiteralSharingCache({ entries: 0, bytes: 0 });
+  disabled.plan([originals[0]!, originals[0]!], false);
+  assert.equal(disabled.profile().bytes, 0);
+  const boundaries = new LiteralSharingCache();
+  for (const strings of [["a", "bc"], ["ab", "c"], ["a", "bc", "bc"], ["\ud800"], ["\ud801"], ["\ufffd"],
+    ["\0", ":"], ["\0:"], [], [""], ["", ""]])
+    assert.deepEqual(boundaries.plan(strings, false), legacyLiteralPlan(strings, false));
+  assert.equal(boundaries.profile().misses, 11, "Framing, empty fields, repetitions and distinct UTF-16 units remain distinct");
 });
 
 test("reusing a literal plan always renders current pending questions and metadata, never a cached context or verdict", () => {

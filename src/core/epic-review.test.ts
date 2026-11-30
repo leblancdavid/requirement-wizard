@@ -8,7 +8,8 @@ import { DiscoveryService } from "../service/discovery.js";
 import { DiscoveryQueue } from "../service/queue.js";
 import { epicReviewContext, epicReviewBatches, epicBatchKey, planEpicReview, stagedEpicReview, validateEpicReviewFinal, epicReviewInputChanges } from "./epic-review.js";
 import { emptyEpicDraft, mergeEpicDraft, applyGuardrailVerdict, validateEpicStages, epicStageContext, epicStagePublicationContext } from "./epic-stages.js";
-import { ContextBudgetError } from "./context.js";
+import { ContextBudgetError, type ContextPack } from "./context.js";
+import { reservedStageCharacters, epicDraftLimit } from "./epic-stage-context.js";
 import { validateRetrieval, retrievalWorkSchema, epicStagesSchema, type EpicStages } from "./gap-retrieval.js";
 import { epicReviewDiagnostic, epicReviewReportSchema } from "./epic-review-types.js";
 import { gapBacklog } from "./gap-backlog.js";
@@ -23,7 +24,7 @@ import { projectLogs } from "../ui/log-records.js";
 import { decisionAvailability } from "./decision-availability.js";
 import { createHash } from "node:crypto";
 import { gapEvidence } from "./gap-backlog.js";
-import { retrievalContextKey, retrievalEvidenceBasis } from "./gap-retrieval.js";
+import { retrievalContextKey, retrievalEvidenceBasis, expandedEvidence } from "./gap-retrieval.js";
 import type { EpicReview } from "./epic-review-types.js";
 import { prepareEpicReview } from "../service/epic-planning.js";
 import { stagedRunDurationMs } from "./epic-run.js";
@@ -54,6 +55,44 @@ function seed(store: ProjectStore, count = 8) {
 }
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+test("exact stage reservation measures evidence once and preserves full-envelope sizing for every saved policy", t => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const p = seed(store, 1), template = planEpicReview(p, [], "orders").task!.context!;
+    const policies: EpicReview["contextPolicy"][] = [undefined, "headroom-v1", "staged-guardrails-v1", "staged-headroom-v2",
+      "staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5", "current-spec-v1"];
+    const bodies: unknown[] = [{}, { omitted: undefined }, { stagedGuardrailReview: { old: "Must be overwritten" } },
+      { stagedGuardrailReview: undefined, text: "Exact café cafe\u0301 😀 \ud800 \\\"\r\n" },
+      { text: "x".repeat(100000), stagedGuardrailReview: "Old stage must not consume capacity" },
+      ["array", { exact: null }], null];
+    const candidates = emptyEpicDraft(), draftCharacters = JSON.stringify(candidates).length;
+    for (const contextPolicy of policies) for (const data of bodies) {
+      const base: ContextPack = { ...template, data, manifest: { ...template.manifest, characters: 0,
+        epicReview: { ...template.manifest.epicReview!, contextPolicy } } };
+      const sizes = (["discover", "validate", "complete"] as const).map(phase => {
+        const empty = epicStageContext({ ...base, data: {} }, { phase, nextBatch: 16, batches: 16, candidates });
+        const section = (empty.data as { stagedGuardrailReview: unknown }).stagedGuardrailReview;
+        return JSON.stringify({ ...(data as object), stagedGuardrailReview: section }).length;
+      });
+      const expected = Math.max(...sizes) + epicDraftLimit(base) - draftCharacters;
+      assert.equal(reservedStageCharacters(base), expected);
+      assert.equal(reservedStageCharacters(base), expected, "Warm fixed-envelope metadata cannot change evidence sizing");
+    }
+    let evidenceSerializations = 0;
+    const stringify = JSON.stringify;
+    t.mock.method(JSON, "stringify", (value: unknown, ...args: unknown[]) => {
+      if (value && typeof value === "object" && Object.hasOwn(value, "reservationSentinel")) evidenceSerializations++;
+      return Reflect.apply(stringify, JSON, [value, ...args]) as string;
+    });
+    const base: ContextPack = { ...template, data: { reservationSentinel: "a".repeat(80000) } };
+    const first = reservedStageCharacters(base);
+    assert.equal(evidenceSerializations, 1, "Do not serialize the entire evidence once per phase");
+    (base.data as { reservationSentinel: string }).reservationSentinel += "One later exact edit";
+    assert.equal(reservedStageCharacters(base), first + "One later exact edit".length);
+    assert.equal(evidenceSerializations, 2, "Only app-owned envelope sizes, never evidence, can be retained");
+  } finally { store.close(); }
+});
 
 test("exploration progress counts stable targets, excludes failed/incomplete work and keeps completeness separate", () => {
   const store = new ProjectStore(":memory:");
@@ -265,6 +304,10 @@ test("record-staged fallback preserves exact mandatory human records, bounds eve
       assert.ok(staged.contexts.some((c) => JSON.stringify(c.data).includes(JSON.stringify(source.text))), "Exact human text survives encoding, not a summary");
     }
     for (const context of staged.contexts) {
+      assert.equal(context.manifest.characters, JSON.stringify(context.data).length);
+      const original = expandedEvidence(context.data);
+      for (const [field, characters] of Object.entries(context.manifest.sectionCharacters!))
+        assert.equal(characters, JSON.stringify(original[field]).length, `Exact raw section size: ${field}`);
       assert.ok(context.manifest.includedIDs.includes(p.requirements[0]!.id));
       assert.ok(context.manifest.includedIDs.includes(p.sources[0]!.id));
       assert.ok(context.manifest.omittedIDs.every((id) => union.has(id)), "Omissions here are assigned to other exact batches");
@@ -304,6 +347,8 @@ test("fresh candidate collection stages related targets together before splittin
     const contexts = epicReviewBatches(p, grouped.review), union = new Set(contexts.flatMap(c => c.manifest.includedIDs));
     for (const record of [...p.sources, ...p.requirements]) assert.ok(union.has(record.id), "Every original mandatory record remains checked");
     for (const context of contexts) {
+      assert.equal(context.manifest.characters, JSON.stringify(context.data).length);
+      assert.ok(reservedStageCharacters(context) <= 96000);
       assert.ok(grouped.review.recordIDs.every(id => context.manifest.includedIDs.includes(id)));
       assert.ok(context.manifest.characters <= 96000);
     }

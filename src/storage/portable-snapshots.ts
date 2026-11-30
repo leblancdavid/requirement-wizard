@@ -10,6 +10,21 @@ const generation = 3;
 const maxBytes = 64 * 1024 * 1024;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
+/** Borrow the already-live current comparison strings, never historical bodies.
+ * Copy only bounded identities; callers cannot mutate the index after creation.
+ * Membership is NOT authentication: each reader must load/check its first use. */
+export class SnapshotReferences {
+  private readonly values = new Map<string, { text: string; bytes: number }>();
+  constructor(records: PortableSnapshotRecords) {
+    for (const [, field] of records.fields) for (const text of Array.isArray(field) ? field : field === null ? [] : [field]) {
+      if (this.values.size >= 4096) return;
+      this.values.set(digest(text), { text, bytes: Buffer.byteLength(text) });
+    }
+  }
+  get(key: string) { return this.values.get(key)?.text; }
+  byteLength(key: string) { return this.values.get(key)?.bytes; }
+}
+
 export function portableSnapshot(db: Database.Database, projectID: string, revision: number, normalize: () => Project,
   originals: Database.Database = db): Project {
   return projectFromPortableRecords(portableSnapshotRecords(db, projectID, revision, normalize, originals));
@@ -32,15 +47,49 @@ export const snapshotCacheProfile = (): SnapshotCacheProfile => ({ sourceReadMs:
   inflateMs: 0, parseMs: 0, normalizeMs: 0, cacheWriteMs: 0, hits: 0, misses: 0, upgrades: 0, objectReads: 0, objectHits: 0,
   sourceDigestHits: 0, sourceDigestMisses: 0 });
 
+/** Publication-local exact strings only. Under pressure, release obsolete
+ * versions before reading the next authenticated manifest. Never evict needed
+ * records merely to admit later records in the SAME oversized snapshot: ordinary
+ * LRU would turn a repeated sequential scan into all misses. */
+export class SnapshotRecordMemo {
+  private readonly values = new Map<string, string>();
+  private bytes = 0;
+  private pressure = false;
+  constructor(private readonly limit = 16 * 1024 * 1024) {
+    if (!Number.isSafeInteger(limit) || limit < 0 || limit > 16 * 1024 * 1024) throw new Error("Invalid snapshot memo limit");
+  }
+  get(key: string) { return this.values.get(key); }
+  profile() { return { bytes: this.bytes, records: this.values.size }; }
+  remember(key: string, text: string) {
+    if (this.values.has(key)) return;
+    const bytes = (key.length + text.length) * 2 + 64;
+    if (bytes > this.limit) return;
+    if (this.bytes + bytes > this.limit) { this.pressure = true; return; }
+    this.values.set(key, text); this.bytes += bytes;
+  }
+  beginSnapshot(fields: PortableSnapshotRecords["fields"]) {
+    if (!this.pressure) return;
+    // Retain at most the already-cached keys, not a second full snapshot index.
+    const needed = new Set<string>();
+    for (const [, field] of fields) {
+      if (Array.isArray(field)) { for (const key of field) if (this.values.has(key)) needed.add(key); }
+      else if (field !== null && this.values.has(field)) needed.add(field);
+    }
+    for (const [key, text] of this.values) if (!needed.has(key)) {
+      this.values.delete(key); this.bytes -= (key.length + text.length) * 2 + 64;
+    }
+    this.pressure = false;
+  }
+  clear() { this.values.clear(); this.bytes = 0; this.pressure = false; }
+}
+
 /** Publication-local, bounded exact-string sharing. Never retains mutable records
  * or trusts a snapshot without checking its original revision bytes. */
 export function createPortableSnapshotReader(db: Database.Database, projectID: string, normalize: (revision: number) => Project,
-  originals: Database.Database = db, profile = snapshotCacheProfile()): ((revision: number) => PortableSnapshotRecords) & { clear(): void } {
-  const memo = new Map<string, string>(); let memoBytes = 0;
-  const remember = (key: string, text: string) => {
-    const bytes = (key.length + text.length) * 2 + 64;
-    if (!memo.has(key) && memoBytes + bytes <= 16 * 1024 * 1024) { memo.set(key, text); memoBytes += bytes; }
-  };
+  originals: Database.Database = db, profile = snapshotCacheProfile()): ((revision: number, references?: () => SnapshotReferences) => PortableSnapshotRecords) & { clear(): void } {
+  const memo = new SnapshotRecordMemo();
+  let references: SnapshotReferences | undefined;
+  const verifiedReferences = new Set<string>();
   const measure = <T>(field: "sourceReadMs" | "sourceHashMs" | "cacheReadMs" | "inflateMs" | "parseMs" | "normalizeMs" | "cacheWriteMs", run: () => T): T => {
     const start = performance.now(); try { return run(); } finally { profile[field] += performance.now() - start; }
   };
@@ -49,14 +98,22 @@ export function createPortableSnapshotReader(db: Database.Database, projectID: s
   const writeObject = db.prepare("INSERT OR REPLACE INTO portable_record_cache (project_id, digest, payload) VALUES (?, ?, ?)");
   const resolve = (key: string): string => {
     if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid disposable record identity");
+    const reference = references?.get(key);
+    if (reference !== undefined && verifiedReferences.has(key)) { profile.objectHits++; return reference; }
     const known = memo.get(key);
-    if (known !== undefined) { profile.objectHits++; return known; }
+    if (known !== undefined) {
+      profile.objectHits++;
+      if (known === reference) verifiedReferences.add(key);
+      return known;
+    }
     profile.objectReads++;
     const row = measure("cacheReadMs", () => readObject.get(projectID, key)) as { payload: Buffer } | undefined;
     if (!row) throw new Error("Missing disposable record");
     const text = decode(row.payload);
     if (digest(text) !== key) throw new Error("Corrupt disposable record");
-    remember(key, text); return text;
+    if (text === reference) verifiedReferences.add(key);
+    else memo.remember(key, text);
+    return text;
   };
   const read = (revision: number) => {
     // Only the same database can prove trigger-based invalidation. A separate
@@ -82,9 +139,11 @@ export function createPortableSnapshotReader(db: Database.Database, projectID: s
         if (digest(text) === cached.payload_digest) {
           const value: unknown = measure("parseMs", () => JSON.parse(text) as unknown);
           if (cached.generation === generation && isPortableRecords(value)) {
+            memo.beginSnapshot(value.fields);
             let expandedBytes = 0;
             const expand = (key: string) => {
-              const encoded = resolve(key); expandedBytes += Buffer.byteLength(encoded);
+              const encoded = resolve(key);
+              expandedBytes += verifiedReferences.has(key) ? references!.byteLength(key)! : Buffer.byteLength(encoded);
               if (expandedBytes > maxBytes) throw new Error("Disposable snapshot exceeds its supported bound");
               return encoded;
             };
@@ -96,7 +155,11 @@ export function createPortableSnapshotReader(db: Database.Database, projectID: s
           // Upgrade valid older computation without repeating normalization.
           if (cached.generation === 1) records = portableRecords(value as Project);
         }
-      } catch { /* Corrupt/partial derived cache: rebuild from original evidence. */ }
+      } catch {
+        // Failed authentication cannot leave borrowed-reference grants behind.
+        verifiedReferences.clear();
+        /* Corrupt/partial derived cache: rebuild from original evidence. */
+      }
     }
     if (records) profile.upgrades++; else profile.misses++;
     records ??= measure("normalizeMs", () => portableRecords(normalize(revision)));
@@ -107,7 +170,7 @@ export function createPortableSnapshotReader(db: Database.Database, projectID: s
           const key = digest(text);
           if (memo.get(key) !== text) {
             writeObject.run(projectID, key, deflateSync(text, { level: 1 }));
-            remember(key, text);
+            memo.remember(key, text);
           }
           return key;
         };
@@ -121,15 +184,18 @@ export function createPortableSnapshotReader(db: Database.Database, projectID: s
       })());
     } catch (error) {
       // A failed transaction must not leave memo entries for rolled-back objects.
-      memo.clear(); memoBytes = 0; throw error;
+      memo.clear(); verifiedReferences.clear(); throw error;
     }
     return records;
   };
   // Keep the source read/digest/cache resolution in one SQLite snapshot. A source
   // replacement cannot commit between authentication and use of its derived data.
   const transactionalRead = db.transaction(read);
-  return Object.assign((revision: number) => {
-    try { return transactionalRead(revision); }
-    catch (error) { memo.clear(); memoBytes = 0; throw error; }
-  }, { clear() { memo.clear(); memoBytes = 0; } });
+  return Object.assign((revision: number, currentReferences?: () => SnapshotReferences) => {
+    try {
+      const nextReferences = currentReferences?.();
+      if (references !== nextReferences) { references = nextReferences; verifiedReferences.clear(); }
+      return transactionalRead(revision);
+    } catch (error) { memo.clear(); verifiedReferences.clear(); throw error; }
+  }, { clear() { memo.clear(); verifiedReferences.clear(); references = undefined; } });
 }

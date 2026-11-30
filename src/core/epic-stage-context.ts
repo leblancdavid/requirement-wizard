@@ -11,9 +11,9 @@ export const emptyEpicDraft = (): Analysis => analysisSchema.parse({ summary: "T
   scopeAssessment: { confidence: "low", explanation: "Global scope unchanged." } });
 
 type StageInput = Pick<EpicStages, "phase" | "nextBatch" | "batches" | "candidates" | "verification" | "proposalPolicy" | "discoveryPolicy" | "checkPolicy">;
-function stageData(base: ContextPack, work: StageInput) {
+function stageReview(base: ContextPack, work: StageInput) {
   const batches = work.phase === "discover" ? epicCandidateFrontiers(work).length : work.verification?.groups.length ?? work.batches;
-  return { ...(base.data as object), stagedGuardrailReview: {
+  return {
     format: 1, phase: work.phase, batch: Math.min(work.nextBatch + 1, batches), batches,
     draft: work.candidates,
     ...(["staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5"].includes(base.manifest.epicReview?.contextPolicy ?? "") ? { draftCharacterLimit: epicDraftLimit(base), capacity: "All accumulated drafts, including JSON structure, must fit 8,000 characters. Return fewer concise proposals if needed; never truncate evidence or existing drafts to make room." } : {}),
@@ -26,15 +26,36 @@ function stageData(base: ContextPack, work: StageInput) {
         ? "Review ONLY this exact batch for open choices across workflows, failures, data, permissions, dependencies and acceptance. Prefer several genuinely independent questions, not variants of the first gap, when supported. Compare premises AND options against existing questions/drafts; foundational choices precede dependent follow-ups. Never fill a quota, reopen settled answers or invent omitted preferences. At most five questions and ten requirements TOTAL across drafts/additions. Drafts are proposals, not evidence. No edits, retirements, research, search, loads or approval; return reviewBlocked for indispensable missing comparisons. All discovery and current-evidence validation batches must finish before publication."
         : "Review the exact target against ONLY this exact decision batch. Return ordinary analysis with new consequential draft gaps, avoiding the displayed drafts. At most five questions and ten requirements TOTAL across drafts and additions. Drafts are AI proposals, not evidence or decisions; do not cite them or infer omitted preferences. Other shared decisions are checked separately. No retirement, updates, research, search or loads: reviewBlocked for indispensable missing facts. Nothing publishes until every discovery and validation batch finishes."
       : "CHECK ONLY: return ONLY {guardrailVerdict:{keepQuestions:[zero-based draft indexes],keepRequirements:[zero-based draft indexes]}} or reviewBlocked. Keep a proposal only if this batch does not already answer it, duplicate it or contradict its premises. Remove unsupported/answered/conflicting proposals; do not rewrite, add or renumber before selecting. Earlier drafts are AI proposals, never authoritative evidence. Their original citations were validated when generated; unseen citations do not mean their contents are in this batch. Check compatibility with the exact target and this batch only; indispensable missing information must block, not be guessed. No search, loads, analysis or changes. All batches must check the surviving exact proposals before publication.",
-  } };
+  };
+}
+function stageData(base: ContextPack, work: StageInput) {
+  return { ...(base.data as object), stagedGuardrailReview: stageReview(base, work) };
 }
 
+// Fixed app-owned slots only. Never retain a caller's policy string: even a short
+// sliced string could keep a large historical JSON buffer alive across projects.
+const reservationOverheads = new Map<string, { characters: number | undefined }>(["", "headroom-v1", "staged-guardrails-v1", "staged-headroom-v2",
+  "staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5", "current-spec-v1"]
+  .map(policy => [policy, { characters: undefined as number | undefined }] as const));
 /** Exact envelope size plus the entire existing draft allowance. No fabricated
  * proposals or assumptions about future draft wording/escaping are needed. */
 export function reservedStageCharacters(base: ContextPack) {
-  const candidates = emptyEpicDraft(), draftCharacters = JSON.stringify(candidates).length;
-  return Math.max(...(["discover", "validate", "complete"] as const).map((phase) => JSON.stringify(stageData(base,
-    { phase, nextBatch: 16, batches: 16, candidates })).length)) + epicDraftLimit(base) - draftCharacters;
+  const policy = base.manifest.epicReview?.contextPolicy ?? "";
+  const slot = reservationOverheads.get(policy);
+  let overhead = slot?.characters;
+  if (overhead === undefined) {
+    const candidates = emptyEpicDraft(), draftCharacters = JSON.stringify(candidates).length;
+    overhead = Math.max(...(["discover", "validate", "complete"] as const).map(phase => JSON.stringify({
+      stagedGuardrailReview: stageReview(base, { phase, nextBatch: 16, batches: 16, candidates }),
+    }).length)) + epicDraftLimit(base) - draftCharacters;
+    if (slot) slot.characters = overhead;
+  }
+  // The old spread overwrites an existing stage section, including an undefined
+  // one. Remove it before measuring, then add the exact serialized envelope.
+  // Measure the actual data rather than trusting potentially stale manifest sizes.
+  const data = { ...(base.data as Record<string, unknown>) }; delete data.stagedGuardrailReview;
+  const characters = JSON.stringify(data).length;
+  return characters + overhead - 2 + (characters > 2 ? 1 : 0);
 }
 
 export function epicStageContext(base: ContextPack, work: StageInput): ContextPack {
