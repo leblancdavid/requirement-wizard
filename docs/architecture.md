@@ -2,6 +2,31 @@
 
 ## Efficiency design checklist
 
+Historical refinement projection sorts chunk identities before fetching object
+text, rather than sorting full object bodies. It still reconstructs the entire
+document before SQL field extraction and the same JSON/schema validation: missing
+or malformed unrelated chunks cannot be silently skipped. No projection cache,
+new storage format or startup work is introduced. The specialized query mirrors
+the revision-document view's format and missing-object fences; keep their
+semantics aligned when changing revision storage.
+
+Evidence narrowing lazily indexes first-match requirement/question lookups for
+one call, leaving last-match source lookup and all-row linked evidence intact.
+Each fingerprint row is parsed once. Progressive addendum witnesses retain the
+short-circuit prefix and reuse it for later queries, scanning each supplied
+source-ID position at most once. No cross-call/archive/text cache or persisted
+identity change is added; unknown and malformed legacy cases keep existing rules.
+See [work counts and limits](storage-optimization.md#lazy-narrowing-indexes-and-single-parse-fingerprint-rows-2026-11-30).
+
+Decision identity generation reuses one synchronous scope and schema-validated
+tuple basis, rather than serializing/parsing its own intermediate key strings.
+Source selection reads the same narrowed IDs directly. Persisted legacy text
+still receives its existing independent parse/schema/narrowing checks; every
+returned identity byte and conservative unknown-source rule is unchanged. No
+cross-call scope/archive cache, startup work or model request is added. A slower
+SQLite JSONB origin-read experiment was rejected. See
+[qualification](storage-optimization.md#direct-decision-basis-calculation-without-json-round-trips-2026-11-30).
+
 Multipart staging can replay at most 128 KiB of one owned record's actual
 first-pass encoded chunks, without joining a document or caching history.
 Oversized records release the prefix, finish full measurement/validation and

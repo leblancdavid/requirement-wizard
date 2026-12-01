@@ -1,6 +1,44 @@
 # Processing improvement plan — 2026-11-28
 
+## Historical evidence read follow-up — 2026-12-01
+
+Read-only phase timing found SQLite chunk reconstruction/extraction dominates the
+305 distinct origin reads, not schema validation alone. Refinement projection now
+sorts digest IDs before fetching bodies while retaining complete reconstruction
+and existing validation. SQL projection hashes match across all origins; one
+selection pair improves modestly, 8.42 → 8.24 s. Aggregate-local ordering was
+slower and rejected. No partial decoder, cross-origin evidence cache, larger
+memory/call budget or skipped original validation is introduced. See
+[measurements and limits](storage-optimization.md#digest-ordered-refinement-evidence-reconstruction-2026-12-01).
+Validated evidence hashes and all 2,318 full-publication file hashes match.
+Logical variable-length sorter inputs fall from 966 MB to 52 MB across the
+required reads; this is not measured peak memory. Full publication takes
+26.06 → 23.68 s in one pair, with unrelated snapshot-read improvements and a
+higher sampled continuation-staging heap. No fixed total-time or memory gain
+is established.
+
 ## Real-store acceptance gate — 2026-11-30
+
+The narrowing slice preserves the prior uncommitted work and adds lazy first-
+match relationship indexes, single-parse fingerprint rows and progressive exact
+review witnesses. The actual selection replaces 21.6 million row comparisons
+with 394,138 index-row visits plus 76,416 map queries, and native parse calls fall
+49.5% with unchanged keys/source values/order and required origin reads. A full
+review-index experiment was replaced by progressive scanning after it increased
+actual source work. Do not infer a runtime gain from asymptotics or counters;
+see [qualification](storage-optimization.md#lazy-narrowing-indexes-and-single-parse-fingerprint-rows-2026-11-30).
+
+The next selection slice removes redundant decision-basis JSON round trips and
+builds scope once per call, preserving saved-key parsing/validation and exact
+legacy/current output. All 838 compared current/historical cases match; counted
+selection avoids 158,460,748 characters of both serialization and parsing while
+retaining every selected job and all 305 required origin reads. The SQLite JSONB
+origin-read experiment was slower and was rejected. No archive cache, model call,
+stored-key rewrite or new read authority was added. See
+[scope and measurements](storage-optimization.md#direct-decision-basis-calculation-without-json-round-trips-2026-11-30).
+Full-save pairs are mixed (24.7/31.1 seconds, then 32.0/29.5 seconds); do not turn
+the deterministic work reduction or one shorter repeat into a reliable overall
+latency claim.
 
 The continuation-staging follow-up replays at most 128 KiB of one explicitly
 owned record's actual encoded output. Exact-byte measurement and oversized

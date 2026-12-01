@@ -1,5 +1,229 @@
 # Lossless local database compaction
 
+## Digest-ordered refinement evidence reconstruction (2026-12-01)
+
+The preceding uncommitted narrowing/direct-basis source was frozen privately
+before this investigation. A read-only phase replay of all 305 real historical
+origins measured 3.66 s SQL reconstruction/extraction, 0.95 s native JSON parsing
+and 0.83 s schema validation, returning 593,280,734 projection bytes. Every origin
+uses exact shared-chunk storage; the work is not a repeated whole-project decode
+in JavaScript. There are 194,154 source, 30,064 question, 108,120 requirement and
+7,930 epic rows across these required reads.
+
+The retained candidate sorts only digest identities, then fetches each object
+body in that numeric order for concatenation. The baseline sorts full object
+bodies. All chunks are still read and the complete document is reconstructed
+before extracting the same four fields: no unrelated corruption can be hidden.
+The format/policy fences, object-count check, missing-object rejection and final
+SQL JSON extraction/native parse/schema validation remain in place. The general
+revision-document view is unchanged; only refinement evidence uses this query.
+
+An aggregate-local `group_concat(... ORDER BY ...)` experiment was slower and is
+not adopted. The controlled SQL replay measured baseline **3.67 s**, aggregate
+ordering **3.91 s**, digest ordering **3.17 s**, baseline repeat **3.42 s**. All
+305 projection-text hashes match. The earlier JSONB experiment remains rejected.
+A separate uninstrumented selection pair measured **8.42 → 8.24 s** overall and
+**5.90 → 5.69 s** in the 305 origin reads; this is a modest sample, not a fixed
+latency guarantee.
+
+SQLite VM inspection confirms that object text is fetched after the identity
+sort, rather than pushed back into sorter records by the query planner. Across
+813,937 chunk occurrences in those origins, the variable-length sorter inputs
+change from **965,574,279 object-text bytes to 52,091,968 digest bytes** (94.6%
+less). This excludes numeric keys, SQLite record overhead and allocator behavior;
+it is not an allocation/peak-RSS measurement. The same objects are still fetched.
+
+All 305 complete validated evidence-output hashes match the original query,
+including field values/order/defaults. All 1,341 selected-job hashes and all 305
+required origin reads match; neither variant reads full project baselines.
+Full publication under the unchanged 256-MiB JavaScript heap cap measured
+**26.06 → 23.68 s**, preserving all **2,318 file hashes**, authoritative physical
+table hashes, 865 snapshots, 162,171,083 continuation bytes and 216,313,651 artifact
+bytes. Other phases also improved (snapshot reads 3.30 → 2.07 s); do not attribute
+the entire difference to this query or claim a reliable overall speedup.
+
+No new cache, extra retained project graph, startup scan, native page-cache
+budget, model call, database/artifact growth or persisted-format change is added.
+SQLite still creates a sorter, but its variable-length values are IDs rather than
+historical bodies. Exact peak native allocation/RSS gains are not yet measured;
+the unchanged JavaScript heap cap is not a bound on SQLite's native memory.
+The continuation-staging sampled JavaScript heap is higher in this candidate
+pair (187 → 254 MB); these phase samples are not peak measurements and do not
+establish an overall memory reduction. Production data/workspaces were not
+written: read-only source access and an owned private publication copy were used.
+
+All **802 targeted tests** passed, including legacy/compacted projections, numeric
+chunk order, repeated source/chunk identities, duplicate top-level fields,
+malformed manifests, future formats and missing/malformed unrelated objects.
+`npm run check`, desktop TypeScript checking and `git diff --check` passed.
+
+## Lazy narrowing indexes and single-parse fingerprint rows (2026-11-30)
+
+This slice keeps the preceding uncommitted direct-basis implementation as its
+frozen comparison baseline. Narrowing now builds requirement/question indexes
+only when a lookup is needed, retaining `Array.find`'s **first** matching record.
+The existing source map deliberately keeps its **last** matching record.
+Relationship collection still visits every matching target/source row, including
+duplicate aliases; routing indexes cannot discard their original links.
+
+Every target/guardrail fingerprint row is parsed once. Retained guard source
+lists and already-parsed target frames supply their same explicit source IDs
+without a second JSON parse. Decoded guard descriptions/acceptance arrays are
+not retained for that reuse. Guard tuple references, order, source-ID order/duplicates,
+pins, missing-evidence conservatism and malformed-frame rejection are unchanged.
+Incomplete guard frames keep their original conservative interpretation; no new
+frame format, missing provenance or freshness authority is invented.
+
+Review-addendum lookup is progressive: each query first reuses exact qualifying
+witnesses from the scanned prefix, then scans only an unseen suffix until it
+finds a match or exhausts the supplied originals. A lone early match still reads
+only that prefix; no review query creates no review index. All guard queries
+together examine at most one source-ID traversal, not one traversal per guard.
+The first experimental version performed a normal first scan then built a full
+index on the second query. It was replaced because its 1,224 prefix probes plus
+1,411 index visits exceeded the actual baseline's 2,166 probes. The progressive
+version retains only the 1,224 needed probes.
+
+### Actual-workload work counts
+
+The read-only actual selection exercises 619 narrowing calls:
+
+| Work | Before | Final candidate |
+| --- | ---: | ---: |
+| Requirement-row comparison visits | 11,109,206 | Lazy index / lookup |
+| Question-row comparison visits | 10,444,565 | Lazy index / lookup |
+| Rows visited building both indexes | 0 | 394,138 |
+| Requirement / question map queries | 0 | 31,242 / 45,174 |
+| Review source probes (10 queries) | 2,166 | 1,224 |
+| Native `JSON.parse` calls in selection | 31,409 | 15,857 |
+| Characters supplied to parse | 684,173,145 | 638,410,031 |
+
+Index construction and map lookups are real added work, not zero-cost substitutes
+for comparisons. The total native parse count falls 49.5%, but parsed characters
+fall only 6.7% because large unique-origin reads remain necessary. Stringification
+counts/characters remain exactly 38,086 / 340,439,512. Neither changed output
+size, model-visible evidence nor token savings are claimed.
+
+All 1,341 selected-job hashes, 305 required origin reads, zero full-project
+baseline reads and all 838 current/historical key/source comparisons match.
+Counter timings are excluded: the final counter replay overlaps independent
+key checks/tests and uses instrumented source. The initial profile remains
+dominated by original-evidence reads and GC; narrowing work alone is not an
+established large end-to-end bottleneck.
+
+### Publication and regression checks
+
+Sequential uninstrumented full publications under the unchanged 256-MiB heap
+cap measured **23.20 s baseline → 22.87 s candidate → 22.88 s final candidate**.
+These small differences do not establish a reliable overall latency improvement,
+especially given the preceding mixed direct-basis timings. All **2,318 artifact
+hashes**, 1,341 selected jobs, 865 snapshots, 162,171,083 continuation bytes and
+216,313,651 total artifact bytes match. Authoritative physical-table hashes match
+and each replay verifies that its source evidence remains unchanged. Only private
+database copies and private output folders were written; no live model calls ran.
+
+All **800 targeted tests** passed, including frozen-oracle malformed/duplicate/
+ordering checks and a 512-guard fixture proving one parse per fingerprint row,
+bounded total review-source visits and single-match short-circuit behavior.
+`npm run check`, desktop TypeScript checking and `git diff --check` passed.
+
+Indexes/witness sets live for one call and retain only current-project/origin
+metadata/references, not an archive or extra text cache. There is no startup,
+database/artifact growth, model request, larger budget or paid-work reset.
+SQLite 105, portable formats, snapshot generation 3 and all saved key/freshness
+rules remain unchanged. Peak heap/RSS and a reliable overall speedup are not
+established by work counts.
+
+## Direct decision-basis calculation without JSON round trips (2026-11-30)
+
+The next investigation targets the 305 unique historical refinement origins that
+remain in publication selection. A read-only SQLite experiment materialized each
+manifest as JSONB and reconstructed the same four original fields. All 305
+projection hashes matched (593,280,734 returned bytes), but query time increased
+from **3.79 s to 4.09 s**, with a **3.65 s** baseline repeat. That query is **not
+adopted**; `readRefinementEvidence`, source reconstruction and its validation are
+unchanged. No historical-project cache or new table was introduced.
+
+The retained candidate instead builds a decision's scope once, passes that same
+scope into its legacy basis and works with validated tuple data instead of
+serializing/parsing its own intermediate v1/v2 key strings. Source selection uses
+the resulting exact source IDs directly rather than serializing then parsing the
+final key solely to retrieve those IDs. Newly generated tuples still pass the
+existing legacy schema. Saved legacy **text** retains its independent JSON parse,
+schema fence and conservative narrowing; no old key gains invented routing data.
+No scope, record, fingerprint, sorting rule or returned key format is changed.
+
+These are synchronous per-call computations, not a retained cache. A later input
+or relationship mutation always rebuilds its scope. Other source/dependency
+traversals and all original-evidence reads remain necessary.
+
+On the isolated actual selection, native-JSON-call-counted runs preserve all
+1,341 selected-job hashes, 305 origin reads and zero full-project baseline reads:
+
+| Instrumented selection work | Committed baseline | Direct basis |
+| --- | ---: | ---: |
+| `JSON.stringify` calls | 39,943 | 38,086 |
+| Characters returned by stringify | 498,900,260 | 340,439,512 |
+| `JSON.parse` calls | 33,266 | 31,409 |
+| Characters supplied to parse | 842,633,893 | 684,173,145 |
+| Observed instrumented elapsed | 9.0 s | 8.3 s |
+
+This removes **158,460,748 characters in each direction**, not evidence or model
+tokens. Counted elapsed is not an uninstrumented or fixed-percentage guarantee.
+An independent byte comparison covers **838 cases**: all 532 current targets,
+one multi-target case and 305 historical-origin cases. Legacy/current key bytes
+and complete selected-source values/order all match the frozen implementation.
+No inference or live-store/workspace write was made.
+
+A fresh serial full-save pair on the same owned revision-4316 database preserves
+all 2,318 exported file hashes and authoritative physical tables under the
+unchanged 256-MiB old-space cap:
+
+| Stored full-save interval | Committed baseline | Direct basis |
+| --- | ---: | ---: |
+| History preparation | 5.3 s | 7.7 s |
+| Selection | 10.2 s | 11.9 s |
+| Snapshot reads | 2.0 s | 2.7 s |
+| Total publication | 24.7 s | 31.1 s |
+
+**This first pair does not qualify an overall runtime gain.** Even phases whose
+algorithms are unchanged are slower; these measurements do not isolate a cause
+or justify attributing the whole difference to decision-basis calculation.
+The deterministic round-trip reduction is separate from wall-clock variability.
+
+A serial fresh-process/folder repeat on the same owned copy took:
+
+| Repeat stored full-save interval | Committed baseline | Direct basis |
+| --- | ---: | ---: |
+| History preparation | 7.6 s | 7.3 s |
+| Selection | 13.2 s | 11.6 s |
+| Snapshot reads | 2.6 s | 2.4 s |
+| Total publication | 32.0 s | 29.5 s |
+
+All file hashes, authoritative physical-row hashes, 1,341 selected jobs, 865
+snapshots, 162,171,083 continuation bytes, 216,313,651 artifact bytes and 5,108
+object reads match across both pairs and the preceding committed final export.
+Warm normalization/cache writes/full source reads remain zero. The repeat is
+shorter, but the first pair regresses; these samples do not establish a reliable
+fixed total-save improvement. Required origin queries still dominate substantial
+work, and the rejected JSONB change is not a fix for that cost.
+
+There is no persisted-data/artifact growth or startup backfill. Temporary scope
+and tuple data remain bounded by the current project/origin rather than the
+archive; no completed work or attempts are reset. Peak heap/RSS, cold publication,
+installed desktop activation, full repository/browser checks and useful-question
+yield remain unqualified. Private qualification exports/profile files are finite
+research artifacts, not new application background work.
+
+Verification: **796 targeted tests**, `npm run check`, desktop TypeScript checking
+and diff checks passed. New frozen-oracle tests preserve legacy/current key bytes,
+selected-source values/order, cycles, corrections, wide/unknown scopes, Unicode,
+duplicate/empty target requests and malformed/future saved-key rejection.
+A 1,000-unrelated-record fixture asserts scope dependency lookups and complete
+target/guardrail filter visits fall from three traversals to one, with no stale
+cross-call reuse. Existing old-format upgrade/reopen, portable adoption,
+stale/cancellation, paid-attempt and publication-failure recovery tests pass.
+
 ## Bounded first-pass continuation-byte replay (2026-11-30)
 
 Multipart staging previously serialized every `[key, record]` twice: once to

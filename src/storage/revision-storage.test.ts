@@ -5,13 +5,14 @@ import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, linkSync } fr
 import { resolve, join } from "node:path";
 import Database from "better-sqlite3";
 import { ProjectStore } from "./store.js";
-import { compactRevisionBatch, enableRevisionStorage, revisionChunks, verifyRevisionStorage } from "./revision-storage.js";
+import { compactRevisionBatch, createRevisionStorage, enableRevisionStorage, encodeRevision, revisionChunks, verifyRevisionStorage } from "./revision-storage.js";
 import { compactDatabaseCopy } from "./compact-copy.js";
 import { renderWorkspace } from "./workspace.js";
 import { continuationState, decodePortable } from "./portable.js";
 import { readRefinementEvidence } from "./refinement-evidence.js";
 import { createPortableSnapshotReader } from "./portable-snapshots.js";
 import { migrateDatabase } from "./migrations.js";
+import { projectFields } from "../core/model.js";
 
 const model = { providerID: "openai", modelID: "fixture" };
 const empty = () => ({ summary: "Saved fixture result", goals: [], actors: [], assumptions: [], requirements: [], questions: [], retireQuestions: [] });
@@ -35,6 +36,82 @@ test("exact chunking preserves original JSON bytes, escapes, unknown fields, nul
     '{"duplicate":1,"duplicate":2,"array":[1,"a",null,[{}]],"nested":{"a":{"b":1}}}',
   ]) assert.equal(revisionChunks(text).join(""), text);
   assert.throws(() => revisionChunks("{broken")); assert.throws(() => revisionChunks("[]"));
+});
+
+test("digest-ordered refinement reads preserve legacy projection validation, duplicate fields and numeric chunk order", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE revisions(project_id TEXT, revision INTEGER, reason TEXT, payload TEXT, PRIMARY KEY(project_id,revision))");
+  createRevisionStorage(db);
+  const schema = projectFields.pick({ sources: true, questions: true, requirements: true, epics: true });
+  const original = () => {
+    const row = db.prepare("SELECT json_extract(payload, '$.sources', '$.questions', '$.requirements', '$.epics') evidence FROM revision_documents WHERE project_id='p' AND revision=1").get() as { evidence: string } | undefined;
+    if (!row) throw new Error("Project or revision not found.");
+    const [sources, questions, requirements, epics] = JSON.parse(row.evidence);
+    return schema.parse({ sources, questions, requirements, epics });
+  };
+  const compare = (payload: string) => {
+    db.prepare("INSERT OR REPLACE INTO revisions VALUES ('p',1,'fixture',?)").run(payload);
+    let expected: ReturnType<typeof original> | undefined;
+    try { expected = original(); } catch {
+      assert.throws(() => readRefinementEvidence(db, "p", 1)); return;
+    }
+    assert.deepEqual(readRefinementEvidence(db, "p", 1), expected);
+    assert.equal((db.prepare("SELECT payload FROM revisions").get() as { payload: string }).payload, payload);
+  };
+  try {
+    assert.throws(() => readRefinementEvidence(db, "p", 1), /not found/);
+    const sources = Array.from({ length: 128 }, (_, index) => ({ id: `s-${index % 17}`, kind: "note", text: `Original ${index} 😀\\\"\r\n`, epicID: "project" }));
+    const text = JSON.stringify({ sources, questions: [], requirements: [], epics: [], unrelated: Array.from({ length: 128 }, (_, index) => ({ index, text: "x".repeat(4096) })) });
+    compare(text);
+    const encoded = encodeRevision(db, text, true);
+    compare(encoded);
+    assert.deepEqual(readRefinementEvidence(db, "p", 1).sources.map(s => s.text), sources.map(s => s.text));
+    const manifest = JSON.parse(encoded);
+    for (const chunks of [[], null, "not-an-array", {}, { first: manifest.chunks[0] }, [null]]) compare(JSON.stringify({ ...manifest, chunks }));
+    compare(encoded);
+    assert.equal((db.prepare("SELECT count(*) n FROM revision_objects").get() as { n: number }).n > 128, true);
+    for (const raw of [
+      '{"sources":[],"sources":[{"malformed":true}],"questions":[],"requirements":[],"epics":[]}',
+      '{"sources":[],"questions":[],"requirements":[],"epics":[],"unknown":{"nested":[{},null]}}',
+      '{"sources":[],"questions":[],"requirements":[]}',
+      '{"sources":[],"questions":[],"requirements":[],"epics":null}',
+      '{"sources":[],"questions":[],"requirements":[{}],"epics":[]}',
+      '{"sources":[],"questions":[],"requirements":[],"epics":[],"unrelated":BROKEN}',
+      'null', '[]', '{bad',
+    ]) {
+      compare(raw);
+      let encoded: string;
+      try { encoded = encodeRevision(db, raw, true); } catch { continue; /* Invalid documents cannot be encoded. */ }
+      compare(encoded);
+    }
+  } finally { db.close(); }
+});
+
+test("digest-ordered refinement reads never omit missing or malformed unrelated chunks or accept future manifests", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE revisions(project_id TEXT, revision INTEGER, reason TEXT, payload TEXT, PRIMARY KEY(project_id,revision))");
+  createRevisionStorage(db);
+  try {
+    const text = '{"sources":[],"questions":[],"requirements":[],"epics":[],"unrelated":[{"id":"not-projected","text":"private evidence"}]}';
+    const manifest = JSON.parse(encodeRevision(db, text, true));
+    const check = (value: unknown) => {
+      const payload = JSON.stringify(value);
+      db.prepare("INSERT OR REPLACE INTO revisions VALUES ('p',1,'fixture',?)").run(payload);
+      assert.throws(() => db.prepare("SELECT json_extract(payload, '$.sources', '$.questions', '$.requirements', '$.epics') FROM revision_documents WHERE project_id='p' AND revision=1").get());
+      assert.throws(() => readRefinementEvidence(db, "p", 1));
+      assert.equal((db.prepare("SELECT payload FROM revisions").get() as { payload: string }).payload, payload);
+    };
+    check({ ...manifest, __reqwizitRevision: 99 });
+    check({ ...manifest, policy: "future" });
+    check({ ...manifest, chunks: { 0: manifest.chunks[0] } });
+    check({ ...manifest, chunks: ["missing-object", ...manifest.chunks.slice(1)] });
+    const unrelated = (db.prepare("SELECT digest FROM revision_objects WHERE payload LIKE '%not-projected%'").get() as { digest: string }).digest;
+    db.exec("DROP TRIGGER revision_objects_immutable_delete");
+    db.prepare("DELETE FROM revision_objects WHERE digest=?").run(unrelated);
+    check(manifest);
+    db.prepare("INSERT INTO revision_objects VALUES (?,?)").run(unrelated, '{"id":"not-projected","broken":INVALID}');
+    check(manifest);
+  } finally { db.close(); }
 });
 
 test("shared revisions roundtrip every byte, retain jobs/input/history and resume new writes without snapshot growth", () => {

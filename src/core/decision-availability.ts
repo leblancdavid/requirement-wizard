@@ -44,19 +44,23 @@ export function decisionClarifications(project: Project, requirementIDs: readonl
 /** Relevant immutable evidence, not a project-wide revision. Independent reviews
  * must not invalidate one another solely because they share a feature. */
 export function legacyDecisionContextKey(project: DecisionEvidenceProject, requirementIDs: readonly string[]): string {
-  const { targets, areas, questions, guardrails } = decisionScope(project, requirementIDs);
-  return JSON.stringify(["human-review-basis-v1",
+  return JSON.stringify(legacyDecisionBasis(project, requirementIDs, decisionScope(project, requirementIDs)));
+}
+
+function legacyDecisionBasis(project: DecisionEvidenceProject, requirementIDs: readonly string[], scope: ReturnType<typeof decisionScope>) {
+  const { targets, areas, questions, guardrails } = scope;
+  return ["human-review-basis-v1",
     targets.map((r) => [r.id, reviewFingerprint(r)]).sort((a, b) => a[0]!.localeCompare(b[0]!)),
-    legacyDecisionEvidenceSources(project, requirementIDs).map((s) => s.id).sort(),
+    legacyDecisionEvidenceSources(project, requirementIDs, scope).map((s) => s.id).sort(),
     project.epics.filter((e) => areas.has(e.id)).map((e) => [e.id, e.archived, [...e.dependencies].sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     questions.map((q) => [q.id, q.text, q.status, q.sourceID ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     guardrails.map((r) => [r.id, reviewFingerprint(r)]).sort((a, b) => a[0]!.localeCompare(b[0]!)),
-  ]);
+  ];
 }
 
 /** Exact human/source evidence used in the existing version-1 decision basis. */
-function legacyDecisionEvidenceSources(project: DecisionEvidenceProject, requirementIDs: readonly string[]) {
-  const { areas, sources, questions, targetAreas, guardrails } = decisionScope(project, requirementIDs);
+function legacyDecisionEvidenceSources(project: DecisionEvidenceProject, requirementIDs: readonly string[], scope: ReturnType<typeof decisionScope>) {
+  const { areas, sources, questions, targetAreas, guardrails } = scope;
   const questionAreas = new Map(project.questions.map((q) => [q.id, q.epicID]));
   const superseded = new Set(project.sources.flatMap((s) => s.supersedes ? [s.supersedes] : []));
   const linkedQuestions = new Set(questions.map((q) => q.id));
@@ -70,14 +74,21 @@ const fingerprintRows = z.array(z.tuple([z.string(), z.string()]));
 const legacyKeySchema = z.tuple([z.literal("human-review-basis-v1"), fingerprintRows, z.array(z.string()),
   z.array(z.tuple([z.string(), z.boolean(), z.array(z.string())])), z.array(z.tuple([z.string(), z.string(), z.string(), z.string().nullable()])), fingerprintRows]);
 
-function linkedRequirements(project: DecisionEvidenceProject, ids: readonly string[], questionIDs: readonly string[]): Set<string> {
+function linkedRequirements(project: DecisionEvidenceProject, ids: readonly string[], questionIDs: readonly string[], hasRequirement?: (id: string) => boolean): Set<string> {
   const linked = new Set(ids);
   for (const r of project.requirements) if (ids.includes(r.id)) for (const s of project.sources) if (r.sourceIDs.includes(s.id)) {
     if (s.requirementID) linked.add(s.requirementID);
     for (const id of s.answerScope?.requirementIDs ?? []) linked.add(id);
   }
-  for (const q of project.questions) if (questionIDs.includes(q.id)) for (const id of q.evidenceIDs ?? []) if (project.requirements.some((r) => r.id === id)) linked.add(id);
+  for (const q of project.questions) if (questionIDs.includes(q.id)) for (const id of q.evidenceIDs ?? [])
+    if (hasRequirement ? hasRequirement(id) : project.requirements.some((r) => r.id === id)) linked.add(id);
   return linked;
+}
+
+function firstByID<T extends { id: string }>(records: readonly T[]) {
+  const index = new Map<string, T>();
+  for (const record of records) if (!index.has(record.id)) index.set(record.id, record);
+  return index;
 }
 
 /** Project only evidence whose scope is structurally known. Missing metadata is
@@ -85,27 +96,56 @@ function linkedRequirements(project: DecisionEvidenceProject, ids: readonly stri
 export function narrowDecisionEvidence(project: DecisionEvidenceProject, targets: [string, string][], sourceIDs: string[], areas: string[], questionIDs: string[], guardrails: [string, string][] = [], pinned: readonly string[] = []) {
   const fingerprints = targets.map(([, value]) => JSON.parse(value) as unknown[]);
   const targetAreas = new Set(fingerprints.map((f) => f[3]));
-  const related = linkedRequirements(project, targets.map(([id]) => id), questionIDs);
+  // Lazy, call-local indexes retain the old Array.find first-match semantics.
+  // Sources deliberately keep their existing LAST-match Map semantics below.
+  let requirements: Map<string, Project["requirements"][number]> | undefined;
+  let questions: Map<string, Project["questions"][number]> | undefined;
+  const requirement = (id: string) => (requirements ??= firstByID(project.requirements)).get(id);
+  const question = (id: string) => (questions ??= firstByID(project.questions)).get(id);
+  const related = linkedRequirements(project, targets.map(([id]) => id), questionIDs, id => requirement(id) !== undefined);
   const sources = new Map(project.sources.map((s) => [s.id, s]));
   for (const fields of fingerprints) for (const id of fields[5] as string[]) {
     const source = sources.get(id);
     if (source?.requirementID) related.add(source.requirementID);
     for (const id of source?.answerScope?.requirementIDs ?? []) related.add(id);
   }
-  const keptGuards = guardrails.filter(([id, value]) => !targetAreas.has((JSON.parse(value) as unknown[])[3]) || related.has(id)
-    || sourceIDs.some((sourceID) => { const s = sources.get(sourceID); return s?.requirementID === id && s.reviewAddendum && !s.changeRequest && ["confirmation", "rejection"].includes(s.kind); }));
+  let reviewOffset = 0, reviewIDs: Set<string | undefined> | undefined;
+  const hasReview = (id: string) => {
+    // Preserve short-circuit work for a lone/early match. Later queries reuse
+    // exact witnesses from the scanned prefix and scan only an unseen suffix.
+    if (typeof id !== "string") return sourceIDs.some((sourceID) => { const s = sources.get(sourceID); return s?.requirementID === id && s.reviewAddendum && !s.changeRequest && ["confirmation", "rejection"].includes(s.kind); });
+    if (reviewIDs?.has(id)) return true;
+    while (reviewOffset < sourceIDs.length) {
+      const source = sources.get(sourceIDs[reviewOffset++]!);
+      if (source?.reviewAddendum && !source.changeRequest && ["confirmation", "rejection"].includes(source.kind)) {
+        (reviewIDs ??= new Set()).add(source.requirementID);
+        if (source.requirementID === id) return true;
+      }
+    }
+    return false;
+  };
+  // Keep only the parsed source lists, not decoded guard descriptions/acceptance.
+  const keptSourceLists: unknown[] = [];
+  const keptGuards = guardrails.filter(([id, value]) => {
+    const fields = JSON.parse(value) as unknown[];
+    const keep = !targetAreas.has(fields[3]) || related.has(id) || hasReview(id);
+    if (keep) keptSourceLists.push(fields[5]);
+    return keep;
+  });
   const guardIDs = new Set(keptGuards.map(([id]) => id));
-  const explicit = new Set([...pinned, ...[...targets, ...keptGuards].flatMap(([, value]) => (JSON.parse(value) as unknown[])[5] as string[])]);
+  const explicit = new Set([...pinned, ...fingerprints.flatMap(fields => fields[5] as string[]),
+    ...keptSourceLists.flatMap(ids => ids as string[])]);
+  const areaIDs = new Set(areas), linkedQuestions = new Set(questionIDs);
   return { guardrails: keptGuards, sourceIDs: sourceIDs.filter((id) => {
     const s = sources.get(id);
     if (!s || explicit.has(id)) return true;
-    const area = (s.questionID ? project.questions.find((q) => q.id === s.questionID)?.epicID : undefined)
-      ?? (s.requirementID ? project.requirements.find((r) => r.id === s.requirementID)?.epicID : undefined) ?? s.epicID;
-    const dependency = areas.includes(area) && !targetAreas.has(area);
+    const area = (s.questionID ? question(s.questionID)?.epicID : undefined)
+      ?? (s.requirementID ? requirement(s.requirementID)?.epicID : undefined) ?? s.epicID;
+    const dependency = areaIDs.has(area) && !targetAreas.has(area);
     if (s.requirementID) return related.has(s.requirementID) || guardIDs.has(s.requirementID) || dependency || !!s.reviewAddendum && !s.changeRequest;
-    if (s.answerScope) return dependency || questionIDs.includes(s.answerScope.questionID) || s.answerScope.requirementIDs.some((id) => {
-      const r = project.requirements.find((r) => r.id === id);
-      return !r || related.has(id) || areas.includes(r.epicID) && !targetAreas.has(r.epicID);
+    if (s.answerScope) return dependency || linkedQuestions.has(s.answerScope.questionID) || s.answerScope.requirementIDs.some((id) => {
+      const r = requirement(id);
+      return !r || related.has(id) || areaIDs.has(r.epicID) && !targetAreas.has(r.epicID);
     });
     return true; // General notes, unscoped/legacy answers and shared evidence stay broad.
   }) };
@@ -117,11 +157,20 @@ function narrowLegacyKey(project: DecisionEvidenceProject, raw: string): string 
   return JSON.stringify(["human-review-basis-v2", key[1], evidence.sourceIDs, key[3], key[4], evidence.guardrails]);
 }
 
+/** Newly generated keys keep the same schema checks without JSON round trips.
+ * Saved legacy text still uses narrowLegacyKey's independent parse/validation. */
+function currentDecisionBasis(project: DecisionEvidenceProject, requirementIDs: readonly string[]) {
+  const scope = decisionScope(project, requirementIDs);
+  const key = legacyKeySchema.parse(legacyDecisionBasis(project, requirementIDs, scope));
+  const evidence = narrowDecisionEvidence(project, key[1], key[2], key[3].map(([id]) => id), key[4].map(([id]) => id), key[5]);
+  return { scope, key, evidence };
+}
+
 export function decisionContextKey(project: DecisionEvidenceProject, requirementIDs: readonly string[]): string {
-  const key = JSON.parse(narrowLegacyKey(project, legacyDecisionContextKey(project, requirementIDs))) as unknown[];
+  const { scope, key, evidence } = currentDecisionBasis(project, requirementIDs);
   // New bases also capture exact relationship routing. Do not invent these fields for v1 evidence.
-  key[4] = decisionScope(project, requirementIDs).questions.map((q) => [q.id, q.text, q.status, q.sourceID ?? null, q.epicID, [...(q.evidenceIDs ?? [])].sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  return JSON.stringify(key);
+  const questions = scope.questions.map((q) => [q.id, q.text, q.status, q.sourceID ?? null, q.epicID, [...(q.evidenceIDs ?? [])].sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return JSON.stringify(["human-review-basis-v2", key[1], evidence.sourceIDs, key[3], questions, evidence.guardrails]);
 }
 
 export function decisionContextMatches(project: Project, requirementIDs: readonly string[], savedKey: string): boolean {
@@ -131,7 +180,7 @@ export function decisionContextMatches(project: Project, requirementIDs: readonl
 }
 
 export function decisionEvidenceSources(project: DecisionEvidenceProject, requirementIDs: readonly string[]) {
-  const ids = new Set((JSON.parse(decisionContextKey(project, requirementIDs)) as [string, unknown, string[]])[2]);
+  const ids = new Set(currentDecisionBasis(project, requirementIDs).evidence.sourceIDs);
   return project.sources.filter((s) => ids.has(s.id));
 }
 

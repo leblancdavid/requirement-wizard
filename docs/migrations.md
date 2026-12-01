@@ -1,5 +1,57 @@
 # Data migrations and upgrade compatibility
 
+## Digest-ordered refinement evidence reconstruction (2026-12-01)
+
+SQLite remains 105; revision manifests/chunks, portable formats, snapshot
+generation 3 and all saved decision/freshness identities remain unchanged.
+No migration, backfill, cache invalidation or repeat assessment/model call is
+required. The refinement-only query sorts chunk IDs before fetching their text;
+it does not change the general revision-document view or other readers.
+
+Whole-document reconstruction, numeric chunk ordering (including repeated IDs),
+format/policy fences, missing-object rejection and final JSON/schema validation
+remain mandatory, including for unrelated historical fields. Legacy plain JSON
+uses the same SQL extraction semantics, not JavaScript's different duplicate-key
+interpretation. Interrupted reads make no writes and can be retried normally.
+See [qualification](storage-optimization.md#digest-ordered-refinement-evidence-reconstruction-2026-12-01).
+
+## Lazy indexed evidence narrowing (2026-11-30)
+
+SQLite remains 105; portable/index formats, snapshot generation 3, saved basis
+strings, assessments and paid layouts/attempts remain unchanged. No migration,
+backfill, saved-key rewrite or repeated model work is required.
+
+Call-local lookup indexes preserve first-match requirement/question routing,
+last-match source lookup and all-row relationship collection for duplicates.
+Fingerprint reuse keeps original tuple/source order and conservative incomplete
+guard behavior, and still rejects malformed target/guard input. Progressive
+review witnesses come only from the same supplied source inventory and exact
+existing flags; they are discarded after each call. Legacy text retains its
+schema/version fence and original-evidence checks. All 838 real-copy key/source
+comparisons and selected-job hashes match the preceding implementation. See
+[qualification](storage-optimization.md#lazy-narrowing-indexes-and-single-parse-fingerprint-rows-2026-11-30).
+
+## Direct validated decision-basis computation (2026-11-30)
+
+SQLite remains 105; portable formats, snapshot generation 3 and all context,
+assessment and saved-decision identities remain unchanged. No migration,
+backfill, key rewrite or paid-work replay is needed. Only newly computed basis
+data avoids redundant JSON round trips; it still passes the same schema before
+narrowing. Saved legacy text keeps its existing JSON parsing/schema fence and
+compatibility rules. Existing/unknown relationship routing, source order and
+fingerprint/key bytes are not reinterpreted.
+
+A frozen-implementation real-copy comparison preserves all legacy/current key
+bytes and selected-source values/order in 838 current/historical cases. Actual
+selection preserves every selected job and still reads all 305 required origins.
+The attempted JSONB source-read change was slower and was not adopted; no
+authoritative storage, query/view format or recovery path is changed. See
+[qualification](storage-optimization.md#direct-decision-basis-calculation-without-json-round-trips-2026-11-30).
+All 796 targeted tests and both TypeScript checks pass, including retained
+legacy/future-key validation, upgrade/reopen, portable adoption, stale results,
+saved attempts and recovery. Four capped-memory real-copy publications preserve
+all 2,318 file hashes and the authoritative physical-table hashes.
+
 ## Exact bounded continuation-byte replay (2026-11-30)
 
 SQLite remains 105; portable/index/artifact formats, snapshot generation 3 and

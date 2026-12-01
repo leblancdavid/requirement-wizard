@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
-import { decisionAvailability, decisionContextKey, decisionContextMatches, legacyDecisionContextKey } from "../core/decision-availability.js";
+import { decisionAvailability, decisionContextKey, decisionContextMatches, legacyDecisionContextKey, decisionEvidenceSources, narrowDecisionEvidence } from "../core/decision-availability.js";
 import { legacyResolutionContextKey, resolutionContextMatches, resolutionPairEligible, refinementIsStale } from "../core/resolution.js";
 import { captureAnswerScope } from "../core/input-scope.js";
 import { legacyRefinementContextKey, refinementCheckCurrent } from "../service/refinement-tasks.js";
@@ -82,6 +82,272 @@ function seed(store: ProjectStore) {
   p = store.get(p.id);
   return p;
 }
+
+/** Frozen pre-index narrowing, independent of the production implementation. */
+function originalNarrowDecisionEvidence(project: Project, targets: [string, string][], sourceIDs: string[], areas: string[], questionIDs: string[], guardrails: [string, string][] = [], pinned: readonly string[] = []) {
+  const fingerprints = targets.map(([, value]) => JSON.parse(value) as unknown[]), targetAreas = new Set(fingerprints.map(f => f[3]));
+  const ids = targets.map(([id]) => id), related = new Set(ids);
+  for (const r of project.requirements) if (ids.includes(r.id)) for (const s of project.sources) if (r.sourceIDs.includes(s.id)) {
+    if (s.requirementID) related.add(s.requirementID);
+    for (const id of s.answerScope?.requirementIDs ?? []) related.add(id);
+  }
+  for (const q of project.questions) if (questionIDs.includes(q.id)) for (const id of q.evidenceIDs ?? [])
+    if (project.requirements.some(r => r.id === id)) related.add(id);
+  const sources = new Map(project.sources.map(s => [s.id, s]));
+  for (const fields of fingerprints) for (const id of fields[5] as string[]) {
+    const source = sources.get(id);
+    if (source?.requirementID) related.add(source.requirementID);
+    for (const id of source?.answerScope?.requirementIDs ?? []) related.add(id);
+  }
+  const kept = guardrails.filter(([id, value]) => !targetAreas.has((JSON.parse(value) as unknown[])[3]) || related.has(id)
+    || sourceIDs.some(sourceID => { const s = sources.get(sourceID); return s?.requirementID === id && s.reviewAddendum && !s.changeRequest && ["confirmation", "rejection"].includes(s.kind); }));
+  const guardIDs = new Set(kept.map(([id]) => id));
+  const explicit = new Set([...pinned, ...[...targets, ...kept].flatMap(([, value]) => (JSON.parse(value) as unknown[])[5] as string[])]);
+  return { guardrails: kept, sourceIDs: sourceIDs.filter(id => {
+    const s = sources.get(id); if (!s || explicit.has(id)) return true;
+    const area = (s.questionID ? project.questions.find(q => q.id === s.questionID)?.epicID : undefined)
+      ?? (s.requirementID ? project.requirements.find(r => r.id === s.requirementID)?.epicID : undefined) ?? s.epicID;
+    const dependency = areas.includes(area) && !targetAreas.has(area);
+    if (s.requirementID) return related.has(s.requirementID) || guardIDs.has(s.requirementID) || dependency || !!s.reviewAddendum && !s.changeRequest;
+    if (s.answerScope) return dependency || questionIDs.includes(s.answerScope.questionID) || s.answerScope.requirementIDs.some(id => {
+      const r = project.requirements.find(r => r.id === id);
+      return !r || related.has(id) || areas.includes(r.epicID) && !targetAreas.has(r.epicID);
+    });
+    return true;
+  }) };
+}
+
+test("indexed narrowing preserves first-match routes, last-match source aliases and exact guard/source order", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const base = seed(store), target = base.requirements[0]!, other = base.requirements[1]!, q = base.questions[0]!;
+    const dependency = { ...other, id: "dependency-route", epicID: "dependency" };
+    base.requirements.push(dependency, { ...other, epicID: "dependency" });
+    base.questions.push({ ...q, epicID: "dependency" });
+    base.sources.push(
+      { ...base.sources[0]!, id: "question-route", kind: "answer", epicID: "unrelated", questionID: q.id, answerScope: { format: 1, questionID: q.id, requirementIDs: [other.id] } },
+      { ...base.sources[0]!, id: "requirement-route", kind: "answer", epicID: "unrelated", requirementID: other.id },
+      { ...base.sources[0]!, id: "both-routes", kind: "answer", epicID: "unrelated", questionID: q.id, requirementID: dependency.id },
+    );
+    const targets: [string, string][] = [[target.id, reviewFingerprint(target)]], areas = ["project", "feature", "dependency"];
+    const routed = narrowDecisionEvidence(base, targets, [...base.sources.map(s => s.id), "missing-source"], areas, []);
+    for (const id of ["question-route", "requirement-route", "both-routes"]) assert.ok(!routed.sourceIDs.includes(id), "First matching question/requirement and question-before-requirement routing must not become dependency authority");
+    assert.ok(routed.sourceIDs.includes("missing-source"), "Unknown original evidence remains conservative");
+    for (const positiveLast of [false, true]) {
+      const project = structuredClone(base);
+      const positive = { ...project.sources[0]!, id: "review-alias", kind: "confirmation" as const, epicID: "feature", requirementID: other.id, reviewAddendum: true as const };
+      const negative = { ...positive, changeRequest: true as const };
+      project.sources.push(...(positiveLast ? [negative, positive] : [positive, negative]));
+      const guards: [string, string][] = [[other.id, reviewFingerprint(other)], [other.id, reviewFingerprint(other)]];
+      for (const reverse of [false, true]) for (const pinned of [[], ["requirement-route", "missing-source"]]) {
+        const sourceIDs = [...project.sources.map(s => s.id), "missing-source", "question-route"];
+        if (reverse) sourceIDs.reverse();
+        const before = structuredClone(project), originalIDs = [...sourceIDs];
+        const expected = originalNarrowDecisionEvidence(project, targets, sourceIDs, areas, [], guards, pinned);
+        const actual = narrowDecisionEvidence(project, targets, sourceIDs, areas, [], guards, pinned);
+        assert.deepEqual(actual, expected);
+        assert.equal(actual.guardrails.length, positiveLast ? 2 : 0);
+        assert.ok(actual.guardrails.every((row, index) => row === expected.guardrails[index]), "Kept tuple identities/order are not rewritten");
+        assert.deepEqual(project, before); assert.deepEqual(sourceIDs, originalIDs);
+      }
+    }
+  } finally { store.close(); }
+});
+
+test("indexed narrowing retains links from every duplicate source and target row, not just indexed routing winners", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const project = seed(store), target = project.requirements[0]!, first = project.requirements[1]!;
+    const second = { ...first, id: "second-related" }, third = { ...first, id: "third-related" };
+    project.requirements.push(second, third, { ...target, sourceIDs: ["other-link"] });
+    target.sourceIDs = ["duplicate-link"];
+    project.sources.push(
+      { ...project.sources[0]!, id: "duplicate-link", kind: "answer", requirementID: first.id, epicID: "feature" },
+      { ...project.sources[0]!, id: "duplicate-link", kind: "answer", requirementID: second.id, epicID: "feature" },
+      { ...project.sources[0]!, id: "other-link", kind: "answer", requirementID: third.id, epicID: "feature" },
+    );
+    const targets: [string, string][] = [[target.id, reviewFingerprint(target)]];
+    const guards: [string, string][] = [first, second, third].map(r => [r.id, reviewFingerprint(r)]);
+    const ids = project.sources.map(s => s.id);
+    const actual = narrowDecisionEvidence(project, targets, ids, ["project", "feature"], [], guards);
+    assert.deepEqual(actual, originalNarrowDecisionEvidence(project, targets, ids, ["project", "feature"], [], guards));
+    assert.deepEqual(actual.guardrails, guards, "All matching original source/target rows still establish their links");
+    assert.deepEqual(actual.sourceIDs.filter(id => id === "duplicate-link"), ["duplicate-link", "duplicate-link"]);
+  } finally { store.close(); }
+});
+
+test("fingerprint reuse preserves rejected malformed inputs and conservative incomplete guard frames", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const project = seed(store), target = project.requirements[0]!, guard = project.requirements[1]!;
+    const valid = reviewFingerprint(target), sourceIDs = [...project.sources.map(s => s.id), "missing"];
+    for (const [targetJSON, guardJSON] of [[valid, "[]"], [valid, "{}"], [valid, '"legacy"'], [valid, "null"], [valid, "malformed"],
+      ["null", reviewFingerprint(guard)], ["[]", reviewFingerprint(guard)], ["malformed", "[]"],
+      [JSON.stringify({ 3: "feature", 5: project.sources[0]!.id }), reviewFingerprint(guard)]]) {
+      const targets: [string, string][] = [[target.id, targetJSON!]], guards: [string, string][] = [[guard.id, guardJSON!]];
+      let expected: ReturnType<typeof originalNarrowDecisionEvidence> | undefined, rejected = false;
+      try { expected = originalNarrowDecisionEvidence(project, targets, sourceIDs, ["project", "feature"], [], guards); }
+      catch { rejected = true; }
+      if (rejected) assert.throws(() => narrowDecisionEvidence(project, targets, sourceIDs, ["project", "feature"], [], guards));
+      else assert.deepEqual(narrowDecisionEvidence(project, targets, sourceIDs, ["project", "feature"], [], guards), expected);
+    }
+    const invalidID = [[undefined, reviewFingerprint(guard)]] as unknown as [string, string][];
+    assert.throws(() => originalNarrowDecisionEvidence(project, [[target.id, valid]], sourceIDs, ["project", "feature"], [], invalidID));
+    assert.throws(() => narrowDecisionEvidence(project, [[target.id, valid]], sourceIDs, ["project", "feature"], [], invalidID),
+      "An invalid direct-call guard ID must not bypass the original rejection path");
+  } finally { store.close(); }
+});
+
+test("large narrowing indexes repeated guard searches and parses each fingerprint row once", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const project = seed(store), target = project.requirements[0]!;
+    project.questions[0]!.evidenceIDs = [target.id];
+    for (let index = 0; index < 1000; index++) project.sources.push({ ...project.sources[0]!, id: `general-${index}`, kind: "note", epicID: "feature" });
+    const guards: [string, string][] = [];
+    for (let index = 0; index < 512; index++) {
+      const guard = { ...target, id: `guard-${index}`, status: "accepted" as const };
+      project.requirements.push(guard); guards.push([guard.id, reviewFingerprint(guard)]);
+      project.sources.push({ ...project.sources[0]!, id: `review-${index}`, kind: "confirmation", epicID: "feature", requirementID: guard.id, reviewAddendum: true });
+    }
+    const targets: [string, string][] = [[target.id, reviewFingerprint(target)]], rawIDs = project.sources.map(s => s.id);
+    const known = new Set([...targets, ...guards].map(([, value]) => value)), parse = JSON.parse;
+    let probes = 0, parses = 0, filtering = false;
+    const watchedIDs = (values: string[], visit: () => void) => {
+      const ids = new Proxy(values, { get(array, key, receiver) {
+        if (!filtering && typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)) visit();
+        return Reflect.get(array, key, receiver);
+      } });
+      const filter = ids.filter.bind(ids);
+      ids.filter = ((...args: Parameters<typeof filter>) => {
+        filtering = true; try { return filter(...args); } finally { filtering = false; }
+      }) as typeof ids.filter;
+      return ids;
+    };
+    const ids = watchedIDs(rawIDs, () => probes++);
+    const run = (calculate: typeof originalNarrowDecisionEvidence) => {
+      probes = 0; parses = 0;
+      JSON.parse = ((...args: Parameters<typeof parse>) => { if (known.has(args[0])) parses++; return parse(...args); }) as typeof JSON.parse;
+      try { return { value: calculate(project, targets, ids, ["project", "feature"], [project.questions[0]!.id], guards), probes, parses }; }
+      finally { JSON.parse = parse; }
+    };
+    const expected = run(originalNarrowDecisionEvidence);
+    assert.ok(expected.probes > 500000); assert.equal(expected.parses, 1026);
+    project.requirements.find = () => assert.fail("No repeated requirement routing scan");
+    project.requirements.some = () => assert.fail("Question evidence uses the same lazy requirement index");
+    project.questions.find = () => assert.fail("No repeated question routing scan");
+    const actual = run(narrowDecisionEvidence);
+    assert.deepEqual(actual.value, expected.value);
+    assert.ok(actual.probes <= ids.length, "All review queries together scan each original source position at most once");
+    assert.equal(actual.parses, 513);
+    let singleProbes = 0;
+    const singleIDs = watchedIDs(["review-0", ...rawIDs], () => singleProbes++);
+    assert.equal(narrowDecisionEvidence(project, targets, singleIDs, ["project", "feature"], [], guards.slice(0, 1)).guardrails.length, 1);
+    assert.equal(singleProbes, 1, "One early matching review must not pay for an unconditional review-index build");
+  } finally { store.close(); }
+});
+
+/** Frozen pre-direct-basis calculation, including its three scope traversals
+ * and serialization round trips. */
+function originalDecisionKeys(project: Project, ids: readonly string[]) {
+  const scope = () => {
+    const targets = project.requirements.filter(r => ids.includes(r.id)), areas = new Set(["project", ...targets.map(r => r.epicID)]);
+    const visit = (id: string) => {
+      for (const dependency of project.epics.find(e => e.id === id)?.dependencies ?? [])
+        if (!areas.has(dependency)) { areas.add(dependency); visit(dependency); }
+    };
+    for (const id of [...areas]) visit(id);
+    const sources = new Set(targets.flatMap(r => r.sourceIDs));
+    const sourceQuestions = new Set(project.sources.filter(s => sources.has(s.id) && s.questionID).map(s => s.questionID));
+    const targetAreas = new Set(targets.map(r => r.epicID)), superseded = new Set(project.sources.flatMap(s => s.supersedes ? [s.supersedes] : []));
+    const wide = new Set(project.sources.filter(s => (s.changeRequest || s.reviewAddendum && ["confirmation", "rejection"].includes(s.kind)) && s.requirementID && !superseded.has(s.id)).map(s => s.requirementID));
+    const guardrails = project.requirements.filter(r => !ids.includes(r.id) && areas.has(r.epicID) && (!targetAreas.has(r.epicID) || wide.has(r.id))
+      && (["accepted", "needs-review"].includes(r.status) || wide.has(r.id)));
+    const questions = project.questions.filter(q => sourceQuestions.has(q.id) || q.evidenceIDs?.some(id => ids.includes(id) || sources.has(id)) || !!q.sourceID && sources.has(q.sourceID));
+    return { targets, areas, sources, targetAreas, superseded, guardrails, questions };
+  };
+  const a = scope(), b = scope(), questionAreas = new Map(project.questions.map(q => [q.id, q.epicID]));
+  const linkedQuestions = new Set(b.questions.map(q => q.id)), guardIDs = new Set(b.guardrails.map(r => r.id));
+  const sources = project.sources.filter(s => b.sources.has(s.id) || !b.superseded.has(s.id)
+    && (s.kind === "initial" || (s.requirementID ? ids.includes(s.requirementID) || guardIDs.has(s.requirementID) || b.areas.has(s.epicID) && !b.targetAreas.has(s.epicID)
+      : !!s.questionID && linkedQuestions.has(s.questionID) || s.kind !== "workspace" && b.areas.has((s.questionID ? questionAreas.get(s.questionID) : undefined) ?? s.epicID))));
+  const legacy = JSON.stringify(["human-review-basis-v1",
+    a.targets.map(r => [r.id, reviewFingerprint(r)]).sort((x, y) => x[0]!.localeCompare(y[0]!)), sources.map(s => s.id).sort(),
+    project.epics.filter(e => a.areas.has(e.id)).map(e => [e.id, e.archived, [...e.dependencies].sort()]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+    a.questions.map(q => [q.id, q.text, q.status, q.sourceID ?? null]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+    a.guardrails.map(r => [r.id, reviewFingerprint(r)]).sort((x, y) => x[0]!.localeCompare(y[0]!))]);
+  const key = JSON.parse(legacy) as [string, [string, string][], string[], [string, boolean, string[]][], [string, string, string, string | null][], [string, string][]];
+  const narrowed = originalNarrowDecisionEvidence(project, key[1], key[2], key[3].map(([id]) => id), key[4].map(([id]) => id), key[5]);
+  const result = JSON.parse(JSON.stringify(["human-review-basis-v2", key[1], narrowed.sourceIDs, key[3], key[4], narrowed.guardrails])) as unknown[];
+  result[4] = scope().questions.map(q => [q.id, q.text, q.status, q.sourceID ?? null, q.epicID, [...(q.evidenceIDs ?? [])].sort()])
+    .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+  const current = JSON.stringify(result), kept = new Set((JSON.parse(current) as [string, unknown, string[]])[2]);
+  return { legacy, current, sources: project.sources.filter(s => kept.has(s.id)) };
+}
+
+test("direct decision bases preserve frozen key bytes, source order and saved legacy validation", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const base = seed(store), targetID = base.requirements[0]!.id;
+    base.requirements[0]!.statement += " Exact é😀\ud800\nchoice.";
+    base.requirements[1]!.status = "accepted";
+    base.questions[0]!.evidenceIDs = [targetID, base.sources[0]!.id];
+    base.sources.push({ ...base.sources[0]!, id: "scoped-origin", kind: "answer", epicID: "feature", questionID: base.questions[0]!.id,
+      answerScope: { format: 1, questionID: base.questions[0]!.id, requirementIDs: [targetID, base.requirements[1]!.id] } });
+    base.requirements[0]!.sourceIDs.push("scoped-origin");
+    const untouched = structuredClone(base);
+    for (const variant of ["ordinary", "cycle", "superseded", "wide-review", "unknown-scope", "reordered"] as const) {
+      const project = structuredClone(base);
+      if (variant === "cycle") project.epics.find(e => e.id === "dependency")!.dependencies = ["feature"];
+      if (variant === "superseded") project.sources.push({ ...project.sources.at(-1)!, id: "correction", supersedes: "scoped-origin" });
+      if (variant === "wide-review") project.sources.push({ ...project.sources[0]!, id: "wide-review", kind: "confirmation", epicID: "feature", requirementID: project.requirements[1]!.id, reviewAddendum: true });
+      if (variant === "unknown-scope") project.sources.push({ ...project.sources.at(-1)!, id: "unknown-scope", questionID: "missing", answerScope: { format: 1, questionID: "missing", requirementIDs: ["unknown"] } });
+      if (variant === "reordered") { project.sources.reverse(); project.requirements.reverse(); project.questions.reverse(); project.epics.reverse(); }
+      for (const ids of [[targetID], [targetID, base.requirements[1]!.id], [targetID, targetID], [], ["missing"]]) {
+        const expected = originalDecisionKeys(project, ids);
+        assert.equal(legacyDecisionContextKey(project, ids), expected.legacy);
+        assert.equal(decisionContextKey(project, ids), expected.current);
+        assert.deepEqual(decisionEvidenceSources(project, ids), expected.sources);
+        assert.equal(decisionContextMatches(project, ids, expected.legacy), true);
+        assert.equal(decisionContextMatches(project, ids, expected.current), true);
+        const future = JSON.parse(expected.legacy); future[0] = "human-review-basis-future";
+        assert.equal(decisionContextMatches(project, ids, JSON.stringify(future)), false);
+        const malformed = JSON.parse(expected.legacy); malformed[2] = [123];
+        assert.equal(decisionContextMatches(project, ids, JSON.stringify(malformed)), false, "Retained source rows still pass the saved-key schema fence");
+        assert.equal(decisionContextMatches(project, ids, "malformed retained key"), false);
+      }
+    }
+    assert.deepEqual(base, untouched);
+    const key = decisionContextKey(base, [targetID]);
+    base.questions[0]!.evidenceIDs.push("new-explicit-routing");
+    assert.notEqual(decisionContextKey(base, [targetID]), key, "No stale cross-call scope cache can hide a changed relationship");
+  } finally { store.close(); }
+});
+
+test("direct decision bases build their scope once rather than repeating legacy scope scans", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const project = seed(store), ids = [project.requirements[0]!.id];
+    for (let index = 0; index < 1000; index++) {
+      project.requirements.push({ ...project.requirements[0]!, id: `unrelated-rule-${index}`, epicID: "unrelated" });
+      project.sources.push({ ...project.sources[0]!, id: `unrelated-source-${index}`, kind: "note", epicID: "unrelated" });
+    }
+    let searches = 0, requirementVisits = 0;
+    const find = project.epics.find.bind(project.epics);
+    project.epics.find = ((...args: Parameters<typeof find>) => { searches++; return find(...args); }) as typeof project.epics.find;
+    const filter = project.requirements.filter.bind(project.requirements);
+    project.requirements.filter = ((predicate: Parameters<typeof filter>[0], thisArg?: unknown) =>
+      filter((record, index, array) => { requirementVisits++; return predicate.call(thisArg, record, index, array); })) as typeof project.requirements.filter;
+    const expected = originalDecisionKeys(project, ids), originalSearches = searches, originalVisits = requirementVisits;
+    searches = 0; requirementVisits = 0; assert.equal(decisionContextKey(project, ids), expected.current);
+    assert.ok(searches > 0); assert.equal(searches * 3, originalSearches);
+    assert.equal(requirementVisits, project.requirements.length * 2);
+    assert.equal(requirementVisits * 3, originalVisits, "Large target/guardrail inventories are not rescanned for intermediate keys");
+    const single = searches;
+    searches = 0; assert.deepEqual(decisionEvidenceSources(project, ids), expected.sources);
+    assert.equal(searches, single);
+  } finally { store.close(); }
+});
 
 function review(p: Project, index = 0, note = "  Keep my exact note\n") {
   const r = p.requirements[index]!;
