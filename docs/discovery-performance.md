@@ -1,5 +1,67 @@
 # Discovery and answer-processing performance
 
+## Reuse preferred text-compaction size measurements (2026-12-01)
+
+The preceding literal-index slice was committed/pushed as `5c4c438`. A fresh
+42.56-second saved-task profile, with generated-script column resolution,
+identifies literal admission/substitution as the largest CPU components; preferred
+compaction also spends about 2.73 s self time including native wire measurement.
+
+The retained change measures the plain encoding once, measures its phrase
+alternative once, and carries the winning numeric size forward instead of
+serializing the winner again. It preserves strict-smaller selection and the
+plain-encoding tie rule. Both actual representations still receive independent
+native JSON measurement; manifest claims or previous-call sizes are not trusted.
+Sections retain their independent native measurements. No text cache, copied
+search corpus, extra retained evidence, startup work or new budget is added.
+
+On the actual saved-task replay, native stringify calls change
+**1,236,143 → 1,235,887** and characters encoded by those calls change
+**4,221,985,816 → 4,092,422,983**: 256 redundant whole-representation encodes /
+129,562,833 characters avoided (3.1% of native encoded characters). This is
+temporary serialization work, not smaller model input, fewer model calls or a
+reduced exported evidence inventory.
+
+The uninstrumented pair is nearly equal: **40.93 → 40.55 s**. Counter timings
+regress **40.38 → 41.19 s** and are not production latency evidence. Complete
+task/context/report/planning decisions remain identical, with 3,231 preparations,
+3,089 probes, 220,758,940 detailed characters, 22 examined packages and zero
+historical snapshot reads. Literal memo counts/bounds are identical. The recorded
+task is reproduced, but mutable submission states still limit reconstruction of
+the original browser click; useful-question yield remains unresolved.
+
+Publication compatibility preserves all **2,318 artifact hashes**, authoritative
+physical-table hashes, 1,341 selected jobs, 865 snapshots, 162,171,083 continuation
+bytes and 216,313,651 artifact bytes under the unchanged 256-MiB JavaScript heap
+cap. Its 32.16-second sample is not a matched publication speed claim: unrelated
+history/read/render phases also vary substantially. No peak-memory improvement
+is established. Only read-only source access and private publication copies/
+folders were used; production data/workspaces and model allowance were untouched.
+
+All **810 targeted tests** passed. The new fixture exercises both equal-size
+plain/phrase candidates and a phrase winner, proves each complete candidate is
+measured once, verifies exact decoded evidence/section sizes and preserves caller
+data. Both TypeScript checks and `git diff --check` passed.
+
+### Rejected joined-literal-search experiments
+
+A flat search corpus joined originals with NUL only when that separator was
+absent from every original; this prevented cross-field and surrogate-boundary
+matches. It preserved multiplicity, exact plans and all packet/report outputs,
+with a 262,144-code-unit bound (at most 512 KiB of UTF-16 payload) and unchanged
+per-original fallback for unsafe/oversized inputs. It reduced admission substring
+calls **122,600,948 → 84,930,583**, using 3,096 joined plans / 222 fallbacks and
+153,563,489 joined code units cumulatively (259,308 max per invocation).
+
+Call counts concealed a tradeoff: searches could examine short irrelevant text
+and materialize another corpus. An uninstrumented baseline sample was **32.50 s**,
+flat joined search **39.17 s**, and a subsequent power-of-two length-bucket variant
+**39.25 s**. Timings vary, but neither variant established a benefit sufficient
+to justify its extra buffering/indexing. Both were removed, including their new
+buffer allowance and bucket metadata. NUL/surrogate/multiplicity/boundary checks
+passed during the private experiment; no experimental search code or persisted
+format is shipped. Fewer native calls alone is not a reliable work/latency proxy.
+
 ## Length-bounded literal admission and exact-field encoding (2026-12-01)
 
 After committing/pushing the publication entry-pair slice as `d5fcbda`, a fresh

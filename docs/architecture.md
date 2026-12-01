@@ -2,6 +2,13 @@
 
 ## Efficiency design checklist
 
+Preferred text compaction retains the exact numeric sizes of its two freshly
+serialized alternatives and carries the winner's size into the manifest. Strict
+smaller/tie rules and independent section measurements are unchanged. No cross-
+call size cache or corpus buffer is introduced; bounded joined-search experiments
+were removed after actual-workload timing failed to justify them. See
+[qualification](discovery-performance.md#reuse-preferred-text-compaction-size-measurements-2026-12-01).
+
 Literal compression searches only length-eligible originals using a temporary
 shortest-adequate inventory and a monotone threshold, while preserving stable
 longest-first candidate ranking and exact occurrence rules. Invocation-local

@@ -1136,6 +1136,40 @@ test("105,552-character mandatory packages share repeated evidence losslessly be
   } finally { store.close(); }
 });
 
+test("preferred text compaction measures each candidate once and preserves phrase winners and ties", () => {
+  for (const distinct of [false, true]) {
+    const store = new ProjectStore(":memory:");
+    try {
+      const project = store.create("Measured compaction", "Keep exact original evidence", { providerID: "openai", modelID: "fixture" });
+      const text = "Preserve café 😀 \ud800 exact human wording and original constraints without inferred choices. ".repeat(120);
+      for (let index = 0; index < 6; index++) project.sources.push({ id: `measured-${index}`, kind: "note", epicID: "project",
+        text: distinct ? `Original ${index}: ${text}` : text });
+      const before = structuredClone(project), stringify = JSON.stringify;
+      const measured: { value: object; characters: number }[] = [];
+      JSON.stringify = ((...args: Parameters<typeof stringify>) => {
+        const result = stringify(...args), value = args[0];
+        if (value && typeof value === "object" && Object.hasOwn(value, "sharedText")) measured.push({ value, characters: result.length });
+        return result;
+      }) as typeof stringify;
+      let pack: ReturnType<typeof planContext>;
+      try { pack = planContext(project, { focusEpicID: "project", recordIDs: project.sources.map(source => source.id),
+        isolatedTask: true, expandMandatory: true, preferCompactEvidence: true }); }
+      finally { JSON.stringify = stringify; }
+      assert.equal(measured.length, 2, "Plain and phrase representations each receive one full measurement, never a winner re-encode");
+      assert.notEqual(measured[0]!.value, measured[1]!.value);
+      assert.ok(pack.manifest.losslessCompaction!.originalCharacters > 48000);
+      const winner = measured[1]!.characters < measured[0]!.characters ? measured[1]! : measured[0]!;
+      assert.equal(pack.data, winner.value); assert.equal(pack.manifest.characters, winner.characters);
+      assert.equal(pack.manifest.characters, JSON.stringify(pack.data).length);
+      assert.deepEqual(decodeContext<{ sources: Project["sources"] }>(pack.data).sources, project.sources);
+      for (const [name, value] of Object.entries(pack.data as object)) assert.equal(pack.manifest.sectionCharacters![name], JSON.stringify(value).length);
+      if (distinct) assert.ok(measured[1]!.characters < measured[0]!.characters, "Repeated phrases win when complete original fields differ");
+      else assert.equal(measured[0]!.characters, measured[1]!.characters, "Equal-size candidates retain the original plain encoding");
+      assert.deepEqual(project, before);
+    } finally { store.close(); }
+  }
+});
+
 test("97,828-character review packages share ordinary short statements without losing evidence", () => {
   const store = new ProjectStore(":memory:");
   try {

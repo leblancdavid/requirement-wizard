@@ -1,5 +1,18 @@
 # Data migrations and upgrade compatibility
 
+## Reuse preferred text-compaction measurements (2026-12-01)
+
+SQLite remains 105; portable formats, snapshot generation 3, literal cache keys,
+saved context/plan identities, attempts and completed checks remain unchanged.
+No migration, backfill, invalidation or repeat paid call is needed. The change
+retains only the numeric size of a representation serialized earlier in the same
+synchronous comparison; strict-smaller selection, plain ties and independently
+measured sections are preserved. Complete actual task/context/report outputs and
+all 2,318 publication artifact hashes match. Interrupted work introduces no new
+persisted recovery state. Joined-search buffer/bucket experiments were removed
+and have no compatibility impact. See
+[qualification](discovery-performance.md#reuse-preferred-text-compaction-size-measurements-2026-12-01).
+
 ## Equivalent literal-plan admission and exact-field encoding (2026-12-01)
 
 SQLite remains 105; portable formats, snapshot generation 3, saved context/plan

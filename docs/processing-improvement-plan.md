@@ -1,5 +1,17 @@
 # Processing improvement plan — 2026-11-28
 
+## Preferred compaction measurement follow-up — 2026-12-01
+
+After commit/push `5c4c438`, profiling still finds literal search/substitution
+dominant. Flat and bucketed joined-search experiments preserved output but did
+not qualify a speed gain and were removed. The retained small change instead
+reuses the freshly measured winning compaction size: it avoids 129.6 million
+native encoded characters (3.1%) on the actual workload, with no new cache or
+buffer. Uninstrumented planning remains nearly equal (40.93 → 40.55 s), and
+instrumented timing regresses; no reliable latency fix or better question yield
+is claimed. Exact task/context/report and all 2,318 publication files match. See
+[measurements and rejected experiments](discovery-performance.md#reuse-preferred-text-compaction-size-measurements-2026-12-01).
+
 ## Literal planning follow-up — 2026-12-01
 
 After commit/push `d5fcbda`, the next investigation returns to the more expensive

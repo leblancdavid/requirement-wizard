@@ -575,11 +575,12 @@ export function planContext(project: Project, task: ContextTask = {}, graph?: Ev
       const compactEvidence = (result: ContextPack) => {
         if (result.manifest.characters > budget) {
           let shared = shareRepeatedText(result.data, task.compactWorkflowInstructions);
+          let characters = JSON.stringify(shared.data).length;
           if (task.preferCompactEvidence) {
             const phrases = shareRepeatedText(result.data, task.compactWorkflowInstructions, true);
-            if (JSON.stringify(phrases.data).length < JSON.stringify(shared.data).length) shared = phrases;
+            const phraseCharacters = JSON.stringify(phrases.data).length;
+            if (phraseCharacters < characters) { shared = phrases; characters = phraseCharacters; }
           }
-          const characters = JSON.stringify(shared.data).length;
           if (characters < result.manifest.characters) {
             result.manifest.losslessCompaction = { originalCharacters: result.manifest.characters,
               sharedTexts: shared.sharedTexts, references: shared.references };
