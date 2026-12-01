@@ -1,5 +1,21 @@
 # Discovery and answer-processing performance
 
+## Whole-packet probe reuse investigation (2026-11-30)
+
+The actual saved-task replay hashes every complete pre-encoding packet body:
+**all 3,089 probes are distinct**, covering 235,306,895 raw packet characters.
+There are zero duplicate packet bodies, so no positive whole-packet cache was
+added. Existing failed-packet reuse stays unchanged. This does not prove that
+individual records/encoding fragments never repeat or qualify a different search
+order: lossless encodings are not necessarily monotonic, and saved layouts,
+context bodies and verification coverage remain fixed.
+
+This instrumented private replay preserves the recorded task/package/batch
+identity, full context/report/planning decisions, 3,231 preparations, 3,089 probes,
+22 examined packages and zero historical snapshot reads. Its 32.4-second elapsed
+sample includes diagnostic hashing and is not a fresh uninstrumented speedup
+claim. No model call, paid-layout change or question-yield improvement is claimed.
+
 ## Exact planning-size reuse and UTF-16 literal keys (2026-11-30)
 
 This follow-up keeps the preceding literal-substitution change as its frozen

@@ -2,6 +2,14 @@
 
 ## Efficiency design checklist
 
+Refinement matching indexes first-match relationship routing once per immutable
+current project and shares exact context data between scoped/legacy digests.
+Historical-origin indexes are temporary; no archive cache or origin-read shortcut
+is introduced. History sharing uses exact typed `p:` signatures for primitives
+up to 64 code units inside the existing pool, avoiding SHA calls without another
+text cache. Containers/long values remain hashed; saved identities are untouched.
+See [actual-workload qualification](storage-optimization.md#short-primitive-sharing-keys-and-indexed-refinement-selection-2026-11-30).
+
 Publication can reuse bounded current-snapshot string references after first-use
 historical object authentication, not on digest membership alone. At most 4,096
 current strings already owned by delta comparison receive reference metadata;

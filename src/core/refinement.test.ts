@@ -27,6 +27,83 @@ import { refinementEvidenceRecords, assertRefinementEvidence } from "./refinemen
 import { coverage } from "./coverage.js";
 import { dimensions } from "./epics.js";
 import { requirementResolutionSchema } from "./requirement-resolution.js";
+import { legacyRefinementContextKey, refinementCheckCurrentMatcher } from "./refinement-identity.js";
+import { decisionEvidenceSources } from "./decision-availability.js";
+
+/** Frozen pre-index identity oracle: preserve lookup precedence and array order. */
+function originalRefinementKeys(project: Project, target: Project["requirements"][number]) {
+  const areas = new Set(["project", target.epicID]);
+  const add = (id: string) => {
+    for (const dependency of project.epics.find(e => e.id === id)?.dependencies ?? [])
+      if (!areas.has(dependency)) { areas.add(dependency); add(dependency); }
+  };
+  for (const id of [...areas]) add(id);
+  const superseded = new Set(project.sources.flatMap(s => s.supersedes ? [s.supersedes] : [])), explicit = new Set(target.sourceIDs);
+  const data = { target: reviewFingerprint(target), sources: project.sources.filter(s => {
+    const area = (s.requirementID ? project.requirements.find(r => r.id === s.requirementID)?.epicID : undefined)
+      ?? (s.questionID ? project.questions.find(q => q.id === s.questionID)?.epicID : undefined) ?? s.epicID;
+    return explicit.has(s.id) || s.kind === "initial" || s.kind !== "workspace" && !superseded.has(s.id) && areas.has(area)
+      && (area === "project" || area !== target.epicID || s.kind === "note");
+  }), epics: project.epics.filter(e => areas.has(e.id)),
+  guardrails: project.requirements.filter(r => areas.has(r.epicID) && r.epicID !== target.epicID).map(reviewFingerprint) };
+  const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const relevant = new Set(decisionEvidenceSources(project, [target.id]).map(s => s.id));
+  return { legacy: digest(data), scoped: `refinement-task-v2:${digest({ ...data, sources: data.sources.filter(s => relevant.has(s.id)) })}` };
+}
+
+test("indexed refinement identities preserve frozen keys, routing, order and legacy-origin admission", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const seed = humanPair(store), original = structuredClone(seed);
+    for (const variant of ["unchanged", "dependent", "superseded", "reordered", "missing-routing"] as const) {
+      const project = structuredClone(seed), target = project.requirements[0]!;
+      if (variant === "dependent") {
+        project.epics.push({ ...project.epics[1]!, id: "dependency", dependencies: [target.epicID] });
+        project.epics.find(epic => epic.id === target.epicID)!.dependencies = ["dependency"];
+        project.sources.push({ ...project.sources[0]!, id: "dependency-note", kind: "note", epicID: "dependency" });
+        project.requirements.push({ ...target, id: "dependency-guard", epicID: "dependency" });
+      }
+      if (variant === "superseded") project.sources.push({ ...project.sources[0]!, id: "later-source", kind: "note", supersedes: project.sources[0]!.id });
+      if (variant === "reordered") { project.sources.reverse(); project.requirements.reverse(); }
+      if (variant === "missing-routing") project.sources.push({ ...project.sources[0]!, id: "missing-routing", kind: "note", requirementID: "absent", questionID: "absent" });
+      const expected = originalRefinementKeys(project, target), old = original.requirements.find(r => r.id === target.id)!;
+      assert.equal(legacyRefinementContextKey(project, target), expected.legacy);
+      assert.equal(refinementContextKey(project, target), expected.scoped);
+      const matcher = refinementCheckCurrentMatcher(project);
+      assert.equal(matcher(target, { context: { refinementTarget: { requirementID: target.id, fingerprint: "changed", contextKey: expected.legacy } } },
+        () => assert.fail("A mismatched target cannot read origins or inherit cached freshness")), false);
+      for (const key of [expected.legacy, expected.scoped, "unknown", originalRefinementKeys(original, old).legacy]) {
+        let reads = 0;
+        const actual = matcher(target, { context: { refinementTarget: { requirementID: target.id, fingerprint: reviewFingerprint(target), contextKey: key } } }, () => { reads++; return original; });
+        const oldKeys = originalRefinementKeys(original, old);
+        const direct = key === expected.legacy || key === expected.scoped;
+        assert.equal(actual, direct || /^[a-f0-9]{64}$/.test(key) && key === oldKeys.legacy && oldKeys.scoped === expected.scoped);
+        assert.equal(reads, !direct && /^[a-f0-9]{64}$/.test(key) ? 1 : 0, "An unrecognized origin still requires its original evidence");
+      }
+    }
+    assert.deepEqual(seed, original);
+  } finally { store.close(); }
+});
+
+test("large refinement legacy identities replace per-source linear routing searches with exact indexes", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const project = humanPair(store), target = project.requirements[0]!;
+    for (let index = 0; index < 500; index++) {
+      const requirement = { ...target, id: `routing-target-${index}` };
+      project.requirements.push(requirement);
+      project.sources.push({ ...project.sources[0]!, id: `routing-source-${index}`, kind: "note", requirementID: requirement.id });
+    }
+    // Duplicate internal inputs deliberately exercise the original first-match
+    // lookup behavior; no persisted-data acceptance is broadened.
+    project.requirements.push({ ...target, epicID: "project" });
+    const expected = originalRefinementKeys(project, target).legacy;
+    project.requirements.find = () => assert.fail("No per-source requirement scan");
+    project.questions.find = () => assert.fail("No per-source question scan");
+    project.epics.find = () => assert.fail("No repeated dependency lookup scan");
+    assert.equal(legacyRefinementContextKey(project, target), expected);
+  } finally { store.close(); }
+});
 
 function humanPair(store: ProjectStore) {
   let p = store.create("Human pair decision", "Choose an upgrade rule", { providerID: "openai", modelID: "fixture" });

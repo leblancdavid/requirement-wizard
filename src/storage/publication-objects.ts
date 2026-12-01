@@ -39,8 +39,17 @@ export class PublicationObjects {
       signature = JSON.stringify([typeof input, Object.is(input, -0) ? "negative-zero" : input]);
       bytes = 192 + (typeof input === "string" ? input.length * 2 : 8);
     }
-    this.hashes++;
-    const id = createHash("sha256").update(signature).digest("hex");
+    // Short primitive signatures already encode exact type/value, including -0.
+    // Their namespace cannot collide with hexadecimal container/long-value hashes.
+    // Keep large evidence hashed; never retain another large encoded text as a key.
+    let id: string;
+    if (primitive && signature.length <= 64) {
+      id = `p:${signature}`;
+      bytes += Math.max(0, id.length - 64) * 2;
+    } else {
+      this.hashes++;
+      id = createHash("sha256").update(signature).digest("hex");
+    }
     const cached = this.nodes.get(id);
     if (cached) { this.profile.reusedNodes++; return { id, value: cached.value }; }
     this.profile.createdNodes++;

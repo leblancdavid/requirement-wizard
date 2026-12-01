@@ -2,6 +2,21 @@
 
 ## Real-store acceptance gate — 2026-11-30
 
+The next history/selection slice uses collision-free short primitive keys in the
+existing sharing pool (no extra text cache) and indexed, shared refinement context
+calculation with identical saved digests/origin checks. Actual-history SHA calls
+fall 85.9%; the first full-save history/selection intervals improve, but **total
+publication increases 31.3 to 38.2 seconds** because other continuation/render
+work grows. A serial repeat takes 36.7/26.3 seconds; history and selection improve
+in both pairs, but overlapping total ranges still do not establish a reliable
+fixed overall speedup. Do not claim an overall fix from named phases alone. See
+[qualification](storage-optimization.md#short-primitive-sharing-keys-and-indexed-refinement-selection-2026-11-30).
+
+A complete-packet probe-cache experiment was not implemented: all 3,089 actual
+packet bodies are distinct. Keep the existing search/verification behavior rather
+than adding retention with zero demonstrated reuse. See
+[probe investigation](discovery-performance.md#whole-packet-probe-reuse-investigation-2026-11-30).
+
 The next implemented slice preserves output while reducing per-probe
 serialization: measured wire-size reuse, exact fixed-envelope accounting and
 length-framed UTF-16 literal-cache keys remove repeated encoding work without a

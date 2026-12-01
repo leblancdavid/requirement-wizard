@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, renameSync, existsSync, symlinkSync, statSync, utimesSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -235,6 +236,54 @@ test("streamed continuation preserves artifact/manifest bytes, journal compatibi
   } finally { f.cleanup(); }
 });
 
+test("publication short primitive keys preserve legacy ordered sharing without key-space collisions", () => {
+  const legacy = new Map<string, unknown>();
+  const original = (input: unknown): { id: string; value: unknown } => {
+    let value: unknown, signature: string;
+    if (Array.isArray(input)) {
+      const children = input.map(original);
+      value = children.map(child => child.value);
+      signature = JSON.stringify(["array", children.map(child => child.id)]);
+    } else if (input !== null && typeof input === "object") {
+      const children = Object.entries(input).map(([key, child]) => [key, original(child)] as const);
+      value = Object.fromEntries(children.map(([key, child]) => [key, child.value]));
+      signature = JSON.stringify(["object", children.map(([key, child]) => [key, child.id])]);
+    } else {
+      value = input;
+      signature = JSON.stringify([typeof input, Object.is(input, -0) ? "negative-zero" : input]);
+    }
+    const id = createHash("sha256").update(signature).digest("hex");
+    if (legacy.has(id)) return { id, value: legacy.get(id) };
+    legacy.set(id, value); return { id, value };
+  };
+  const pool = new PublicationObjects(), cases = [null, undefined, false, true, 0, -0, 1, "", "é😀\ud800",
+    "p:[\"string\",\"x\"]", "0".repeat(64), "x".repeat(50), "x".repeat(51), "x".repeat(52), "original".repeat(1000)];
+  const outputs: unknown[] = [];
+  for (let repeat = 0; repeat < 3; repeat++) for (const value of cases) {
+    for (const input of [value, [value], { value }, { a: value, b: [value] }, { b: [value], a: value }]) {
+      const actual = pool.share(input), expected = original(input).value;
+      assert.deepEqual(actual, expected);
+      assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+      outputs.push(actual);
+    }
+  }
+  assert.notEqual(pool.share({ a: 0 }), pool.share({ a: -0 }), "Negative zero retains its legacy separate sharing identity");
+  assert.notEqual(pool.share({ a: 1, b: 2 }), pool.share({ b: 2, a: 1 }));
+  const short = new PublicationObjects(0, 0);
+  for (const value of cases.filter(value => JSON.stringify([typeof value, Object.is(value, -0) ? "negative-zero" : value]).length <= 64))
+    short.share(value);
+  assert.equal(short.workProfile().hashes, 0, "Exact short primitive keys need no SHA calls even with no cache retention");
+  short.share("x".repeat(65));
+  assert.equal(short.workProfile().hashes, 1, "Long primitive signatures still use fixed-size digests");
+  const bounded = new PublicationObjects(296, 2);
+  bounded.share("x".repeat(50)); bounded.share("x".repeat(50));
+  assert.equal(bounded.profile.reusedNodes, 1);
+  bounded.share("x".repeat(51)); bounded.share("x".repeat(51));
+  assert.equal(bounded.profile.reusedNodes, 1, "The two extra key code units must be charged before admitting a boundary primitive");
+  assert.ok(bounded.profile.peakCacheBytes <= 296);
+  assert.equal(outputs.length, 225);
+});
+
 test("publication sharing avoids constructing already-shared containers without another text cache", () => {
   const pool = new PublicationObjects();
   const input = { status: "completed", attempt: 0, records: ["é😀", null, undefined, -0] };
@@ -246,7 +295,7 @@ test("publication sharing avoids constructing already-shared containers without 
   assert.deepEqual(first, original); assert.deepEqual(input, original);
   const repeated = pool.workProfile();
   assert.equal(repeated.containers, initial.containers, "Cache hits cannot construct temporary replacement containers");
-  assert.equal(repeated.hashes - initial.hashes, 45000, "Exact signature hashing and traversal are not skipped");
+  assert.equal(repeated.hashes - initial.hashes, 10000, "Only container signatures need hashing when exact short primitive keys suffice");
   for (let index = 0; index < 1000; index++) {
     const value = `${index}-${"x".repeat(245)}`;
     assert.equal(pool.share(value), value);

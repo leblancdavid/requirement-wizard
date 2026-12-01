@@ -1,5 +1,96 @@
 # Lossless local database compaction
 
+## Short primitive sharing keys and indexed refinement selection (2026-11-30)
+
+History sharing now uses the exact typed JSON signature directly for primitive
+signatures of at most 64 UTF-16 code units, under a `p:` namespace that cannot
+collide with hexadecimal SHA-256 identities. Containers and longer primitives
+still use SHA-256. Ordered structure, negative-zero distinction, values and
+sharing decisions remain unchanged. No second cache is added; the existing
+8-MiB/8,192-entry pool accounts for any key characters beyond its former 64-code-
+unit digest allowance. Large evidence is never retained as an extra literal key.
+These are disposable sharing identities, not saved evidence/freshness keys.
+
+On all 3,875 actual stored jobs, SHA calls fall **4,891,052 → 688,312 (85.9%)**.
+All complete job hashes, 4,604,819 sharing hits, 286,233 misses, 134,947 constructed
+replacement containers and the 7,452,288-byte peak pool estimate are preserved.
+The standalone candidate took **5.3 seconds**, versus the preceding deferred-only
+9.1-second sample; this is not a fixed-percentage time or peak-memory guarantee.
+
+Selection's refinement matcher builds first-match requirement/question/epic ID
+indexes and the superseded-source set once for its immutable current project.
+It derives scoped and legacy keys from the same exact ordered context data
+instead of constructing it twice. Each historical origin receives only a
+temporary local index; there is no retained historical-project cache, source
+truncation or change to identity documents/hashes. Original legacy evidence is
+still read and validated when required. Other decision-scope/evidence traversal
+is unchanged; this does not make the complete matching path linear or eliminate
+the cost of reading unique origins.
+
+A read-only selection profile found **305 distinct historical refinement origins**,
+none with compatible warm portable snapshots. An old-snapshot memo or reuse of
+the existing portable cache would not help those unique cold origins, so neither
+was added. The profiled baseline selection was 15.5 seconds, including 7.7 seconds
+inside original-evidence reads. A separate unprofiled indexed sample was 8.9
+seconds, including 5.6 seconds reading originals; **do not compare those timings
+as a controlled pair**. Both retain exactly the same 1,341 selected-job hashes,
+305 original-evidence reads and zero full-project baseline reads.
+
+### First full-save comparison
+
+The same owned revision-4316 database was published to fresh folders/processes
+under `--max-old-space-size=256`; neither application limits nor paid work changed:
+
+| Stored publication measurement | Committed baseline | Short-key/indexed candidate |
+| --- | ---: | ---: |
+| History preparation | 9.1 s | 5.4 s |
+| Selection | 12.1 s | 10.5 s |
+| Snapshot reads | 2.0 s | 2.3 s |
+| Total continuation interval | 19.3 s | 28.2 s |
+| Total publication interval | 31.3 s | 38.2 s |
+
+**This pair does not qualify an overall save speedup.** The candidate spends
+additional time in continuation work outside selection/snapshot/delta intervals,
+and rendering also increases (1.2 to 2.4 seconds). The phase counters do not
+isolate that remainder's staging/allocation/GC contributions. Reduced SHA work
+and faster named phases must not be presented as a reliable total latency gain.
+
+A serial fresh-process/folder repeat used the same owned database and audits:
+
+| Repeat stored publication measurement | Committed baseline | Short-key/indexed candidate |
+| --- | ---: | ---: |
+| History preparation | 9.1 s | 5.6 s |
+| Selection | 14.2 s | 10.5 s |
+| Snapshot reads | 2.8 s | 2.1 s |
+| Total continuation interval | 23.6 s | 17.8 s |
+| Total publication interval | 36.7 s | 26.3 s |
+
+This repeat is shorter, but the candidate's **26.3–38.2-second** total range
+overlaps/exceeds the baseline's **31.3–36.7-second** range. History work/time and
+selection intervals improve in both pairs; a reliable fixed total-save speedup
+remains unqualified. The unchanged continuation-stage algorithm still measures
+then writes large paid records, and phase timing does not identify the cause of
+the variable remainder. No extra staging cache or raised memory budget was added.
+
+Every **2,318 file hash** and authoritative physical-table hash matches across
+these four publications and the preceding committed final result. They retain
+1,341 jobs, 865 snapshots, 162,171,083 continuation bytes, 216,313,651 artifact bytes
+and exactly 5,108 object reads under the same heap cap. Snapshot normalization,
+writes, full source reads and source hashing remain zero. Private copied
+databases, profiling scripts and generated folders stay ignored; no live
+store/workspace changes or model calls occurred. Cold-source performance,
+installed desktop activation, peak heap/RSS and question yield remain unqualified.
+
+Verification: **791 targeted tests**, `npm run check`, desktop TypeScript checking
+and diff checks passed. A final focused short-key rerun also passes the 64-code-
+unit boundary/key-byte-budget assertions. Coverage includes a frozen pre-index
+identity oracle, a 500-route fixture forbidding per-source `.find` scans, first-
+match/reordered/superseded/dependency/missing-route inputs, mandatory legacy-origin
+reads, an independent old sharing oracle, type/Unicode/negative-zero/key-space
+distinctions, long-value fallback, existing schema/cache upgrades and paid-work
+continuation/cancellation/failure recovery. The full repository suite, browser
+checks and installer activation were not rerun.
+
 ## Authenticated current-snapshot references and history allocation (2026-11-30)
 
 Publication can borrow up to **4,096** already-live current comparison strings.

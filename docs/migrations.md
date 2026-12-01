@@ -1,5 +1,26 @@
 # Data migrations and upgrade compatibility
 
+## Indexed refinement identity computation and primitive sharing keys (2026-11-30)
+
+SQLite remains 105, portable formats and disposable snapshot generation 3 remain
+unchanged, and no forward migration/backfill is needed. Refinement's scoped and
+legacy digest documents, array order, first-match relationship routing and legacy
+origin checks are unchanged. An invocation-local index only replaces repeated
+linear lookup; original evidence still establishes saved legacy eligibility.
+Current/scoped identities share their exact data computation without granting
+freshness from a saved hash alone. Do not rewrite saved keys or repeat paid work.
+
+History's `p:` short-primitive identities change only a publication-local sharing
+pool namespace, never persisted IDs, record digests or model-visible content.
+Hexadecimal hashes remain for containers/long primitives; exact typed signatures
+remain distinct from that namespace, with unchanged ordered sharing semantics
+and existing pool bounds. Compatible completed work, attempts and evidence stay
+valid across upgrade. All 791 targeted tests and both TypeScript checks pass;
+old-schema/cache upgrades, saved legacy evidence, portable adoption, corruption,
+stale revisions, cancellation and paid-attempt recovery remain covered. Four
+real-copy capped publications preserve all 2,318 artifact hashes and authoritative
+physical tables. See [qualification](storage-optimization.md#short-primitive-sharing-keys-and-indexed-refinement-selection-2026-11-30).
+
 ## Borrowed snapshot references and deferred history containers (2026-11-30)
 
 SQLite remains 105; portable formats and disposable snapshot generation 3 are
