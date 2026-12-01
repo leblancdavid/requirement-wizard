@@ -1,5 +1,18 @@
 # Processing improvement plan — 2026-11-28
 
+## History primitive-signature follow-up — 2026-12-01
+
+After commit/push `f1b1ad0`, history profiling identified structural-sharing visit
+work as its largest local CPU component. Exact direct scalar tuple construction
+removes 4.20 million native stringify calls (85.5%) on the actual history while
+preserving all job hashes, SHA work, sharing counts and cache bounds. The separate
+uninstrumented history pair measures 6.47 → 6.16 s. Full publication measures
+30.62 → 24.27 s with all 2,318 files and authoritative tables unchanged, but
+unrelated phases also improve and a sampled staging heap increases. No reliable
+fixed total-time or total-memory gain is established. There is no additional
+cache, changed signature encoding or increased budget; see
+[qualification](storage-optimization.md#direct-exact-primitive-sharing-signatures-2026-12-01).
+
 ## Historical evidence read follow-up — 2026-12-01
 
 Read-only phase timing found SQLite chunk reconstruction/extraction dominates the

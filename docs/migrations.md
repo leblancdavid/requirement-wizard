@@ -1,5 +1,18 @@
 # Data migrations and upgrade compatibility
 
+## Direct exact primitive sharing signatures (2026-12-01)
+
+SQLite remains 105; revision, portable, snapshot-cache generation 3 and saved
+decision/freshness formats remain unchanged. No forward migration, backfill,
+cache invalidation, saved-work rewrite or repeated paid call is required.
+This is publication-private signature construction only: direct scalar strings
+match the native tuple JSON byte-for-byte, including numeric/negative-zero/null
+semantics. Complex strings retain the old encoder, and cache accounting/eviction
+are unchanged. The table is per publication; interrupted reads leave no new
+persisted representation. All 3,875 real-copy job hashes and all 2,318 publication
+artifact hashes match. See
+[qualification](storage-optimization.md#direct-exact-primitive-sharing-signatures-2026-12-01).
+
 ## Digest-ordered refinement evidence reconstruction (2026-12-01)
 
 SQLite remains 105; revision manifests/chunks, portable formats, snapshot

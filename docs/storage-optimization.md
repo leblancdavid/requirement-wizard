@@ -1,5 +1,65 @@
 # Lossless local database compaction
 
+## Direct exact primitive sharing signatures (2026-12-01)
+
+The preceding changes were committed/pushed as `f1b1ad0` before this next slice.
+A fresh private source baseline and the same isolated actual workload are used.
+History profiling attributes about 3.18 s self time to structural-sharing visits,
+0.58 s to GC and 0.38 s to stored-job decoding in a 6.46 s profiled replay. This
+is a profile of publication history preparation, not discovery/model execution.
+
+The candidate builds the **same** primitive signature tuple JSON directly for
+short strings without quotes/backslashes/control characters/surrogates, numbers,
+booleans, null and undefined. The 51-code-unit string bound matches the largest
+unescaped string that fits the existing 64-code-unit signature policy. Escaped,
+surrogate and longer strings retain the native tuple encoder. Negative zero,
+nonfinite numbers, numeric exponent formatting and undefined retain native
+tuple semantics; unsupported BigInt still uses the same native failure path.
+
+No IDs, SHA input bytes, cache entry sizes, admission/eviction rules, sharing
+choices or output structures change. There is no additional cache or retained
+text, altered schema/freshness rule, startup work, model call or budget increase.
+The change avoids temporary primitive tuple arrays/native encoder calls, not the
+necessary signature strings themselves. Long evidence is not scanned by a new
+unbounded escaping routine; it takes the unchanged native path.
+
+### Actual-workload qualification
+
+Across all 3,875 original jobs:
+
+| Work | Before | Candidate |
+| --- | ---: | ---: |
+| Native stringify calls during history preparation | 4,916,949 | 714,209 |
+| Characters returned by those native calls | 549,656,764 | 358,978,099 |
+| Stored-job parse calls / input characters | 3,875 / 215,849,191 | Same |
+| SHA calls | 688,312 | Same |
+| Reused / created nodes | 4,604,819 / 286,233 | Same |
+| Created replacement containers | 134,947 | Same |
+| Peak accounted sharing-cache bytes | 7,452,288 | Same |
+
+All 3,875 complete job hashes and sharing/work profiles match. Native stringify
+calls fall **85.5%**, but the unchanged signature bytes are now constructed
+directly for those scalars; do not describe the native-character reduction as
+eliminating all corresponding string allocation or reducing model tokens.
+Uninstrumented sequential history preparation measures **6.47 → 6.16 s**.
+Instrumented counter/profile timings are not production timing guarantees.
+
+Sequential full publications under the unchanged 256-MiB JavaScript heap cap
+measure **30.62 → 24.27 s**, with history **7.47 → 5.94 s**. All 2,318 artifact
+hashes and authoritative physical-table hashes match; both retain 1,341 selected
+jobs, 865 snapshots, 162,171,083 continuation bytes and 216,313,651 artifact bytes.
+Unrelated selection/snapshot/render intervals also improve, so this pair does not
+establish a reliable overall speedup attributable to primitive encoding.
+Continuation-staging heap samples increase from 195 MB to 254 MB; samples are not
+peaks and no total-memory improvement is claimed. All writes remain in private
+publication copies/folders, not production data or the live workspace.
+
+All **803 targeted tests** passed, including exact signature-ID comparisons for
+all lone surrogate code units, controls, boundary-length strings, numeric edge
+cases and native fallbacks. A repeated-use fixture verifies zero native JSON
+calls for ordinary scalars without expanding the cache bound. Both TypeScript
+checks and `git diff --check` passed.
+
 ## Digest-ordered refinement evidence reconstruction (2026-12-01)
 
 The preceding uncommitted narrowing/direct-basis source was frozen privately

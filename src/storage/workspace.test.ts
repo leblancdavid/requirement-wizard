@@ -391,6 +391,37 @@ test("publication sharing avoids constructing already-shared containers without 
   assert.deepEqual(pool.share(input), original);
 });
 
+test("direct primitive signatures preserve exact native tuple identities and encoding fallbacks", () => {
+  const pool = new PublicationObjects();
+  const inspect = pool as unknown as { visit(input: unknown): { id: string; value: unknown } };
+  const values: unknown[] = [null, undefined, false, true, 0, -0, 1, -1, NaN, Infinity, -Infinity,
+    Number.MIN_VALUE, Number.MAX_VALUE, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER,
+    1e-7, 1e-6, 1e20, 1e21, "", "plain", "é漢字", "line\u2028separator\u2029",
+    "quote\"", "backslash\\", "line\nbreak", "\r\t\b\f", "😀", "\ud800", "\udfff",
+    "x".repeat(50), "x".repeat(51), "x".repeat(52), Symbol("fixture"), () => undefined];
+  for (let code = 0; code < 32; code++) values.push(`control-${String.fromCharCode(code)}`);
+  for (let code = 0xd800; code <= 0xdfff; code++) values.push(String.fromCharCode(code));
+  for (let index = 0; index < 256; index++) values.push((index - 128) * 10 ** (index % 40 - 20));
+  for (const input of values) {
+    const signature = JSON.stringify([typeof input, Object.is(input, -0) ? "negative-zero" : input]);
+    const id = signature.length <= 64 ? `p:${signature}` : createHash("sha256").update(signature).digest("hex");
+    assert.equal(inspect.visit(input).id, id);
+  }
+  assert.throws(() => pool.share(1n), TypeError, "BigInt must retain the native tuple encoder's rejection");
+  const stringify = JSON.stringify;
+  let calls = 0;
+  JSON.stringify = ((...args: Parameters<typeof stringify>) => { calls++; return stringify(...args); }) as typeof stringify;
+  try {
+    const bounded = new PublicationObjects(1024, 8);
+    for (let index = 0; index < 10000; index++)
+      for (const value of ["completed", "é漢字", "x".repeat(51), 0, -0, 1e21, NaN, true, false, null, undefined]) bounded.share(value);
+    assert.equal(calls, 0, "Repeated ordinary scalar visits use no native JSON calls or signature tuple arrays");
+    assert.ok(bounded.profile.peakCacheBytes <= 1024);
+    for (const value of ["quote\"", "\\", "\n", "😀", "\ud800", "x".repeat(52)]) bounded.share(value);
+    assert.equal(calls, 6, "Escaped/surrogate/long strings keep the exact native encoder");
+  } finally { JSON.stringify = stringify; }
+});
+
 test("publication sharing preserves exact ordered JSON and copy-on-write portable sanitization", () => {
   const f = fixture();
   try {

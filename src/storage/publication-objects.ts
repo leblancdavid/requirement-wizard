@@ -1,5 +1,19 @@
 import { createHash } from "node:crypto";
 
+/** Exact legacy tuple JSON, without a temporary tuple/native JSON call for
+ * ordinary short strings and scalar values. Complex/long strings retain the
+ * native encoder; this is not another memo or a relaxed identity encoding. */
+function primitiveSignature(input: unknown): string {
+  if (typeof input === "string" && input.length <= 51 && !/["\\\u0000-\u001f\ud800-\udfff]/.test(input))
+    return `["string","${input}"]`;
+  if (typeof input === "number")
+    return Object.is(input, -0) ? '["number","negative-zero"]' : `["number",${Number.isFinite(input) ? input : "null"}]`;
+  if (typeof input === "boolean") return input ? '["boolean",true]' : '["boolean",false]';
+  if (input === null) return '["object",null]';
+  if (input === undefined) return '["undefined",null]';
+  return JSON.stringify([typeof input, input]);
+}
+
 /** Publication-private structural sharing, never a durable format or authority.
  * Exact ordered JSON structure is shared across separately decoded paid jobs so
  * repeated stage prefixes do not retain hundreds of duplicate object graphs.
@@ -36,7 +50,7 @@ export class PublicationObjects {
       signature = JSON.stringify(["object", children.map(([key, child]) => [key, child.id])]);
       bytes = 192 + children.reduce((n, [key]) => n + 24 + key.length * 2, 0);
     } else {
-      signature = JSON.stringify([typeof input, Object.is(input, -0) ? "negative-zero" : input]);
+      signature = primitiveSignature(input);
       bytes = 192 + (typeof input === "string" ? input.length * 2 : 8);
     }
     // Short primitive signatures already encode exact type/value, including -0.

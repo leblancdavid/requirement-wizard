@@ -2,6 +2,13 @@
 
 ## Efficiency design checklist
 
+Structural-sharing primitive signatures retain the exact existing tuple JSON,
+but ordinary short unescaped strings and scalars build it without temporary
+tuple arrays/native serialization. Complex/long strings retain native encoding.
+SHA inputs, cache bounds/eviction, node identities and output remain identical;
+there is no new signature memo or archive cache. See
+[qualification](storage-optimization.md#direct-exact-primitive-sharing-signatures-2026-12-01).
+
 Historical refinement projection sorts chunk identities before fetching object
 text, rather than sorting full object bodies. It still reconstructs the entire
 document before SQL field extraction and the same JSON/schema validation: missing
