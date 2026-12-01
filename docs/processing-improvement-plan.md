@@ -1,5 +1,18 @@
 # Processing improvement plan — 2026-11-28
 
+## Record-table comparison follow-up — 2026-12-01
+
+Record-table compaction now compares exact framing rather than serializing the
+same ordinary JSON values in both layouts. It keeps native fallback behavior
+and final wire measurement, with no new cache or budget. Actual planning avoids
+670.8 million native encoded characters (16.4%) and 1.14 million temporary cell
+slots (34.5%); the increased number of small key/framing JSON calls is explicit.
+All 125,324 actual layout choices agree with an independent native oracle, and
+complete task/context/report output plus all 2,318 publication files match.
+Uninstrumented planning measures 39.02 → 37.70 s; do not infer a fixed overall
+latency or question-yield gain. All 814 targeted tests and both type checks pass.
+See [workload checks and tradeoffs](discovery-performance.md#exact-record-table-framing-comparisons-2026-12-01).
+
 ## Preferred compaction measurement follow-up — 2026-12-01
 
 After commit/push `5c4c438`, profiling still finds literal search/substitution

@@ -1,5 +1,23 @@
 # Data migrations and upgrade compatibility
 
+## Equivalent record-table framing comparison (2026-12-01)
+
+SQLite remains 105; portable formats, snapshot generation 3, record-table wire
+representation, context/plan keys, attempts and completed checks are unchanged.
+No migration, backfill, invalidation or repeated paid work is required. Only the
+private layout comparison changes: ordinary present JSON values cancel from both
+size expressions, and ties still retain object records. Omission masks, null/
+undefined behavior and row/column/key ordering remain identical.
+
+Non-JSON values, sparse record arrays, custom array serializers (also in nested
+cells), prototype-sensitive column names and ambient `toJSON` hooks keep the
+original native comparison/failures. Final wire
+and section measurements remain native. A private actual-workload oracle matches
+all 125,324 layout choices; complete task/context/report output and all 2,318
+publication artifact hashes match. No new persisted recovery state or cache
+generation is introduced; interrupted work can reopen normally. See
+[qualification](discovery-performance.md#exact-record-table-framing-comparisons-2026-12-01).
+
 ## Reuse preferred text-compaction measurements (2026-12-01)
 
 SQLite remains 105; portable formats, snapshot generation 3, literal cache keys,

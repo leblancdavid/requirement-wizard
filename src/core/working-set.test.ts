@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildContext, ContextBudgetError } from "./context.js";
-import { planContext, planExactTaskContext, shareRepeatedText } from "./working-set.js";
+import { planContext, planExactTaskContext, shareRecordStructure, shareRepeatedText } from "./working-set.js";
 import { analysisSchema, reviewFingerprint, type Analysis, type Project } from "./model.js";
 import { ProjectStore } from "../storage/store.js";
 import { DiscoveryService } from "../service/discovery.js";
@@ -68,6 +68,114 @@ function legacyLiteralEncoding(value: string, repeated: readonly string[], value
   }
   return { value: parts.length === 1 ? parts[0] : { textParts: parts }, references };
 }
+
+/** Frozen native-value comparison, independent of framing arithmetic. */
+function originalRecordStructure(data: unknown, additionalRecordFields: string[] = [], compactInstructions = false) {
+  const recordFields = new Set(["sources", "questions", "requirements", "research", "options", "epicMap", "focusedEpics", ...additionalRecordFields]);
+  let tables = 0, rows = 0;
+  const encode = (value: unknown, field = ""): unknown => {
+    if (Array.isArray(value)) {
+      const items = value.map(item => encode(item));
+      if (!recordFields.has(field) || items.length < 2 || !items.every(item => item && typeof item === "object" && !Array.isArray(item))) return items;
+      const records = items as Record<string, unknown>[];
+      const columns = [...new Set(records.flatMap(item => Object.keys(item).filter(key => item[key] !== undefined)))];
+      const absent: number[][] = [];
+      const cells = records.map((item, row) => columns.map((key, column) => {
+        if (item[key] === undefined) { absent.push([row, column]); return null; }
+        return item[key];
+      }));
+      const table = { recordTable: { columns, rows: cells, ...(absent.length ? { absent } : {}) } };
+      if (JSON.stringify(table).length >= JSON.stringify(items).length) return items;
+      tables++; rows += items.length; return table;
+    }
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, encode(item, key)]));
+    return value;
+  };
+  return { data: { ...(encode(data) as Record<string, unknown>), recordTables: {
+    explanation: compactInstructions
+      ? "Lossless record arrays: {recordTable:{columns,rows,absent?}} restores each row's columns; omit only cells listed by [row,column] in absent, preserving other nulls. Expand tables, then IDs/shared text. No values/order change; cite original IDs."
+      : "Lossless record tables: an object containing only recordTable represents an ordered array of objects. Each rows entry contains values for columns in order. Omit a field only when its [row,column] pair appears in absent; other nulls are real nulls. Expand tables first, then expand identifierTable and sharedText references using the restored field names. No values, record order, IDs, human wording, or scope changed. Cite original record IDs, never row numbers.",
+  } }, tables, rows };
+}
+
+test("record-table framing matches the native oracle for dense, sparse, nested and escaped JSON records", () => {
+  const values = [null, undefined, false, 0, -0, NaN, Infinity, "é😀\ud800\r\n", ["quoted\"", undefined, null], { nested: ["exact", 3] }];
+  const keys = ["", "id", "quoted\"", "slash\\", "line\n", "é😀\ud800", ...Array.from({ length: 12 }, (_, index) => `field-${index}`)];
+  for (const count of [2, 3, 9, 10, 11, 99, 100, 101]) for (const width of [0, 1, 3, keys.length]) for (const sparse of [false, true]) {
+    const records = Array.from({ length: count }, (_, row) => Object.fromEntries(keys.slice(0, width)
+      .filter((_, column) => !sparse || (row + column) % 3 !== 0)
+      .map((key, column) => [key, values[(row + column) % values.length]])));
+    const input = { sources: records, nested: { options: records }, extra: records }, before = structuredClone(input);
+    for (const compact of [false, true]) {
+      const expected = originalRecordStructure(input, ["extra"], compact), actual = shareRecordStructure(input, ["extra"], compact);
+      assert.deepEqual(actual, expected); assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+    }
+    assert.deepEqual(input, before);
+  }
+});
+
+test("record-table comparison retains native fallback for unusual values, prototypes and sparse arrays", () => {
+  const sparse = new Array<unknown>(12); sparse[0] = { originalField: "exact" }; sparse[11] = { originalField: "later" };
+  class NativeArray extends Array<unknown> { toJSON(key: string) { return key.repeat(120); } }
+  const custom = new NativeArray(); custom.push({ originalFieldWithLongName: "exact" }, { originalFieldWithLongName: "later" });
+  const nestedArray = new NativeArray(); nestedArray.push("exact", "nested");
+  for (const records of [
+    sparse,
+    custom,
+    [{ originalFieldWithLongName: nestedArray }, { originalFieldWithLongName: null }],
+    [{ originalField: () => "ignored" }, { otherField: Symbol("ignored") }],
+    [{ nested: { toJSON(key: string) { return key.repeat(100); } } }, { nested: null }],
+    [{ toJSON(key: string) { return { native: key }; }, originalField: "exact" }, { originalField: "later" }],
+    [JSON.parse('{"__proto__":{"exact":true},"constructor":"original"}'), { other: "later" }],
+    [{ toString: "original" }, {}],
+  ]) {
+    const expected = originalRecordStructure({ sources: records }), actual = shareRecordStructure({ sources: records });
+    assert.deepEqual(actual, expected); assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+  }
+  const bad = { sources: [{ originalField: 1n }, { originalField: 2n }] };
+  assert.throws(() => originalRecordStructure(bad), TypeError);
+  assert.throws(() => shareRecordStructure(bad), TypeError);
+  assert.equal(bad.sources[0]!.originalField, 1n);
+  for (const prototype of [Object.prototype, Array.prototype]) {
+    const previous = Object.getOwnPropertyDescriptor(prototype, "toJSON");
+    try {
+      Object.defineProperty(prototype, "toJSON", { configurable: true, value() { return this; } });
+      const input = { sources: [{ originalField: "exact" }, { originalField: "later" }] };
+      assert.deepEqual(shareRecordStructure(input), originalRecordStructure(input));
+    } finally {
+      if (previous) Object.defineProperty(prototype, "toJSON", previous);
+      else Reflect.deleteProperty(prototype, "toJSON");
+    }
+  }
+});
+
+test("large record values cancel from layout comparison without encoding their evidence again", () => {
+  const text = "Exact original café 😀 \ud800 \\quoted\\ evidence.\r\n".repeat(250);
+  const input = { sources: Array.from({ length: 128 }, (_, index) => ({ identifier: index, exactOriginalField: text, otherOriginalField: text })) };
+  const stringify = JSON.stringify;
+  const measure = (calculate: typeof shareRecordStructure) => {
+    let characters = 0;
+    JSON.stringify = ((...args: Parameters<typeof stringify>) => { const result = stringify(...args); characters += result?.length ?? 0; return result; }) as typeof stringify;
+    try { return { result: calculate(input), characters }; } finally { JSON.stringify = stringify; }
+  };
+  const expected = measure(originalRecordStructure), actual = measure(shareRecordStructure);
+  assert.deepEqual(actual.result, expected.result); assert.equal(actual.result.tables, 1); assert.equal(actual.result.rows, 128);
+  assert.ok(expected.characters > 5_000_000);
+  assert.ok(actual.characters < 1000, "Only key/framing metadata is encoded during the comparison");
+  assert.equal(JSON.stringify(actual.result), JSON.stringify(expected.result));
+});
+
+test("record-table framing keeps raw records at an exact tie and switches only when strictly smaller", () => {
+  for (const length of [33, 34, 35]) {
+    const key = "k".repeat(length), records = [{ [key]: "a" }, { [key]: "b" }];
+    const table = { recordTable: { columns: [key], rows: [["a"], ["b"]] } };
+    const difference = JSON.stringify(table).length - JSON.stringify(records).length;
+    assert.equal(difference, 34 - length);
+    const actual = shareRecordStructure({ sources: records });
+    assert.deepEqual(actual, originalRecordStructure({ sources: records }));
+    assert.equal(actual.tables, length === 35 ? 1 : 0);
+  }
+});
 
 test("literal substitution preserves historical bytes, reference counts and dictionary order for every compression policy", () => {
   const line = "Preserve exact human choices, café cafe\u0301 😀, escaped \\quotes\\, and original acceptance evidence. ";

@@ -111,28 +111,61 @@ export function shareRepeatedIdentifiers(data: unknown, compactInstructions = fa
   } }, identifiers: values.length, references };
 }
 
+/** Present JSON values occur once in both layouts, so only framing differs.
+ * Return undefined for cases whose native serialization cannot be cancelled. */
+function smallerRecordTable(records: Record<string, unknown>[], fields: string[][], columns: string[]) {
+  if ("toJSON" in Object.prototype || "toJSON" in Array.prototype || columns.some(key => key in Object.prototype)) return undefined;
+  const keyCharacters = new Map(columns.map(key => [key, JSON.stringify(key).length + 1]));
+  let original = 2 + records.length - 1, missing = 0, absentCharacters = 1;
+  for (let row = 0; row < records.length; row++) {
+    const keys = fields[row];
+    if (!keys) return undefined; // Sparse record arrays retain native comparison.
+    original += 2 + Math.max(0, keys.length - 1);
+    for (const key of keys) original += keyCharacters.get(key)!;
+    if (keys.length === columns.length) continue;
+    for (let column = 0; column < columns.length; column++) if (records[row]![columns[column]!] === undefined) {
+      missing++;
+      // Pair brackets/comma plus the separator between pairs. The initial 1
+      // accounts for the outer array's brackets minus its first separator.
+      absentCharacters += 4 + String(row).length + String(column).length;
+    }
+  }
+  const framing = JSON.stringify({ recordTable: { columns, rows: [] } }).length
+    + records.length - 1 + records.length * (2 + Math.max(0, columns.length - 1))
+    + missing * 4 + (missing ? ',"absent":'.length + absentCharacters : 0);
+  return framing < original;
+}
+
 /** Replace repeated record keys with column headers, preserving missing vs null. */
 export function shareRecordStructure(data: unknown, additionalRecordFields: string[] = [], compactInstructions = false) {
   const recordFields = new Set(["sources", "questions", "requirements", "research", "options", "epicMap", "focusedEpics", ...additionalRecordFields]);
-  let tables = 0, rows = 0;
+  let tables = 0, rows = 0, nonJSON = 0;
   const encode = (value: unknown, field = ""): unknown => {
     if (Array.isArray(value)) {
+      const before = nonJSON;
       const items = value.map((item) => encode(item));
+      // Custom mapped-array serializers can depend on their JSON property key,
+      // including when the array is a nested cell rather than the record list.
+      if (!Array.isArray(items) || Object.getPrototypeOf(items) !== Array.prototype || "toJSON" in items) nonJSON++;
       if (!recordFields.has(field) || items.length < 2 || !items.every((item) => item && typeof item === "object" && !Array.isArray(item))) return items;
       const records = items as Record<string, unknown>[];
       // JSON omits undefined object fields. Preserve that same wire meaning.
-      const columns = [...new Set(records.flatMap((item) => Object.keys(item).filter((key) => item[key] !== undefined)))];
+      const fields = records.map(item => Object.keys(item).filter(key => item[key] !== undefined));
+      const columns = [...new Set(fields.flat())];
+      const smaller = nonJSON === before ? smallerRecordTable(records, fields, columns) : undefined;
+      if (smaller === false) return items;
       const absent: number[][] = [];
       const cells = records.map((item, row) => columns.map((key, column) => {
         if (item[key] === undefined) { absent.push([row, column]); return null; }
         return item[key];
       }));
       const table = { recordTable: { columns, rows: cells, ...(absent.length ? { absent } : {}) } };
-      if (JSON.stringify(table).length >= JSON.stringify(items).length) return items;
+      if (smaller === undefined && JSON.stringify(table).length >= JSON.stringify(items).length) return items;
       tables++; rows += items.length;
       return table;
     }
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, encode(item, key)]));
+    if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") nonJSON++;
     return value;
   };
   const encoded = encode(data) as Record<string, unknown>;

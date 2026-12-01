@@ -2,6 +2,14 @@
 
 ## Efficiency design checklist
 
+Record-table comparison cancels ordinary JSON field values common to both
+layouts and measures only exact key/framing/null/omission-mask overhead. It
+materializes table cells/masks only for a strict winner; final context/section
+sizes still use native serialization. Non-JSON values, sparse record arrays and
+prototype-sensitive behavior retain native comparisons. Temporary metadata is
+candidate-local, not an archive cache or new size authority. See
+[native-oracle and workload checks](discovery-performance.md#exact-record-table-framing-comparisons-2026-12-01).
+
 Preferred text compaction retains the exact numeric sizes of its two freshly
 serialized alternatives and carries the winner's size into the manifest. Strict
 smaller/tie rules and independent section measurements are unchanged. No cross-

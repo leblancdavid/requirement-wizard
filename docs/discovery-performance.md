@@ -1,5 +1,90 @@
 # Discovery and answer-processing performance
 
+## Exact record-table framing comparisons (2026-12-01)
+
+The preceding preferred-size slice is committed/pushed as `ed4c148`. The next
+profile-backed target is record-table compaction, previously about 2.7 s self
+time including native layout comparisons.
+
+For ordinary encoded JSON records, every present field value appears once in
+both the object-array and table-array representation. Its native JSON length
+cancels from the comparison. The retained implementation compares only exact
+framing: encoded key/column lengths, object/array punctuation, missing-cell
+`null`s and the omission mask (including decimal row/column index widths).
+It constructs cell rows and mask pairs only if the table is strictly smaller.
+Ties retain objects. Actual chosen context data and section sizes still receive
+their existing full native measurements; this is not a new size authority or a
+replacement for schema/reference/freshness validation.
+
+Functions, symbols, BigInt, sparse record arrays, prototype-sensitive column
+names and ambient `toJSON` hooks retain the original native comparison. Nested
+non-JSON values and custom mapped-array serializers also force fallback.
+Missing versus undefined/null fields, safe
+object-key construction, key/row/column order and existing unsupported-value
+rejection remain unchanged. A frozen pre-change native comparator is kept in
+tests independently of the framing arithmetic.
+
+### Actual-workload qualification
+
+The read-only replay uses the same frozen source/workload: revision 4315,
+857 prior epic jobs and 1,026 retained submissions. All complete selected
+task/context/report/planning-decision bodies match, along with 3,231 preparations,
+3,089 probes, 220,758,940 detailed characters, 22 examined packages and zero
+historical snapshot reads. The recorded task is reproduced; mutable submission
+statuses still limit reconstruction of every state at the original browser
+click. Useful-question yield is not qualified by this CPU-only change.
+
+Across 3,356 record-sharing invocations and 125,324 candidate arrays:
+
+| Work | Before | Candidate |
+| --- | ---: | ---: |
+| Native stringify calls in planning | 1,235,887 | 1,426,863 |
+| Characters encoded by those calls | 4,092,422,983 | 3,421,574,047 |
+| Table cell slots constructed | 3,307,846 | 2,167,223 |
+| Missing-mask pairs constructed | 684,248 | 256,748 |
+| Accepted / rejected tables | Native comparison | 41,332 / 83,992 |
+
+Native call count rises **15.5%** because key/framing encodes replace the two
+whole-value encodes; encoded characters fall **16.4%** (670,848,936 avoided).
+Cell-slot construction falls **34.5%** and omission-pair construction falls
+**62.5%**. Key-size maps, per-row field lists, integer arithmetic and sparse-field
+checks are real added work. The actual candidate arrays reach 290 rows / 11
+columns; there are no fallback cases in this workload, while fixtures exercise
+the fallback conditions. These counts are not allocator/peak-RSS measurements.
+
+A separate private oracle replay performs the original full native comparison
+on **all 125,324 actual candidates** and agrees with every framing decision.
+Its intentionally duplicated work overlaps regression tests and is not timing
+evidence. The uninstrumented sequential planning pair measures
+**39.02 → 37.70 s**; a final custom-array fallback-hardening repeat takes
+**37.53 s** with identical complete outputs. Counted samples vary
+(38.53 s baseline / 29.84 s candidate);
+do not present them as an uninstrumented or reliable fixed overall gain.
+Literal memo counts and bounds are unchanged.
+
+Publication compatibility under the unchanged 256-MiB JavaScript heap cap
+preserves all **2,318 artifact hashes**, authoritative physical-table hashes,
+1,341 jobs, 865 snapshots, 162,171,083 continuation bytes and 216,313,651 artifact
+bytes. Its 29.18-second sample is not a matched save-latency claim for a planning
+change. All work uses read-only source access/private output folders and an owned
+publication copy; production data/workspaces and model allowance are untouched.
+
+There is no new archive/cross-call cache, JSON corpus buffer, startup scan,
+database/artifact growth or budget increase. Temporary metadata scales with the
+current candidate's rows/columns, not growing history, and is released after
+comparison. Rejected tables avoid materializing cell/mask matrices; accepted and
+fallback tables retain the existing representation. Peak-memory improvement is
+not established. SQLite 105, portable/cache generations, paid attempts and saved
+context identities remain unchanged; no migration, invalidation or paid replay is
+required.
+
+All **814 targeted tests**, both TypeScript checks and `git diff --check` pass.
+The tests include dense/sparse/nested JSON, 9/10/99/100 index-width transitions,
+escaped keys/Unicode, null/undefined distinctions, non-JSON/prototype/native
+fallbacks, exact ties and one-character selection boundaries. A 128-row repeated
+large-value fixture verifies identical output while native comparison encoding
+drops from over five million characters to fewer than one thousand.
+
 ## Reuse preferred text-compaction size measurements (2026-12-01)
 
 The preceding literal-index slice was committed/pushed as `5c4c438`. A fresh
