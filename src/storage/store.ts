@@ -2060,8 +2060,8 @@ export class ProjectStore {
        json_extract(payload, '$.submissionWork.proposalRead.format') AS savedProposalReadFormat,
        json_extract(payload, '$.retrievalWork.epicStages.collectionBaseline.reads') AS reusedCollectionBatches,
        json_array_length(payload, '$.retrievalWork.epicStages.verification.groups') AS epicVerificationBatches,
-       json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') IN ('candidate-first-v1', 'candidate-frontiers-v2') AS epicCandidateFirst,
-       CASE WHEN json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') = 'candidate-frontiers-v2'
+       json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') IN ('candidate-first-v1', 'candidate-frontiers-v2', 'candidate-pool-v3') AS epicCandidateFirst,
+       CASE WHEN json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') IN ('candidate-frontiers-v2', 'candidate-pool-v3')
          THEN MIN(3, json_extract(payload, '$.retrievalWork.epicStages.batches'))
          WHEN json_extract(payload, '$.retrievalWork.epicStages.discoveryPolicy') = 'candidate-first-v1' THEN 1
          ELSE json_extract(payload, '$.retrievalWork.epicStages.batches') END AS epicReadBatches,
@@ -2461,6 +2461,12 @@ export class ProjectStore {
       if (context.revision !== job.expectedRevision) throw new StaleRevisionError();
       const work = retrievalWorkSchema.parse(input);
       const originalStages = job.retrievalWork?.epicStages;
+      if (originalStages?.candidateAccess && canonicalJSON(originalStages.candidateAccess)
+        !== canonicalJSON(work.epicStages?.candidateAccess?.slice(0, originalStages.candidateAccess.length)))
+        throw new Error("Candidate comparison checkpoints cannot replace or discard paid navigation.");
+      if (originalStages?.linkedEvidence && canonicalJSON(originalStages.linkedEvidence)
+        !== canonicalJSON(work.epicStages?.linkedEvidence?.slice(0, originalStages.linkedEvidence.length)))
+        throw new Error("Linked comparison checkpoints cannot replace or discard original supporting windows.");
       if (originalStages && (originalStages.proposalPolicy !== work.epicStages?.proposalPolicy || originalStages.discoveryPolicy !== work.epicStages?.discoveryPolicy
         || originalStages.checkPolicy !== work.epicStages?.checkPolicy
         || (originalStages.verification || originalStages.phase === "validate" && job.retrievalWork!.attempts > 0 || originalStages.receipts.some(receipt => receipt.phase === "validate"))

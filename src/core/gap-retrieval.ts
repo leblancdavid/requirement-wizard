@@ -10,6 +10,7 @@ import { searchEvidenceSchema, savedEvidenceSearchSchema, savedEvidencePolicySch
 import { guardrailVerdictSchema } from "./epic-review-types.js";
 import { stagedRunRequestLimit, stagedRunDurationMs } from "./epic-run.js";
 import { epicCandidateFrontiers } from "./epic-candidate-frontiers.js";
+import { candidateAccessSchema } from "./epic-candidate-access-types.js";
 
 export const retrievalRequestSchema = z.object({ retrieveEvidence: z.object({ format: z.literal(1),
   recordIDs: z.array(z.string().min(1).max(200)).min(1).max(8), reason: z.string().min(1).max(600),
@@ -42,7 +43,8 @@ export const epicStagesSchema = z.object({
   emptyCompletion: z.literal("no-surviving-proposals").optional(),
   collectionBaseline: epicCollectionBaselineSchema.optional(),
   proposalPolicy: z.literal("independent-frontier-v1").optional(),
-  discoveryPolicy: z.enum(["candidate-first-v1", "candidate-frontiers-v2"]).optional(),
+  discoveryPolicy: z.enum(["candidate-first-v1", "candidate-frontiers-v2", "candidate-pool-v3"]).optional(),
+  candidateAccess: z.array(candidateAccessSchema).min(1).max(6).optional(),
   checkPolicy: epicCheckPolicySchema.optional(),
   verification: epicVerificationSchema.optional(),
   citationCorrections: z.array(z.object({ fromReceipt: z.number().int().min(0).max(15), attempt: z.number().int().min(1).max(3),
@@ -50,7 +52,8 @@ export const epicStagesSchema = z.object({
     draftKey: z.string().regex(/^[a-f0-9]{64}$/), response: analysisSchema,
   }).strict()).min(1).max(8).optional(),
   linkedEvidence: z.array(z.object({ format: z.literal(1), fromReceipt: z.number().int().min(0).max(31),
-    kind: z.enum(["pending-questions-v1", "requirement-decisions-v2"]).optional(),
+    kind: z.enum(["pending-questions-v1", "requirement-decisions-v2", "candidate-comparisons-v3"]).optional(),
+    requestedIDs: z.array(z.string().min(1).max(200)).min(1).max(8).optional(),
     addedIDs: z.array(z.string().min(1).max(200)).min(1).max(32).refine(ids => new Set(ids).size === ids.length, "Duplicate supporting records"),
     prefixKey: z.string().regex(/^[a-f0-9]{64}$/), draftKey: z.string().regex(/^[a-f0-9]{64}$/),
     beforeEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/), afterEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/),
@@ -69,16 +72,27 @@ export const epicStagesSchema = z.object({
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Reused checks require their original verification contract, provenance and zero new attempts." });
   const reused = work.collectionBaseline?.reads ?? 0, completed = work.receipts.length + reused;
   const reads = epicCandidateFrontiers(work).length;
+  if (work.candidateAccess && (work.discoveryPolicy !== "candidate-pool-v3"
+    || JSON.stringify(work.candidateAccess).length > 32768
+    || work.candidateAccess.some((entry, index, all) => entry.fromReceipt >= reads
+      || entry.fromReceipt > work.receipts.length
+      || entry.fromReceipt === work.receipts.length && work.phase !== "discover"
+      || work.receipts[entry.fromReceipt] && work.receipts[entry.fromReceipt]!.attempts <= entry.attempt
+      || index > 0 && (entry.fromReceipt < all[index - 1]!.fromReceipt
+        || entry.fromReceipt === all[index - 1]!.fromReceipt && entry.attempt <= all[index - 1]!.attempt))))
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid candidate comparison navigation or spent-attempt sequence." });
   const checks = work.verification?.groups.length ?? work.batches, total = reads + checks;
   const activeBatches = work.phase === "discover" ? reads : checks;
   const done = empty ? completed : work.phase === "discover" ? work.nextBatch : work.phase === "validate" ? reads + work.nextBatch : total;
   if (work.nextBatch >= activeBatches && work.phase !== "complete" || work.phase === "complete" && work.nextBatch !== checks
-    || work.linkedEvidence?.some(s => s.kind === "requirement-decisions-v2" && !work.discoveryPolicy)
-    || work.discoveryPolicy && (work.contextPolicy !== "staged-dense-records-v5" || !!work.collectionBaseline || work.linkedEvidence?.some(s => s.kind !== "requirement-decisions-v2")
+    || work.linkedEvidence?.some(s => (s.kind === "requirement-decisions-v2" || s.kind === "candidate-comparisons-v3") && !work.discoveryPolicy
+      || (s.kind === "candidate-comparisons-v3") !== !!s.requestedIDs
+      || s.kind === "candidate-comparisons-v3" && s.fromReceipt >= reads)
+    || work.discoveryPolicy && (work.contextPolicy !== "staged-dense-records-v5" || !!work.collectionBaseline || work.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3"].includes(s.kind ?? ""))
       || work.phase !== "discover" && !empty && !work.verification)
     || (work.verification?.policy === "candidate-first-verification-v3") !== (!!work.discoveryPolicy && !!work.verification)
     || work.verification && (work.phase === "discover" || work.contextPolicy !== "staged-dense-records-v5" || (work.discoveryPolicy ? checks > work.batches : checks >= work.batches)
-      || work.linkedEvidence?.some(s => s.kind !== "requirement-decisions-v2") || JSON.stringify(work.verification.draft).length > 8000)
+      || work.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3"].includes(s.kind ?? "")) || JSON.stringify(work.verification.draft).length > 8000)
     || reused >= work.batches || reused > 0 && work.contextPolicy !== "staged-dense-records-v5"
     || empty && (work.completionPolicy !== "empty-proposals-v1" || work.phase !== "complete" || completed < reads
       || completed >= total || work.candidates.questions.length > 0 || work.candidates.requirements.length > 0)
@@ -128,6 +142,8 @@ export const retrievalWorkSchema = z.object({ format: z.literal(1),
   final: z.object({ contextKey: z.string().regex(/^[a-f0-9]{64}$/), output: analysisSchema,
     revision: z.number().int().positive().optional(), evidenceBasis: evidenceBasisSchema.optional() }).strict().optional(),
 }).strict().superRefine((work, ctx) => {
+  if (work.epicStages?.candidateAccess?.some(entry => entry.fromReceipt === work.epicStages!.receipts.length && entry.attempt > work.attempts))
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Candidate comparison requests cannot lose their spent attempts." });
   if (work.epicStages?.citationCorrections?.some(correction => correction.fromReceipt === work.epicStages!.receipts.length && correction.attempt > work.attempts))
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Rejected citation requests cannot lose their spent attempts." });
   if (work.stagedRun && !work.epicStages)

@@ -389,7 +389,7 @@ test("footer collection can publish ten independent dense questions from two gro
     assert.equal(jobs.length, 2);
     for (const job of jobs) {
       const work = job.retrievalWork!.epicStages!;
-      assert.equal(work.discoveryPolicy, "candidate-frontiers-v2"); assert.equal(work.phase, "complete");
+      assert.equal(work.discoveryPolicy, "candidate-pool-v3"); assert.equal(work.phase, "complete");
       assert.equal(work.receipts.filter(r => r.phase === "discover").length, Math.min(3, work.batches));
       assert.equal(work.receipts.filter(r => r.phase === "validate").length, work.verification!.groups.length);
     }

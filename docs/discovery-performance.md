@@ -1,5 +1,165 @@
 # Discovery and answer-processing performance
 
+## Bounded comparison access and shared candidate pools (2026-12-01)
+
+Fresh explicit dense question collections use `candidate-pool-v3`: a standalone
+proposal prompt requests independent consequential decisions across the detailed
+workflows, not generic requirement cleanup or a single first gap. The existing
+five-question/8,000-character total draft bound remains a maximum, not a quota.
+Every surviving question shares **all** mandatory verification batches; no
+per-question schedules or cross-package consolidation are introduced.
+
+Each proposal frontier can request one bounded label search and one exact load,
+or one direct load, within its unchanged **three paid attempts including final
+analysis**. Search is limited to eight results, twelve literal terms/160 query
+characters, without cursor paging. Loads accept up to eight IDs from the original
+mandatory union, expanding to at most 32 originals. Labels are not citable.
+Exact loading repacks proposal comparisons only: focus decision units, initial
+input, pending questions, incoming draft citations and requested units stay exact.
+Displaced background is explicitly unread and still mandatory in verification.
+Oversized indispensable evidence blocks instead of truncating.
+
+Navigation checkpoints are durable, append-only, replay-authenticated and bounded
+to six entries/32,768 characters. Cancellation, stale human edits, rejected
+citations, repeated searches and exhausted attempts cannot reset allowance or
+publish an unchecked draft. Old paid v1/v2 schedules are never relabelled or
+rerun automatically. Explicit continuation may locally supply exact named
+comparisons to an eligible old blocker, retaining its charged attempts; that
+window grants no new navigation. See [upgrade rules](migrations.md#bounded-candidate-comparisons-and-shared-pools-2026-12-01).
+
+### Read-only actual-workload qualification
+
+The isolated backup replay validates the newest ten saved tasks, all **39 paid
+receipts** and their original plan keys; completed result bodies match replay.
+The backup database SHA-256 is unchanged. Four blocked proposal windows were
+constructed without inference:
+
+| Comparison case | Stage characters before → after | Prompt characters before → after |
+| --- | ---: | ---: |
+| Two named originals | 87,770 → 24,761 | 109,650 → 34,085 |
+| One named original | 84,842 → 17,658 | 107,463 → 26,982 |
+| Search then exact safe-arrival original | 87,643 → 26,083 | 110,264 → 35,407 |
+| One named original, later frontier | 79,875 → 20,749 | 102,301 → 30,073 |
+
+For every window, included plus omitted IDs equal the original union, every
+detailed record equals its authoritative original, target/draft/requested IDs
+remain detailed, receipts/plan keys stay exact, and the reserved stage envelope
+fits 96,000 characters. Three named old blockers also replay with the versioned
+continuation support and original policy/attempt count. The fourth search/load
+is a **fresh-policy preview**, not an authorized conversion of that saved run.
+Prompts are separate from the stage-data character cap; no token/latency saving
+is inferred from these measurements. Private scripts, copies and receipts remain
+outside Git; production data was not opened for writing.
+
+Deterministic fixtures demonstrate one and three questions sharing the same four
+verification calls over 37 mandatory originals. Both use five proposal attempts
+(search + load + analysis, then two other frontier analyses). These are synthetic
+responses, **not verified useful-question yield**. Verification passed 490
+regression tests plus a subsequent 14-test focused navigation/pool run (including
+four added guards), application and desktop type checks, and `git diff --check`.
+
+### Costs and unresolved gates
+
+Optional navigation consumes attempts that previously could produce/revise a
+draft; it does not increase budgets. Repacking expands only one bounded current
+context, but indexes/scans the current project and performs exact serialization
+and compression again. It adds no background model work, history copies, startup
+index or polling. Peak memory and repacking CPU time have not been measured for
+this slice; ledger growth is bounded independently of history length.
+
+Actual end-to-end latency, useful-question count, model compliance with the
+focused prompt, runtime startup and repeated local planning remain unqualified.
+Keep-only verifier responses still do not explain removals. No live call or
+production publication test was performed for this slice.
+
+## User-run post-fix yield and latency (2026-12-01)
+
+New user-supplied exports show the multi-frontier behavior is active: completed
+candidate packages have three proposal reads. This verifies the route correction,
+**not a successful useful-question/latency fix**. The latest revision's ten
+recorded discovery tasks total 492.5 seconds and 44 adapter attempts for one
+published question. These are summed task measurements, not a complete
+button-click trace. The visible collection target is ten, not one.
+
+Generation drafts at most one question per package in that set. Three packages
+lose their one draft during verification; one blocked package retains an
+unpublished draft. Four packages report missing indispensable comparisons
+against related requirements/confirmations, despite zero *direct*
+requirement/question/answer-link gaps in the structural diagnostics. Those zero
+counts do not establish that all needed comparisons were present.
+
+The latest successful package takes 128.5 seconds: three proposal calls plus
+15 sequential checks retain its single drafted question without removals.
+Adapter time is 108.2 seconds, initial planning 6.6 seconds and other local
+time 13.8 seconds. A second earlier successful package also uses 18 calls for one
+question. Across the latest ten tasks, initial planning totals 152.8 seconds;
+adapter runtime attributes 51.9 seconds to startup and 209.1 seconds to completion
+wait. Runtime intervals are not pure inference and do not explain why startup
+was sometimes slow. Latest workspace publication is separately measured at
+20.7 seconds; do not add that observation to overlapping task totals.
+
+These results disqualify broader screening alone as a product-level solution.
+The comparison-access/shared-pool slice above addresses evidence-aware generation and amortized full checking
+of multiple independent candidates, while retaining every mandatory comparison,
+paid receipt and existing allowance. Do not force a question quota, skip checks,
+or repeat model calls to conceal poor yield. Missing verifier reasons remain
+unknown. Some log-detail strings are display-limited and not valid complete JSON;
+the diagnostic metadata is still usable, but complete response-level diagnosis
+would require saved receipts from an isolated copy.
+
+## Supported-target frontier fix (2026-12-01)
+
+The initial correction made fresh question collection honor the requested `candidate-frontiers-v2`
+schedule even when targets have linked original decisions. The supported-target
+shortcut previously forced `candidate-first-v1`, ending after a single empty
+proposal packet. The continuous workflow also forwards its captured collection's
+multi-frontier option, matching the browser queue. Explicit single-screen callers
+and every saved paid schedule keep their original policy.
+
+The retained change uses the existing first/middle/last selection, deduplicated
+for one/two-packet layouts. It drafts at most five questions across the entire
+pool, never five per packet. An empty first or middle response is not terminal;
+all selected proposal frontiers finish before empty completion. Every survivor
+still passes the full frozen mandatory verification union. Request, duration,
+attempt and 96,000-character limits are unchanged. This is broader bounded search,
+**not a guarantee of questions, a complete scope search, or a CPU speedup**.
+
+### Actual-workload check and cost
+
+Read-only replay reconstructs all 20 supplied revision-4319 packages and validates
+their 37 saved receipts under their original policies. Every original plan key
+matches. Applying the fresh selector to those same unchanged layouts schedules
+60 proposal screens instead of 20. The sum of per-package distinct detailed
+comparison records increases from 1,513 to 2,929 (records repeated across different
+packages are counted again). Maximum measured new stage input is 88,101
+characters, below the unchanged cap; original layouts have at most 16 packets.
+No model calls or production writes were made.
+
+The tradeoff is up to two extra proposal requests per eligible fresh package,
+charged against the **same** collection ceiling; fewer packages may fit a work
+window. These 60 screens were measured/constructed, not dispatched. Existing
+completed empty screens are neither erased nor automatically rerun; unfinished
+v1 work does not switch policy mid-run. The broader evidence access is verified,
+but actual useful-question yield and end-to-end latency are not.
+
+A lexical comparison-ordering experiment was removed: some relevant witnesses
+moved earlier, but batch counts grew and some layouts exceeded the packing bound.
+No new ranking index, cache, record grouping or layout semantics are retained.
+The missing rejection-reason and ambiguous accepted-behavior/rationale problems
+remain separate follow-ups, not fixed by broader search.
+
+New progress reports record the actual one-to-three proposal reads rather than
+hard-coding one. SQLite 106 is a transactional reader fence with no payload
+rewrite or new startup history scan. Portable state uses format 72 only when a
+retained report needs the broader numeric field; older files/layouts retain their
+format and remain readable. See [compatibility](migrations.md#multi-frontier-progress-and-fresh-supported-search-2026-12-01).
+
+Verification: 428 targeted core, service, workflow, diagnostic, storage and
+portable tests pass, including a supported-target question surviving after two
+empty screens, all-empty completion, full mandatory checks, malformed/stale/
+cancelled responses, old v1 preservation, upgrade rollback/retry and portable
+frontier continuation. Both application and desktop TypeScript checks pass.
+
 ## Exact record-table framing comparisons (2026-12-01)
 
 The preceding preferred-size slice is committed/pushed as `ed4c148`. The next
@@ -1586,3 +1746,40 @@ established.
 No live model calls or production data writes are needed to exercise this slice.
 Restart the backend/rebuild the desktop application to load changed code. Existing
 paid work continues unchanged; another discovery round is not required to migrate.
+## Zero-question saved-run investigation — 2026-12-01
+
+The supplied build-`28e2696` exports contain 20 recent packages at one revision:
+37 adapter attempts, 14 packages with no drafted questions, and seven questions
+drafted across six packages, all removed during checks. A read-only isolated
+backup reproduced every reached receipt evidence key for those six drafting
+jobs, including all seven removal transitions, without model calls or publication.
+Private source evidence, receipts and diagnostic scripts remain excluded from Git.
+
+Retrospective exact-packet inspection finds five clear answered/resolved
+counterparts, one strong overlap with a broader accepted rule, and one uncertain
+boundary whose accepted behavior and rationale disagree about whether it remains
+open. These are investigator assessments, **not reasons supplied by the original
+keep-only verifier**. Do not restore the drafts automatically or label every
+removal correct. The metadata export alone could not establish these distinctions.
+
+For six drafts, an identified settled-comparison witness is absent from the
+proposal packet but present in the rejecting packet. This establishes a
+proposal-time comparison-selection weakness, not missing mandatory verification
+or proof that no equivalent evidence was available during generation. Relevant
+comparisons can be human confirmations and explicit resolution notes, not only
+direct requirement sources or active target requirements.
+
+All 20 packages meet the existing supported-target condition in
+`src/service/discovery.ts`. That condition deliberately uses the one-packet
+`candidate-first-v1` policy even when multi-frontier exploration is requested.
+This explains the single-screen behavior; it is not a completed scope review or
+evidence that the latest compaction lost records. Old paid policies remain intact.
+
+Next implementation priorities are bounded, original-call rejection explanations
+with validated check-local witnesses, followed by better proposal-time settled
+comparisons. Both need compatibility tests; a changed response contract must be
+versioned without backfilling reasons or invalidating equivalent saved work.
+Widening fresh candidate search is a separate request-cost tradeoff, not a
+demonstrated yield fix. This investigation changes no application behavior,
+persisted format, request allowance or verification rule. No live validation was
+run and useful-question yield remains unqualified.

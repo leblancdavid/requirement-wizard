@@ -5,6 +5,8 @@ import type { GapReport } from "./gap-types.js";
 export type ContextPack = { data: unknown; manifest: NonNullable<Job["context"]>; gapReport?: GapReport;
   /** Reconstructed from a saved staged policy, never evidence or UI authority. */
   epicExactCheck?: "exact-epic-check-v1";
+  /** Fresh, versioned proposal-only contract; reconstructed from saved work. */
+  epicCandidatePool?: { attempts: number; navigation?: false };
   /** Numeric pre-encoding attribution only; never model-visible or a freshness input. */
   submissionPacket?: { pinnedRecords: number; pinnedRawCharacters: number; otherRecords: number; otherRawCharacters: number;
     draftRawCharacters: number; envelopeRawCharacters: number };

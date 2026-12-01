@@ -550,6 +550,12 @@ const migrations = [{ version: 2, name: "execution-schema-and-assessment-identit
       WHERE json_extract(payload,'$.helpRequest') IS NOT NULL
       AND json_type(payload,'$.helpRequest.conflictGuide') IS NULL;
     CREATE INDEX IF NOT EXISTS jobs_unsupported_conflict_guide ON jobs(id) WHERE ${unsupportedConflictGuide}`);
+} }, { version: 106, name: "accurate-multi-frontier-discovery-progress", apply() {
+  // Reader fence only. Old schedules, reports, paid receipts and attempts remain
+  // unchanged. Newly recorded progress may identify up to three proposal reads.
+} }, { version: 107, name: "candidate-pool-exact-comparison-access", apply() {
+  // Fresh policy only. Never relabel saved work, backfill navigation or reset
+  // attempts. Original layouts and complete verification unions are unchanged.
 } }];
 
 /** Ordered, synchronous, transactional startup upgrades; never performs model calls
@@ -743,7 +749,8 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       WHERE json_type(payload, '$.retrievalWork.epicStages.completionPolicy') IS NOT NULL
         OR json_type(payload, '$.retrievalWork.epicStages.emptyCompletion') IS NOT NULL
          OR json_type(payload, '$.retrievalWork.epicStages.linkedEvidence') IS NOT NULL
-         OR json_type(payload, '$.retrievalWork.epicStages.discoveryPolicy') IS NOT NULL
+          OR json_type(payload, '$.retrievalWork.epicStages.discoveryPolicy') IS NOT NULL
+         OR json_type(payload, '$.retrievalWork.epicStages.candidateAccess') IS NOT NULL
         OR json_type(payload, '$.retrievalWork.epicStages.citationCorrections') IS NOT NULL`).iterate() as Iterable<{ work: string | null }>) {
       if (!row.work) throw new Error("Unsupported empty-proposal checkpoint. Saved work was not overwritten.");
       epicStagesSchema.parse(JSON.parse(row.work));

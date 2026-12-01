@@ -8,6 +8,7 @@ import { shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure } fro
 import { ContextBudgetError } from "./context.js";
 import { epicDiscoveryBatch } from "./epic-candidate-frontiers.js";
 import { epicVerificationContexts } from "./epic-verification.js";
+import { candidatePoolStageBase, candidateComparisonContext } from "./epic-candidate-access.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type Support = NonNullable<EpicStages["linkedEvidence"]>[number];
@@ -95,13 +96,34 @@ export function planLinkedEvidenceRecovery(project: Project, review: EpicReview,
   // paid response is still required. No new allowance or automatic retry.
   if (work.discoveryPolicy) {
     if (work.phase === "complete" || attempts < 1 || attempts >= 3 || !reason
-      || !/\b(original|linked|supporting|source|question|answer|decision)s?\b/i.test(reason)
+      || !/\b(original|linked|supporting|source|question|answer|decision|requirement)s?\b/i.test(reason)
       || !/\b(not displayed|not shown|missing|unavailable|needed|provide)\b/i.test(reason)
-      || work.linkedEvidence?.some(s => s.fromReceipt === work.receipts.length)
-      || work.citationCorrections?.some(c => c.fromReceipt === work.receipts.length)) return;
+       || work.linkedEvidence?.some(s => s.fromReceipt === work.receipts.length)
+       || work.candidateAccess?.some(s => s.fromReceipt === work.receipts.length)
+        || work.citationCorrections?.some(c => c.fromReceipt === work.receipts.length)) return;
     try {
       const base = work.phase === "discover" ? contexts[epicDiscoveryBatch(work, work.nextBatch)]!
         : epicVerificationContexts(project, contexts, work)[work.nextBatch]!;
+      if (work.phase === "discover") {
+        const union = new Set([...base.manifest.includedIDs, ...base.manifest.omittedIDs]);
+        const boundary = (value: string | undefined) => !value || !/[A-Za-z0-9:_-]/.test(value);
+        const requestedIDs = [...union].filter(id => {
+          const at = reason.indexOf(id);
+          return at >= 0 && boundary(reason[at - 1]) && boundary(reason[at + id.length]);
+        }).sort();
+        const unknown = (reason.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/g) ?? []).some(id => !union.has(id));
+        if (!unknown && requestedIDs.length && requestedIDs.length <= 8
+          && requestedIDs.some(id => !base.manifest.includedIDs.includes(id))) {
+          const context = legacyCandidateComparison(project, base, work.candidates, requestedIDs);
+          const addedIDs = context.manifest.includedIDs.filter(id => !base.manifest.includedIDs.includes(id)).sort();
+          if (addedIDs.length && addedIDs.length <= 32) {
+            epicStageContext(context, work);
+            return { format: 1, kind: "candidate-comparisons-v3", requestedIDs, fromReceipt: work.receipts.length, addedIDs,
+              prefixKey: hash(work.receipts), draftKey: hash(work.candidates),
+              beforeEvidenceKey: retrievalEvidenceBasis(base).key, afterEvidenceKey: retrievalEvidenceBasis(context).key };
+          }
+        }
+      }
       const { context, addedIDs } = supportingContext(project, base, false, true);
       if (!addedIDs.length || addedIDs.length > 32) return;
       epicStageContext(context, work);
@@ -142,14 +164,34 @@ export function planLinkedEvidenceRecovery(project: Project, review: EpicReview,
 export function linkedEvidenceStageBase(project: Project, work: EpicStages, base: ContextPack, index: number, draft: Analysis): ContextPack {
   const support = work.linkedEvidence?.find(value => value.fromReceipt === index)
     ?? work.linkedEvidence?.find(value => value.kind === "pending-questions-v1" && value.fromReceipt < index);
-  if (!support) return base;
-  const { context, addedIDs } = supportingContext(project, base, support.kind === "pending-questions-v1", support.kind === "requirement-decisions-v2");
+  if (!support) return candidatePoolStageBase(project, work, base, index, draft);
+  const context = support.kind === "candidate-comparisons-v3"
+    ? legacyCandidateComparison(project, base, draft, support.requestedIDs!)
+    : supportingContext(project, base, support.kind === "pending-questions-v1", support.kind === "requirement-decisions-v2").context;
+  const addedIDs = context.manifest.includedIDs.filter(id => !base.manifest.includedIDs.includes(id)).sort();
   // Replay authenticates the frozen activation boundary before any later receipt.
   // Later batches have their own deterministic supplemented evidence hashes.
   if (support.prefixKey !== hash(work.receipts.slice(0, support.fromReceipt)) || support.fromReceipt === index && (support.draftKey !== hash(draft)
     || JSON.stringify(support.addedIDs) !== JSON.stringify(addedIDs)
     || support.beforeEvidenceKey !== retrievalEvidenceBasis(base).key || support.afterEvidenceKey !== retrievalEvidenceBasis(context).key))
     throw new Error("Linked evidence recovery differs from its frozen draft, original receipts or supporting records.");
+  return candidatePoolStageBase(project, work, context, index, draft);
+}
+
+/** Explicit continuation of an old paid blocker only. Its original policy,
+ * completed receipts and attempts stay unchanged; the new window is versioned
+ * by the support kind and cannot authorize further navigation or a skipped check. */
+function legacyCandidateComparison(project: Project, base: ContextPack, draft: Analysis, requestedIDs: string[]): ContextPack {
+  if (new Set(requestedIDs).size !== requestedIDs.length) throw new Error("Duplicate candidate comparison originals.");
+  const context = candidateComparisonContext(project, base, draft, requestedIDs);
+  context.data = { ...(context.data as object), candidateComparisonWindow: { format: 1, policy: "exact-blocked-comparisons-v1",
+    instruction: "Exact missing originals supplied on explicit continuation. Other proposal background is unread and remains mandatory during verification. Preserve the paid draft and original attempt ceiling." } };
+  context.epicCandidatePool = { attempts: 0, navigation: false };
+  context.manifest.characters = JSON.stringify(context.data).length;
+  context.manifest.sectionCharacters = { ...context.manifest.sectionCharacters,
+    candidateComparisonWindow: JSON.stringify((context.data as { candidateComparisonWindow: unknown }).candidateComparisonWindow).length };
+  const characters = reservedStageCharacters(context);
+  if (characters > 96000) throw new ContextBudgetError({ ...context.manifest, characters });
   return context;
 }
 

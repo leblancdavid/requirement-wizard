@@ -240,11 +240,28 @@ See [field semantics and privacy](discovery-performance.md#build-identification-
 
 ## Supported discovery and retained blocker recovery (2026-11-29)
 
+**December 1 candidate-pool follow-up:** fresh explicit dense collections use a
+focused multi-question proposal prompt. A missing comparison may use one bounded
+search and one exact load (or a direct load) within the same three-attempt frontier
+allowance, including final analysis. Search labels cannot support citations.
+Exact loading retains pinned/draft originals; displaced proposal background
+remains unread and mandatory during verification. Every survivor shares the full
+check schedule. Saved old policies and paid attempts remain unchanged; eligible
+named blockers can receive an exact window on explicit continuation, not new
+navigation. SQLite 107/conditional portable 73 preserve navigation across restart
+and clone. No guaranteed yield or verified live speedup is claimed.
+See [workload qualification and costs](discovery-performance.md#bounded-comparison-access-and-shared-candidate-pools-2026-12-01).
+
 Fresh dense question batches now keep directly linked original decisions beside
-their requirements. If this supplies the target's questions/answers, discovery
-uses one supported proposal pass before checking every mandatory original;
-unlinked targets still sample up to three frontiers. This reduces proposal calls,
-not the mandatory verification inventory, and does not guarantee a question count.
+their requirements. The original November 29 route used one supported proposal
+pass even when broader discovery was requested. **December 1 correction:** fresh
+explicit question collections now sample up to three first/middle/last packets
+for supported targets too, before checking every mandatory original. Progress
+reports the actual proposal-read count. This can cost two more proposal calls
+per fresh package within the unchanged collection limit; it does not guarantee a
+question count or a complete search. Saved paid one-screen schedules remain intact
+and completed empty screens are not automatically rerun. See
+[workload checks and limits](discovery-performance.md#supported-target-frontier-fix-2026-12-01).
 
 Explicit discovery continuation can supplement a compatible old candidate blocker
 from its original evidence union when the exact linked originals fit. Saved

@@ -11,6 +11,7 @@ import type { Analysis, Project } from "../core/model.js";
 import { jobHistoryLog, projectLogs } from "../ui/log-records.js";
 import { discoveryPrompt } from "../runtime/discovery.js";
 import { captureAnswerScope } from "../core/input-scope.js";
+import { expandedEvidence } from "../core/gap-retrieval.js";
 
 const empty = (): Analysis => ({ summary: "Original workflow evidence", goals: [], actors: [], assumptions: [], questions: [], requirements: [], retireQuestions: [] });
 
@@ -75,6 +76,42 @@ async function run(workflow: ProjectWorkflow, store: ProjectStore, p: Project) {
   }
   assert.fail("Fixture did not settle within its bounded test window count");
 }
+
+test("continuous explicit collection forwards multi-frontier search and retains a later candidate after two empty screens", async () => {
+  const store = new ProjectStore(":memory:"); let screens = 0, checks = 0;
+  const workflow = new ProjectWorkflow(store, { async analyze(p, { context }) {
+    const stage = expandedEvidence(context.data).stagedGuardrailReview as { phase: string; batch: number; batches: number };
+    assert.ok(stage);
+    if (stage.phase === "discover") {
+      screens++; assert.equal(stage.batches, 3);
+      return stage.batch < 3 ? empty() : { ...empty(), questions: Array.from({ length: 5 }, (_, i) => ({
+        epicID: context.manifest.epicReview!.epicID, text: `Which recovery outcome ${i}?`, whyItMatters: "Choose observable recovery",
+        evidenceIDs: [context.manifest.includedIDs[0]!],
+        options: [{ label: "Wait", consequence: "Keep the current state" }, { label: "Retry", consequence: "Try again" }],
+      })) };
+    }
+    checks++; return { guardrailVerdict: { keepQuestions: [0, 1, 2, 3, 4], keepRequirements: [] } };
+  } });
+  try {
+    let p = fixture(store, 1);
+    for (let i = 0; i < 24; i++) p = store.note(p.id, p.revision, `Original ${i}: ${randomBytes(5000).toString("hex")}`, "project");
+    arm(store, p);
+    workflow.configure(p.id, p.revision, store.workflow(p.id).settingsVersion, "continue-continuous", undefined, 5);
+    for (let window = 0; window < 16; window++) {
+      await workflow.wait(p.id);
+      const state = store.workflow(p.id);
+      if (state.phase !== "working" || state.paused || state.stopReason !== "scheduler-yield") break;
+      workflow.tick(p.id);
+    }
+    assert.equal(screens, 3);
+    assert.ok(checks > 0, JSON.stringify(store.jobs(p.id).map(j => ({ status: j.status, diagnostic: j.diagnostic }))));
+    assert.equal(store.get(p.id).questions.filter(q => q.status === "pending").length, 5);
+    const done = store.jobs(p.id).find(j => j.retrievalWork?.epicStages?.phase === "complete")!;
+    assert.equal(done.retrievalWork!.epicStages!.discoveryPolicy, "candidate-pool-v3");
+    assert.equal(done.epicReviewReport!.stagedProgress!.readBatches, 3);
+    assert.equal(checks, done.retrievalWork!.epicStages!.verification!.groups.length);
+  } finally { await workflow.close(); store.close(); }
+});
 
 for (const target of [5, 10]) test(`explicit target ${target} crosses cooperative windows without offering an unintended smaller batch`, async () => {
   const store = new ProjectStore(":memory:"); let calls = 0;

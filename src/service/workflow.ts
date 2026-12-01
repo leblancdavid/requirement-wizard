@@ -478,7 +478,8 @@ export class ProjectWorkflow {
           started.message = `Collecting questions · ${pending} ready / soft target ${target} · ${started.questionBatch!.packages} package passes saved. Eligible packages only; no area assessments.`;
           this.store.saveWorkflow(id, started);
           let job: Job;
-          try { job = await batchService.analyze(id, snapshot.revision, { gapMode: "epic", questionTarget: target, candidateFirst: !!collection, signal, research: false }); }
+          try { job = await batchService.analyze(id, snapshot.revision, { gapMode: "epic", questionTarget: target,
+            candidateFirst: !!collection, candidateFrontiers: !!collection, candidatePool: !!collection, signal, research: false }); }
           catch (error) {
             const saved = owned().questionBatch!, spent = saved.format === 2 ? saved.window : saved;
             if (cooperative && error instanceof WorkflowBudgetPause && !controller.signal.aborted

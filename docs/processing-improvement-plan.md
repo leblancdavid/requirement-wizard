@@ -1,5 +1,76 @@
 # Processing improvement plan — 2026-11-28
 
+## Implemented comparison-access/shared-pool slice — 2026-12-01
+
+Fresh explicit dense collections now select `candidate-pool-v3`, with a focused
+proposal-only prompt and optional bounded search/exact loading inside the
+unchanged three-attempt frontier allowance. Multiple independent questions share
+the existing full mandatory verification schedule. Old paid policies, receipts,
+layouts and attempts remain exact; explicit old-blocker continuation can supply
+named originals without new navigation or a refunded attempt.
+
+Read-only actual replay validates ten recent tasks/39 receipts and unchanged plan
+keys/database bytes. Four constructed comparison windows preserve original bodies,
+mandatory unions and pinned/draft/requested IDs; stage inputs are 17,658–26,083
+characters versus 79,875–87,770 before. Three named blockers support explicit old
+policy continuation; the fourth demonstrates fresh-policy search then exact load.
+These measurements prove bounded access, **not better actual yield or latency**.
+Fixtures show three questions sharing the same four checks as one question.
+SQLite 107 and conditional portable 73 preserve durable navigation/replay;
+see [costs, qualification and outstanding gates](discovery-performance.md#bounded-comparison-access-and-shared-candidate-pools-2026-12-01).
+
+## Post-fix user-run gate — 2026-12-01
+
+The new exports confirm three-frontier screening is active but **yield/latency
+remain unacceptable**: the latest ten discovery tasks take a summed 492.5 seconds
+and 44 requests for one published question. Generation drafts at most one
+question per package; the successful package spends three proposal requests and
+15 checks on that one question. Four packages block on missing related-rule
+comparisons, and local planning totals 152.8 seconds across those tasks.
+
+Do not treat the bounded-search correction as the completed product fix or
+recommend another faster model as sufficient. Prioritize exact missing-comparison
+access, multiple independent candidates sharing full verification, and the
+remaining local planning/runtime startup costs. Preserve paid schedules, all
+mandatory checks and allowances; no new live calls were made during inspection.
+See [the supplied-run measurements](discovery-performance.md#user-run-post-fix-yield-and-latency-2026-12-01).
+
+## Implemented bounded-search correction — 2026-12-01
+
+Fresh explicit question collections now honor up to three candidate frontiers
+for supported targets too; the continuous workflow forwards the same option as
+the queue. A supported target's first empty packet no longer overrides the
+requested broader search. Existing paid v1/v2 schedules, all mandatory checks
+and aggregate request/time budgets remain unchanged. Progress now counts actual
+proposal reads; SQLite 106 and conditional portable 72 fence that report field.
+
+Actual copied-workload layouts retain all 37 paid receipts and plan keys.
+Scheduled per-package distinct proposal comparisons increase 1,513 → 2,929 across
+20 packages, with 60 proposed screens instead of 20, no dispatched requests and
+no larger context limit. Up to two more proposal requests per fresh package is
+an explicit cost, not a speed improvement or verified useful-question yield.
+The speculative lexical packing experiment was removed after growing layouts.
+Existing completed empty screens are not reset or automatically repeated.
+See [implementation and measured bounds](discovery-performance.md#supported-target-frontier-fix-2026-12-01).
+
+## Zero-question diagnosis — 2026-12-01
+
+The latest supplied actual run provides a stronger next priority than further CPU
+tuning: all seven drafted questions were removed across 20 recent packages.
+Read-only saved-receipt replay and exact-packet inspection find five clear settled
+counterparts, one broader-rule overlap, and one genuinely uncertain
+accepted-behavior/rationale boundary. These are retrospective assessments, not
+reported verifier reasons. For six drafts an identified relevant comparison was
+not in the proposal packet, but was present during rejection. All 20 targets use
+the intentional supported-target one-screen route.
+
+Prioritize check-local rejection explanations and proposal-time settled-comparison
+selection before spending more requests on broader search. Preserve old paid
+layouts, unknown historical reasons and all mandatory checks. No behavior or
+format change has been made by this offline investigation; production yield is
+still unqualified. See the
+[saved-run findings](discovery-performance.md#zero-question-saved-run-investigation--2026-12-01).
+
 ## Record-table comparison follow-up — 2026-12-01
 
 Record-table compaction now compares exact framing rather than serializing the

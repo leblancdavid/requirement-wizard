@@ -29,6 +29,13 @@ helper diagnostics remain collapsed unless you open them.
 
 ## Project status
 
+Fresh dense question collection gathers independent candidates across up to three
+evidence frontiers, with bounded search/exact comparison loading inside the same
+attempt limit. All candidates share full mandatory verification. Saved paid
+policies, receipts and attempts remain intact. Copied-workload checks verify
+bounded access, not improved live question yield or latency. See
+[shared pools, measurements and limits](docs/discovery-performance.md#bounded-comparison-access-and-shared-candidate-pools-2026-12-01).
+
 Saved-response conflicts now offer a guided decision card with one focused
 question, conditional suggestions, local examples and a changes/preservation
 preview before confirmation. Original rule editing is advanced; no option is
@@ -41,8 +48,8 @@ check-local draft removals and structural linked-evidence gaps without extra
 model calls. Keep-only verifier reasons remain explicitly unknown. SQLite 103
 preserves older work; see [diagnostic semantics](docs/discovery-performance.md#build-identification-and-check-local-diagnostic-trail-2026-11-29).
 
-Fresh supported discovery now keeps requirement-linked original questions/answers
-in the same packets and uses one proposal pass before full mandatory checks.
+Fresh supported discovery keeps requirement-linked original questions/answers
+in the same packets before full mandatory checks.
 Compatible old candidate blockers can continue with bounded missing-original
 support without losing paid work; resolved blocked groups reuse local planning
 across unrelated tasks. SQLite 102/conditional portable 70 preserve older layouts.

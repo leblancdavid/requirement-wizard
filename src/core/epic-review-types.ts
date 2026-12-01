@@ -32,7 +32,7 @@ export const epicReviewReportSchema = z.object({
   stagedProgress: z.object({ phase: z.enum(["discover", "validate", "complete"]),
      completed: z.number().int().min(0).max(32), batches: z.number().int().min(1).max(16),
       verificationBatches: z.number().int().min(1).max(16).optional(),
-     readBatches: z.literal(1).optional(), candidateOnly: z.literal(true).optional(),
+     readBatches: z.number().int().min(1).max(3).optional(), candidateOnly: z.literal(true).optional(),
     totalCalls: z.number().int().min(0).max(96),
     emptyCompletion: z.literal("no-surviving-proposals").optional(),
   }).strict().optional(),

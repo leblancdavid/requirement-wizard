@@ -422,10 +422,10 @@ test("multi-frontier paid screens survive portable adoption without replay, reta
     }
     store = new ProjectStore(file);
     const wire = renderWorkspace(f.current, undefined, continuationState(f.current, store.jobs(f.current.id), [], r => store.get(f.current.id, r)));
-    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 70);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 72);
     const adopted = decodePortable(wire, model).continuation.jobs.find(j => j.id === pause.id)!;
     assert.deepEqual(adopted.retrievalWork, pause.retrievalWork);
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 67 }) }, model), /format 70/);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 71 }) }, model), /format 72/);
     const folder = join(directory, "clone"); mkdirSync(folder); store.connectWorkspace(f.current.id, f.current.revision, folder);
     clone.openWorkspace(folder, model);
     let calls = 0;

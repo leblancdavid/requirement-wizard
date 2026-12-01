@@ -1,5 +1,65 @@
 # Data migrations and upgrade compatibility
 
+## Bounded candidate comparisons and shared pools (2026-12-01)
+
+Source SQLite 106 → target 107 is a transactional reader fence. No existing
+payload, plan/layout key, original policy, paid receipt, spent attempt, stable ID,
+completed assessment or freshness rule is rewritten. No backfill, automatic
+request or new startup history scan is introduced. Unsupported saved shapes
+roll back the version/ledger; repairing the incompatible input permits retry.
+Future versions remain refused without overwrite.
+
+Fresh explicit dense collections select `candidate-pool-v3`. Its append-only
+`candidateAccess` ledger stores at most six bounded search/load entries, two per
+frontier, authenticated against original context, draft and receipt prefix.
+Search labels grant no citation authority. Search/load/final analysis share the
+original three attempts; restart/clone never refunds attempts or repeats saved
+navigation. The ledger is capped at 32,768 serialized characters.
+
+Saved v1/v2 work retains its exact schedule. Explicit continuation of a compatible
+paid missing-original blocker can add a `candidate-comparisons-v3` support window
+with exact requested IDs, without relabelling its original policy. This changes
+only that unfinished proposal window; displaced background remains mandatory
+for full verification. Already supplemented/navigated/citation-rejected or
+exhausted steps do not gain a replacement window or allowance.
+
+Derived CPU scheduling receipts now carry optional `comparisonRecovery: 1`.
+Only older saved-blocker receipts matching the missing-original recovery hints
+are reconsidered locally; paid semantic identities and context caches stay intact.
+This lazy recomputation does not authorize inference or manufacture freshness.
+
+Portable formats 1–72 remain readable. Exports select **73 only when retained
+continuation jobs require v3 policy/navigation/comparison support**; otherwise
+the previous conditional marker rules apply. Downgraded markers are rejected.
+Tests cover failed migration rollback, repeated reopen, exact old policy and
+attempt preservation, append-only navigation, cancellation/staleness and
+format-73 clone continuation without repeating search. See
+[qualification and remaining limits](discovery-performance.md#bounded-comparison-access-and-shared-candidate-pools-2026-12-01).
+
+## Multi-frontier progress and fresh supported search (2026-12-01)
+
+Source SQLite 105 → target 106 is an ordered transactional reader-fence
+migration. It changes no job/project payloads, evidence IDs, saved context/plan
+keys, paid receipts, attempts, completed work or assessment freshness.
+No backfill, reset, automatic model request or startup history scan is added.
+Interrupted migration rolls back its ledger/version and can retry; repeated
+startup preserves existing rows. Unsupported future database versions fail
+without modifying them.
+
+Fresh explicit question collection can select the existing multi-frontier policy
+for supported targets instead of forcing one screen. Every already-saved policy
+retains its exact schedule and spent attempts, including completed empty v1
+screens. Existing v2 reports that historically said one are not rewritten to
+manufacture more accurate historical measurements.
+
+New `epicReviewReport.stagedProgress.readBatches` accepts integers 1–3 rather than
+only 1 and records the actual selected count. Portable formats 1–71 remain
+readable without conversion; new exports choose **72 only when a retained report
+contains a count above one**, and reject such a field under a downgraded marker.
+There is no change to receipt or layout formats. Tests cover rollback/retry,
+byte-preserved v1 jobs, repeated reopen, future-version refusal, format-72
+adoption and continuation without repeating completed frontiers.
+
 ## Equivalent record-table framing comparison (2026-12-01)
 
 SQLite remains 105; portable formats, snapshot generation 3, record-table wire

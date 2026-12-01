@@ -19,7 +19,9 @@ function stageReview(base: ContextPack, work: StageInput) {
     ...(["staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5"].includes(base.manifest.epicReview?.contextPolicy ?? "") ? { draftCharacterLimit: epicDraftLimit(base), capacity: "All accumulated drafts, including JSON structure, must fit 8,000 characters. Return fewer concise proposals if needed; never truncate evidence or existing drafts to make room." } : {}),
     instruction: work.phase === "discover"
       ? work.discoveryPolicy
-        ? work.discoveryPolicy === "candidate-frontiers-v2"
+        ? work.discoveryPolicy === "candidate-pool-v3"
+          ? `CANDIDATE POOL v3. Add up to ${Math.max(0, 5 - work.candidates.questions.length)} independent questions across the detailed workflows, not just the target. Preserve drafts; five TOTAL, never a quota. Compare detailed settled choices and options. Cite detailed originals only. Omitted evidence is unread. Request bounded search/exact comparison loading when needed. All survivors share ALL mandatory checks; no edits, approvals, research or completeness claims.`
+          : work.discoveryPolicy === "candidate-frontiers-v2"
           ? `CANDIDATE SCREEN ONLY v2. Use ONLY detailed targets/originals here to add at most ${Math.max(0, 5 - work.candidates.questions.length)} NEW independent consequential questions. Five is the TOTAL draft-pool limit across frontiers, never a quota. Preserve prior drafts. Compare premises AND options with detailed questions/answers; avoid duplicates, settled choices and dependent follow-ups. Invent no preferences; cite detailed evidence only. Requirements/unrelated arrays stay empty. Omitted originals are UNREAD, not proof of gaps or independence. Every survivor needs ALL mandatory checks before publication. No loads, research, edits, approvals or completeness/readiness claims. Return reviewBlocked for indispensable missing comparisons.`
           : "CANDIDATE SCREEN ONLY. Use ONLY the exact target, human input and records detailed here to propose up to five independent high-impact open questions across distinct behavioral frontiers. Compare their premises AND options with detailed existing questions and answers. Do not repeat settled choices, invent missing preferences, fill a quota or ask dependent follow-ups. Cite only detailed evidence. Requirements and unrelated arrays must be empty. Other evidence is still UNREAD: make no scope-review, no-gaps, completeness or readiness claim. Each surviving candidate must pass separate checks against ALL mandatory evidence before publication. No loads, research, edits or approvals. If an indispensable comparison cannot be made, return reviewBlocked rather than guess."
         : work.proposalPolicy
@@ -60,6 +62,7 @@ export function reservedStageCharacters(base: ContextPack) {
 
 export function epicStageContext(base: ContextPack, work: StageInput): ContextPack {
   const context = structuredClone(base);
+  if (work.discoveryPolicy === "candidate-pool-v3" && work.phase === "discover") context.epicCandidatePool ??= { attempts: 0 };
   if (work.checkPolicy && work.phase === "validate") context.epicExactCheck = work.checkPolicy;
   context.data = stageData(context, work);
   context.manifest.characters = JSON.stringify(context.data).length;
