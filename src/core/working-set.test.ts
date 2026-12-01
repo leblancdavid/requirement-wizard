@@ -16,7 +16,7 @@ import { retrievalEvidenceBasis } from "./gap-retrieval.js";
 import { epicReviewContext, planEpicReview } from "./epic-review.js";
 import { createHash } from "node:crypto";
 import { gapEvidence } from "./gap-backlog.js";
-import { encodeLiteralSharing, LiteralSharingCache, literalSharingCache } from "./literal-sharing.js";
+import { createLiteralSharingEncoder, encodeLiteralSharing, LiteralSharingCache, literalSharingCache } from "./literal-sharing.js";
 
 /** Historical compression-plan oracle. Keep the original traversal and repeated
  * substring counting independent from the memoized/frequency implementation. */
@@ -113,6 +113,86 @@ test("large repeated literal packets stop impossible passes without retaining a 
   assert.equal(fragments.passes, 1);
   assert.deepEqual(fragments.value, { textParts: ["a", { sharedTextID: "text-1" }, "z"] });
   assert.equal(encodeLiteralSharing("unrelated short input", plan, {}).passes, 0);
+});
+
+test("indexed literal encoding preserves ordered exact matches, fragments, duplicate plans and dictionary insertion", () => {
+  const line = "Preserve exact café cafe\u0301 😀 \\quoted\\ human evidence and acceptance details. ".repeat(2);
+  const strings = [line, line, `${line}\r\n${line}`, `${line}\ud800`, `${line}\ud801`, `Prefix ${line} suffix`];
+  for (const [phrases, policy] of [[false, undefined], [true, undefined], [true, "joint-v1"]] as const) {
+    const plan = Object.freeze(legacyLiteralPlan(strings, phrases, policy)), encode = createLiteralSharingEncoder(plan);
+    const expectedValues: Record<string, string> = {}, actualValues: Record<string, string> = {};
+    for (const value of [...strings].reverse().concat(["", "unrelated", `a${line}z`, ...strings])) {
+      const expected = legacyLiteralEncoding(value, plan, expectedValues), actual = encode(value, actualValues);
+      assert.deepEqual({ value: actual.value, references: actual.references }, expected);
+      assert.equal(JSON.stringify(actualValues), JSON.stringify(expectedValues));
+    }
+  }
+  for (const plan of [["same", "same", "tail"], ["aa", "bb", "a"], ["long", "a"], []]) {
+    const encode = createLiteralSharingEncoder(plan), actualValues = {}, expectedValues = {};
+    for (const value of [...plan].reverse().concat(["aalongbb", "missing", ...plan])) {
+      const expected = encodeLiteralSharing(value, plan, expectedValues), actual = encode(value, actualValues);
+      assert.deepEqual({ value: actual.value, references: actual.references }, { value: expected.value, references: expected.references });
+      assert.deepEqual(Object.entries(actualValues), Object.entries(expectedValues));
+    }
+  }
+  const first = createLiteralSharingEncoder(["same", "same"])("same", {});
+  assert.deepEqual(first.value, { sharedTextID: "text-1" });
+});
+
+test("indexed literal encoding retains the existing encoder for unsorted, empty and malformed plans", () => {
+  for (const plan of [["a", "aa"], ["long", "", "a"], ["", "a"], ["aa", "a", "aaa"], [null, "a"], ["aa", undefined]] as unknown as string[][]) {
+    const encode = createLiteralSharingEncoder(plan);
+    for (const value of ["", "a", "aa", "aaa", "longlong"]) {
+      const expectedValues = {}, actualValues = {};
+      let expected: ReturnType<typeof encodeLiteralSharing>;
+      try { expected = encodeLiteralSharing(value, plan, expectedValues); }
+      catch { assert.throws(() => encode(value, actualValues)); continue; }
+      assert.deepEqual(encode(value, actualValues), expected);
+      assert.deepEqual(actualValues, expectedValues);
+    }
+  }
+});
+
+test("large exact-field literal indexes avoid candidate scans without caching encoded evidence", () => {
+  const strings = Array.from({ length: 512 }, (_, index) => `${index.toString().padStart(4, "0")}-${"x".repeat(100)}`);
+  const plan = Object.freeze([...strings]), encode = createLiteralSharingEncoder(plan);
+  const expectedValues = {}, actualValues = {};
+  let oldPasses = 0, indexedPasses = 0;
+  for (const value of [...strings].reverse().concat(strings)) {
+    const expected = encodeLiteralSharing(value, plan, expectedValues), actual = encode(value, actualValues);
+    assert.deepEqual({ value: actual.value, references: actual.references }, { value: expected.value, references: expected.references });
+    oldPasses += expected.passes; indexedPasses += actual.passes;
+  }
+  assert.equal(oldPasses, 512 * 513); assert.equal(indexedPasses, 1024);
+  assert.equal(JSON.stringify(actualValues), JSON.stringify(expectedValues));
+  const one = encode(strings[0]!, {}), two = encode(strings[0]!, {});
+  assert.notEqual(one.value, two.value, "Each field still owns a fresh encoded reference object");
+  assert.deepEqual(plan, strings);
+});
+
+test("repeated full-field frequencies prove literal admission without substring scans or a new cache", () => {
+  const strings = Array.from({ length: 512 }, (_, index) => `${index.toString().padStart(4, "0")}-${"x".repeat(100)}`);
+  const inputs = [...strings, ...strings], expected = legacyLiteralPlan(inputs, false);
+  const memo = new LiteralSharingCache({ entries: 0, bytes: 0 }), indexOf = String.prototype.indexOf;
+  let searches = 0;
+  String.prototype.indexOf = function(search: string, position?: number) { searches++; return indexOf.call(this, search, position); };
+  let plan: readonly string[];
+  try { plan = memo.plan(inputs, false); } finally { String.prototype.indexOf = indexOf; }
+  assert.deepEqual(plan, expected); assert.equal(searches, 0);
+  assert.deepEqual(memo.profile(), { hits: 0, misses: 1, entries: 0, bytes: 0 });
+});
+
+test("literal admission skips originals too short to contain a candidate while preserving the historical plan", () => {
+  const strings = Array.from({ length: 512 }, (_, index) => String.fromCharCode(0x400 + index).repeat(80 + index));
+  const expected = legacyLiteralPlan(strings, false), memo = new LiteralSharingCache({ entries: 0, bytes: 0 });
+  const indexOf = String.prototype.indexOf;
+  let searches = 0;
+  String.prototype.indexOf = function(search: string, position?: number) { searches++; return indexOf.call(this, search, position); };
+  let plan: readonly string[];
+  try { plan = memo.plan(strings, false); } finally { String.prototype.indexOf = indexOf; }
+  assert.deepEqual(plan, expected); assert.deepEqual(plan, []);
+  assert.equal(searches, 512 * 513 / 2 + 512, "Only long-enough originals are searched, including each candidate's exhausted self-match");
+  assert.ok(searches < 0.51 * (512 * 512 + 512));
 });
 
 test("literal compression memo preserves the historical plan for ordered duplicates, substrings, phrase limits and Unicode", () => {

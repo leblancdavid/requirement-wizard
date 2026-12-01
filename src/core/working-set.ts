@@ -4,7 +4,7 @@ import { currentDecisionProjection, reviewSnapshot } from "./current-decisions.j
 import { gapInstructions, type GapLens } from "./gap-types.js";
 import { evidenceGraph, type EvidenceGraph } from "./evidence-graph.js";
 import { createHash } from "node:crypto";
-import { encodeLiteralSharing, literalSharingCache, type LiteralSharingCache } from "./literal-sharing.js";
+import { createLiteralSharingEncoder, literalSharingCache, type LiteralSharingCache } from "./literal-sharing.js";
 
 export type ContextTask = {
   focusEpicID?: string; requiredEpicIDs?: string[]; recordIDs?: string[]; budget?: number;
@@ -53,12 +53,13 @@ export function shareRepeatedText(data: unknown, compactInstructions = false, sh
   };
   visit(data);
   const repeated = memo.plan(strings, sharePhrases, phrasePolicy);
+  const encodeText = createLiteralSharingEncoder(repeated);
   const values: Record<string, string> = {};
   let references = 0;
   const encode = (value: unknown, field = ""): unknown => {
     if (typeof value === "string") {
       if (!textFields.has(field) || value.length < minimumTextLength) return value;
-      const encoded = encodeLiteralSharing(value, repeated, values);
+      const encoded = encodeText(value, values);
       references += encoded.references;
       return encoded.value;
     }

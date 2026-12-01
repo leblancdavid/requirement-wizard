@@ -1,5 +1,85 @@
 # Discovery and answer-processing performance
 
+## Length-bounded literal admission and exact-field encoding (2026-12-01)
+
+After committing/pushing the publication entry-pair slice as `d5fcbda`, a fresh
+read-only saved-task profile measured 33.59 s and reproduced the recorded task.
+Literal plan preparation/substitution dominates much of the remaining work.
+This slice changes pure lossless compression work, not evidence selection,
+proposal ranking, protocol coverage, paid schedules or model requests.
+
+- Literal admission reuses the existing full-field frequency map to prove two
+  identical field occurrences without substring searching.
+- Candidate sorting remains stable longest-first. Sorting before boolean
+  admission instead of after it preserves the exact final plan/tie order.
+  A temporary ascending-length original inventory and monotone lower bound skip
+  strings that cannot contain a candidate; the shortest adequate originals are
+  searched first. Non-overlapping occurrence counting and phrase inventories,
+  their exact 250k input prefix, thresholds and ranking remain unchanged.
+- Each text-encoding invocation indexes its immutable longest-first literal
+  plan. A full field equal to a planned literal cannot have been split by an
+  earlier longer/unequal same-length candidate, so it directly emits the same
+  first-match `text-N` reference. Fragments use the existing encoder. Unsorted,
+  empty-literal or malformed plans retain the existing fallback behavior.
+  Each result reference remains freshly allocated; dictionary order/counts and
+  planned-string references (including detached cache-owned copies) are preserved.
+
+There is no whole-packet/result cache. The new inventory/index are invocation
+local, hold references/indices rather than copied evidence and scale with the
+current distinct fields/plan, not revision/job history. They are released after
+compression. The existing literal-plan memo still holds at most 64 entries /
+2 MiB and keeps the same keys, detached UTF-16 copies and eviction policy.
+Peak heap/RSS gains are not established by operation counts.
+
+### Actual-workload qualification
+
+The frozen `d5fcbda` source and final candidate use the same isolated source:
+revision 4315, 857 prior epic jobs and 1,026 retained submissions. Both preserve
+the entire selected task/context, report and planning-decision bodies, 3,231
+preparations, 3,089 packet probes, 220,758,940 detailed characters, 22 examined
+packages and zero historical snapshot reads. The saved selected-task identity is
+reproduced, but mutable submission statuses still cannot prove a reconstruction
+of every state at the original browser click. This is not a fresh browser or
+useful-question-yield qualification.
+
+| Work | Before | Final candidate |
+| --- | ---: | ---: |
+| Literal admission substring calls | 240,378,947 | 122,600,948 |
+| Original rows visited by admission | 239,720,549 | 121,943,694 |
+| Eligible encoding candidate passes | 82,283,351 | 70,894,736 |
+| Candidate literals considered | 675,313 | Same |
+| Full-field frequency proofs | Scanned | 17,301 |
+| Exact encoding lookups that succeed | Scanned | 129,383 |
+| Encoding index rows built | 0 | 113,724 (310 max per invocation) |
+
+Substring calls fall **49.0%**; encoding passes fall **13.8%**. Index construction,
+map lookups, sorting and the temporary original inventory are real added work.
+The existing memo profile is identical: 294 hits, 3,318 misses, 64 retained
+entries and 245,094 accounted bytes.
+
+The exact-encoding-only experiment measured 34.67 → 34.37 s, a small difference.
+The final uninstrumented sequential pair measures **43.45 → 39.93 s**. Timings
+vary substantially: the separately instrumented final comparison regresses
+35.17 → 36.84 s despite lower work counts. Do not turn one favorable pair into
+a fixed overall latency guarantee. An earlier largest-first original scan also
+preserved output and cut calls but did not establish a timing gain; it is not the
+retained shortest-adequate implementation.
+
+Publication compatibility under the unchanged 256-MiB JavaScript heap cap
+preserves all 2,318 artifact hashes and authoritative physical tables against the
+preceding publication source. It retains 1,341 jobs, 865 snapshots, 162,171,083
+continuation bytes and 216,313,651 artifact bytes. The 23.90-second sample is a
+compatibility check, not a matched publication-latency claim for this planning
+change. No source database/workspace, saved attempt, budget or model call changes.
+SQLite 105, portable formats, snapshot generation 3 and saved context identities
+remain unchanged; no migration or paid-work reset is needed.
+
+All **809 targeted tests** passed, including frozen independent plan/encoder
+oracles for every compression policy, dictionary ordering, overlapping fragments,
+duplicate literals, malformed/unsorted fallback plans, Unicode, 512-field
+operation-count bounds and saved-work/portable/recovery checks. Both TypeScript
+checks and `git diff --check` passed.
+
 ## Whole-packet probe reuse investigation (2026-11-30)
 
 The actual saved-task replay hashes every complete pre-encoding packet body:

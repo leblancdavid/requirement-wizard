@@ -1,5 +1,22 @@
 # Data migrations and upgrade compatibility
 
+## Equivalent literal-plan admission and exact-field encoding (2026-12-01)
+
+SQLite remains 105; portable formats, snapshot generation 3, saved context/plan
+identities, attempts and completed checks remain unchanged. No migration,
+backfill, cache-key bump or repeat paid call is required. Literal occurrence
+admission remains exact: length bounds/frequency proofs and search order change
+only work, not the admitted candidates or stable ranking. First-match exact
+literal references preserve dictionary order/counts and wire bytes; unsupported
+plan shapes use the original encoder. Existing bounded memo keys/payloads remain
+compatible because results are identical, not merely approximately equivalent.
+
+Read-only actual replay preserves complete task/context/report/decision bodies.
+Private publication preserves all 2,318 artifact hashes and authoritative-table
+hashes. No new persisted recovery state is introduced; failed planning can retry
+normally without resetting attempts. See
+[qualification](discovery-performance.md#length-bounded-literal-admission-and-exact-field-encoding-2026-12-01).
+
 ## Temporary sharing entry-pair reuse (2026-12-01)
 
 SQLite remains 105; revision/portable formats, snapshot generation 3 and saved

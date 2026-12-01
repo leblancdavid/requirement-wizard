@@ -42,6 +42,28 @@ export const literalSharingCache = new LiteralSharingCache();
 
 type LiteralPart = string | { sharedTextID: string };
 
+/** One immutable plan invocation, not a cross-packet evidence/result cache.
+ * In a nonempty longest-first plan, an exact field match cannot have been split
+ * by any earlier candidate: those candidates are longer or unequal same-length
+ * strings. Keep first-match IDs and fall back for arbitrary legacy plan order. */
+export function createLiteralSharingEncoder(repeated: readonly string[]) {
+  const exact = new Map<string, number>();
+  let length = Infinity;
+  for (const [index, text] of repeated.entries()) {
+    if (typeof text !== "string" || !text.length || text.length > length)
+      return (value: string, values: Record<string, string>) => encodeLiteralSharing(value, repeated, values);
+    length = text.length;
+    if (!exact.has(text)) exact.set(text, index);
+  }
+  return (value: string, values: Record<string, string>) => {
+    const index = exact.get(value);
+    if (index === undefined) return encodeLiteralSharing(value, repeated, values);
+    const id = `text-${index + 1}`;
+    values[id] = repeated[index]!;
+    return { value: { sharedTextID: id }, references: 1, passes: 1 };
+  };
+}
+
 /** Apply the frozen longest-first plan without allocating an array for every
  * unsuccessful candidate. Reference IDs, first-use dictionary order and counts
  * are identical to the original flatMap/split encoder. The pass counter is local
@@ -107,9 +129,20 @@ function prepareLiteralSharing(strings: readonly string[], sharePhrases: boolean
     for (const [text] of [...phrases].filter(entry => entry[1] >= (phrasePolicy ? 2 : 3) && saving(entry) > 0)
       .sort((a, b) => saving(b) - saving(a) || (phrasePolicy ? a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0 : a[0].localeCompare(b[0]))).slice(0, phrasePolicy ? 256 : 64)) candidates.add(text);
   }
-  return [...candidates].filter(text => {
+  // Admission is a boolean count, not evidence ordering. Search only originals
+  // long enough to contain a candidate; keep candidate/ranking order unchanged.
+  const originals = [...frequencies].sort((a, b) => a[0].length - b[0].length);
+  let first = originals.length;
+  return [...candidates].sort((a, b) => b.length - a.length).filter(text => {
+    // Two identical full fields already prove two occurrences. This does not
+    // infer repetition from a substring/phrase approximation or change ranking.
+    if ((frequencies.get(text) ?? 0) >= 2) return true;
+    // Candidates are longest-first, so the lower bound only moves left.
+    // Prefer the shortest adequate original before searching much larger text.
+    while (first > 0 && originals[first - 1]![0].length >= text.length) first--;
     let occurrences = 0;
-    for (const [value, frequency] of frequencies) {
+    for (let index = first; index < originals.length; index++) {
+      const [value, frequency] = originals[index]!;
       let from = 0, at: number;
       while ((at = value.indexOf(text, from)) !== -1) {
         occurrences += frequency;
@@ -118,5 +151,5 @@ function prepareLiteralSharing(strings: readonly string[], sharePhrases: boolean
       }
     }
     return false;
-  }).sort((a, b) => b.length - a.length);
+  });
 }

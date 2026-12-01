@@ -2,6 +2,14 @@
 
 ## Efficiency design checklist
 
+Literal compression searches only length-eligible originals using a temporary
+shortest-adequate inventory and a monotone threshold, while preserving stable
+longest-first candidate ranking and exact occurrence rules. Invocation-local
+first-match literal indexes directly encode exact full fields; fragments and
+arbitrary legacy plans retain the existing encoder. Frequency proofs use the
+existing map; no new cross-packet cache, stored identity or request is added.
+See [actual-workload checks](discovery-performance.md#length-bounded-literal-admission-and-exact-field-encoding-2026-12-01).
+
 Object sharing mutates only private temporary `Object.entries` tuples into the
 exact ordered child-ID signature, with temporary parallel values for cache-miss
 reconstruction. It avoids two copied tuple sets without changing source evidence,

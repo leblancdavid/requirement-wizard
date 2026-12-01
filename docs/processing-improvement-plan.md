@@ -1,5 +1,17 @@
 # Processing improvement plan — 2026-11-28
 
+## Literal planning follow-up — 2026-12-01
+
+After commit/push `d5fcbda`, the next investigation returns to the more expensive
+discovery planner. Length-bounded occurrence search, existing full-field frequency
+proofs and invocation-local exact-literal indexes preserve the full actual saved
+task/context/report while cutting admission substring calls 49.0% and encoding
+passes 13.8%. The final uninstrumented pair measures 43.45 → 39.93 s, but other
+samples vary/regress; no fixed latency or useful-question-yield gain is claimed.
+All paid schedules, evidence, verification coverage and existing cache bounds
+remain unchanged. See
+[qualification and compatibility](discovery-performance.md#length-bounded-literal-admission-and-exact-field-encoding-2026-12-01).
+
 ## Sharing entry-pair follow-up — 2026-12-01
 
 After committing/pushing `7013d2c`, sharing traversal remained the largest history
