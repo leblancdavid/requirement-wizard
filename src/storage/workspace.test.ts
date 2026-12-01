@@ -422,6 +422,53 @@ test("direct primitive signatures preserve exact native tuple identities and enc
   } finally { JSON.stringify = stringify; }
 });
 
+test("object sharing reuses private entry tuples with exact ordered identities and no evidence mutation", () => {
+  const identity = (input: unknown): string => {
+    const primitive = input === null || typeof input !== "object";
+    const signature = Array.isArray(input) ? JSON.stringify(["array", input.map(identity)])
+      : !primitive ? JSON.stringify(["object", Object.entries(input).map(([key, value]) => [key, identity(value)])])
+      : JSON.stringify([typeof input, Object.is(input, -0) ? "negative-zero" : input]);
+    return primitive && signature.length <= 64 ? `p:${signature}` : createHash("sha256").update(signature).digest("hex");
+  };
+  const pool = new PublicationObjects();
+  const inspect = pool as unknown as { visit(input: unknown): { id: string; value: unknown } };
+  for (const input of [
+    {}, { b: 1, a: 2 }, { a: 2, b: 1 }, { a: undefined, b: -0, c: NaN },
+    { nested: [{ escaped: '"\\\r\n😀\ud800' }], empty: {} },
+    JSON.parse('{"__proto__":{"exact":true},"constructor":[],"10":10,"2":2,"":null}'),
+  ]) {
+    const before = structuredClone(input), result = inspect.visit(input);
+    assert.equal(result.id, identity(input)); assert.deepEqual(result.value, before); assert.deepEqual(input, before);
+  }
+  const order: string[] = [];
+  const getterResult = pool.share({
+    get first() { order.push("first"); return { get nested() { order.push("nested"); return "exact"; } }; },
+    get second() { order.push("second"); return "later"; },
+  });
+  assert.deepEqual(order, ["first", "second", "nested"], "Collect original entry values before recursively visiting children");
+  assert.deepEqual(getterResult, { first: { nested: "exact" }, second: "later" });
+  const input = { record: Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`key-${index}`, `value-${index}`])), empty: {} };
+  const before = structuredClone(input), first = pool.share(input);
+  const entries = Object.entries, stringify = JSON.stringify, captured = new WeakSet<object>();
+  let pairs = 0, signatures = 0;
+  Object.entries = ((value: object) => { const result = entries(value); captured.add(result); pairs += result.length; return result; }) as typeof Object.entries;
+  JSON.stringify = ((...args: Parameters<typeof stringify>) => {
+    const value = args[0] as unknown;
+    if (Array.isArray(value) && value[0] === "object" && Array.isArray(value[1])) {
+      assert.ok(captured.has(value[1]), "Signatures reuse the original temporary entry pairs, not new tuple maps");
+      signatures++;
+    }
+    return stringify(...args);
+  }) as typeof stringify;
+  try {
+    for (let index = 0; index < 1000; index++) assert.equal(pool.share(input), first);
+  } finally { Object.entries = entries; JSON.stringify = stringify; }
+  assert.equal(signatures, 3000); assert.equal(pairs, 66000);
+  assert.deepEqual(input, before); assert.deepEqual(first, before);
+  assert.ok(pool.profile.peakCacheBytes <= 8 * 1024 * 1024);
+  pool.clear(); assert.deepEqual(first, before); assert.deepEqual(pool.share(input), before);
+});
+
 test("publication sharing preserves exact ordered JSON and copy-on-write portable sanitization", () => {
   const f = fixture();
   try {

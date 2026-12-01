@@ -1,5 +1,51 @@
 # Lossless local database compaction
 
+## Reuse temporary object-entry pairs for sharing signatures (2026-12-01)
+
+The primitive-signature slice was committed/pushed as `7013d2c`. A fresh profile
+still attributes 2.36 s self time to sharing visits and 0.52 s to GC in a 5.46 s
+history replay. This follow-up reuses the private `Object.entries` tuples as the
+exact ordered signature: each tuple's temporary value becomes its child's
+identity, while a parallel temporary array retains child values for a possible
+cache miss. Caller objects, keys, values and getter enumeration order are not
+changed. Only misses reconstruct an output object, using the same safe
+`Object.fromEntries` semantics for keys such as `__proto__`.
+
+Previously, each original entry was copied once into a child-result tuple and
+again into a signature tuple. Across 227,796 visited objects / 972,092 properties
+in the actual history, the retained candidate avoids **1,944,184 pair-array
+constructions** and **227,796 intermediate arrays**. These are deterministic
+construction counts from the traversal and measured signature shapes, not
+allocator/peak-memory telemetry. Native JSON call/character counts, SHA inputs,
+all 3,875 job hashes, reused/created nodes (4,604,819 / 286,233), replacement
+containers (134,947) and peak accounted cache bytes (7,452,288) match exactly.
+No cache metadata, budget or persisted format changes are introduced.
+
+Uninstrumented history replay measures **5.18 → 5.00 s**. A full publication
+comparison uses the same frozen committed-source baseline and isolated copy:
+**23.54 → 23.25 s**, history **5.10 → 5.08 s**, with all **2,318 artifact hashes**
+and authoritative physical-table hashes identical. Both retain 1,341 selected
+jobs, 865 snapshots, 162,171,083 continuation bytes and 216,313,651 artifact bytes
+under the unchanged 256-MiB JavaScript heap cap. These small differences do not
+establish a reliable overall speedup or a peak-memory gain. Only private replay
+databases/folders are written; no model calls or production writes occur.
+
+All **804 targeted tests** passed, including exact ordered identity checks,
+prototype-sensitive keys, original getter enumeration order, 1,000 repeated
+shares proving original temporary tuples reach native signature encoding,
+caller/output preservation and clear/reuse. Both TypeScript checks and
+`git diff --check` passed.
+
+### Rejected cached-result-record experiment
+
+A preceding experiment reused cached entries as visitor-result wrappers, avoiding
+4,604,819 hit-result constructions but charging eight extra bytes per retained
+entry. All evidence/files matched, but accounted metadata grew 65,536 bytes and
+history replay regressed **5.18 → 5.25 s**. Full publication was effectively
+unchanged (**23.539 → 23.546 s**). It was removed: the retained entry-pair version
+does not add that reference or change cache admission boundaries. This negative
+result is not evidence that fewer JavaScript constructions always reduce runtime.
+
 ## Direct exact primitive sharing signatures (2026-12-01)
 
 The preceding changes were committed/pushed as `f1b1ad0` before this next slice.

@@ -1,5 +1,17 @@
 # Processing improvement plan — 2026-11-28
 
+## Sharing entry-pair follow-up — 2026-12-01
+
+After committing/pushing `7013d2c`, sharing traversal remained the largest history
+CPU component. Reusing private object-entry tuples removes 1.94 million copied
+pair-array constructions and 227,796 intermediate arrays on the actual workload,
+with all job/file hashes and cache accounting identical. History replay measures
+5.18 → 5.00 s, but full-save history is nearly equal (5.10 → 5.08 s); total save
+23.54 → 23.25 s does not establish a reliable overall gain. A cached-result-record
+experiment was removed after adding 64 KiB metadata without a measured runtime
+benefit. No memory/call budget, evidence coverage or saved-work rule changes. See
+[qualification](storage-optimization.md#reuse-temporary-object-entry-pairs-for-sharing-signatures-2026-12-01).
+
 ## History primitive-signature follow-up — 2026-12-01
 
 After commit/push `f1b1ad0`, history profiling identified structural-sharing visit

@@ -37,7 +37,8 @@ export class PublicationObjects {
   private visit(input: unknown): { value: unknown; id: string } {
     let signature: string, bytes: number;
     let arrayChildren: { value: unknown; id: string }[] | undefined;
-    let objectChildren: (readonly [string, { value: unknown; id: string }])[] | undefined;
+    let objectEntries: [string, unknown][] | undefined;
+    let objectValues: unknown[] | undefined;
     const primitive = input === null || typeof input !== "object";
     if (Array.isArray(input)) {
       const children = input.map(item => this.visit(item));
@@ -45,10 +46,17 @@ export class PublicationObjects {
       signature = JSON.stringify(["array", children.map(child => child.id)]);
       bytes = 192 + input.length * 8;
     } else if (input !== null && typeof input === "object") {
-      const children = Object.entries(input).map(([key, item]) => [key, this.visit(item)] as const);
-      objectChildren = children;
-      signature = JSON.stringify(["object", children.map(([key, child]) => [key, child.id])]);
-      bytes = 192 + children.reduce((n, [key]) => n + 24 + key.length * 2, 0);
+      // These entries are private temporary tuples, not evidence. Reuse them as
+      // the exact ordered signature instead of allocating two more tuple sets.
+      const entries = Object.entries(input), values: unknown[] = [];
+      bytes = 192;
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index]!, child = this.visit(entry[1]);
+        values[index] = child.value; entry[1] = child.id;
+        bytes += 24 + entry[0].length * 2;
+      }
+      objectEntries = entries; objectValues = values;
+      signature = JSON.stringify(["object", entries]);
     } else {
       signature = primitiveSignature(input);
       bytes = 192 + (typeof input === "string" ? input.length * 2 : 8);
@@ -68,7 +76,7 @@ export class PublicationObjects {
     if (cached) { this.profile.reusedNodes++; return { id, value: cached.value }; }
     this.profile.createdNodes++;
     const value = arrayChildren ? arrayChildren.map(child => child.value)
-      : objectChildren ? Object.fromEntries(objectChildren.map(([key, child]) => [key, child.value])) : input;
+      : objectEntries ? Object.fromEntries(objectEntries.map(([key], index) => [key, objectValues![index]])) : input;
     if (!primitive) this.containers++;
     if (bytes <= this.limit) {
       this.nodes.set(id, { value, bytes }); this.bytes += bytes;

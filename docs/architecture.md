@@ -2,6 +2,14 @@
 
 ## Efficiency design checklist
 
+Object sharing mutates only private temporary `Object.entries` tuples into the
+exact ordered child-ID signature, with temporary parallel values for cache-miss
+reconstruction. It avoids two copied tuple sets without changing source evidence,
+native signatures, safe object-key construction or cache accounting. A cached
+visitor-result experiment was rejected after extra metadata produced no measured
+speed benefit. See
+[qualification](storage-optimization.md#reuse-temporary-object-entry-pairs-for-sharing-signatures-2026-12-01).
+
 Structural-sharing primitive signatures retain the exact existing tuple JSON,
 but ordinary short unescaped strings and scalars build it without temporary
 tuple arrays/native serialization. Complex/long strings retain native encoding.

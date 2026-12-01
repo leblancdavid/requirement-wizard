@@ -1,5 +1,18 @@
 # Data migrations and upgrade compatibility
 
+## Temporary sharing entry-pair reuse (2026-12-01)
+
+SQLite remains 105; revision/portable formats, snapshot generation 3 and saved
+assessment/freshness identities are unchanged. No migration, backfill, cache
+invalidation or repeated paid work is required. The change reuses only temporary
+entry tuples during publication-private sharing; native signature bytes, SHA
+inputs, key order, original values, reconstructed output and cache accounting are
+unchanged. No new persisted recovery state is introduced. All 3,875 actual job
+hashes and 2,318 publication artifact hashes match the frozen `7013d2c` source.
+An experiment adding IDs to cache metadata was removed, including its accounting
+change; it has no upgrade impact. See
+[qualification](storage-optimization.md#reuse-temporary-object-entry-pairs-for-sharing-signatures-2026-12-01).
+
 ## Direct exact primitive sharing signatures (2026-12-01)
 
 SQLite remains 105; revision, portable, snapshot-cache generation 3 and saved
