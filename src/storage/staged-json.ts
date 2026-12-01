@@ -66,6 +66,25 @@ export function writePrettyJSON(value: unknown, write: (chunk: string) => void, 
   visit(value, depth); if (trailingNewline) emit("\n"); if (buffer) write(buffer);
 }
 
+export const prettyJSONReplayLimit = 128 * 1024;
+
+/** Measure the actual serializer output. Optionally retain at most one small
+ * record's encoded chunks for immediate replay, never a growing evidence cache.
+ * Replay requires caller-owned JSON that stays immutable through the write.
+ * Oversized records discard the prefix and still measure every remaining byte. */
+export function measurePrettyJSON(value: unknown, options: { depth?: number; trailingNewline?: boolean; replay?: boolean } = {}) {
+  let bytes = 0;
+  let chunks: string[] | undefined = options.replay ? [] : undefined;
+  writePrettyJSON(value, chunk => {
+    bytes += Buffer.byteLength(chunk, "utf8");
+    if (chunks) {
+      if (bytes <= prettyJSONReplayLimit) chunks.push(chunk);
+      else chunks = undefined;
+    }
+  }, options.depth ?? 0, options.trailingNewline ?? true);
+  return { bytes, chunks };
+}
+
 /** Incremental stage sink. A caller must finish or discard it on every path. */
 export function openJSONStage(directory: string, limit = portableArtifactLimit, owner?: string) {
   const prefix = temporaryPrefix(owner);

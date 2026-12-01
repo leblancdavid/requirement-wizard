@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { getHeapStatistics } from "node:v8";
-import { stageJSON, openJSONStage, discardStaged, writePrettyJSON, portableArtifactLimit, portableProjectLimit, type StagedArtifact } from "./staged-json.js";
+import { stageJSON, openJSONStage, discardStaged, writePrettyJSON, measurePrettyJSON, portableArtifactLimit, portableProjectLimit, type StagedArtifact } from "./staged-json.js";
 import type { Continuation } from "./portable.js";
 
 export type StagedContinuation = StagedArtifact & { parts?: Record<string, StagedArtifact> };
@@ -61,15 +61,18 @@ export function createContinuationStage(directory: string, partLimit = 8 * 1024 
             objectKeys.add(key);
           }
           const item = (value as unknown as Record<string, unknown>)[key];
-          let recordBytes = 0;
-          writePrettyJSON([key, item], chunk => { recordBytes += Buffer.byteLength(chunk, "utf8"); }, 2, false);
+          // Only explicitly transferred, publication-private graphs can reuse
+          // first-pass bytes. Caller-owned inputs retain their ordinary reread.
+          const measured = measurePrettyJSON([key, item], { depth: 2, trailingNewline: false, replay: transfer });
+          const recordBytes = measured.bytes;
           if (count && size + recordBytes + 8 > partLimit) flush();
           if (!sink) {
             sink = openJSONStage(directory, portableArtifactLimit, owner);
             sink.write(`{\n  "formatVersion": 1,\n  "field": ${JSON.stringify(field)},\n  "entries": [`);
           }
           sink.write(count ? ",\n    " : "\n    ");
-          writePrettyJSON([key, item], chunk => sink!.write(chunk), 2, false);
+          if (measured.chunks) for (const chunk of measured.chunks) sink.write(chunk);
+          else writePrettyJSON([key, item], chunk => sink!.write(chunk), 2, false);
           count++; size += recordBytes + 8; counts[field]++;
           if (transfer) delete (value as unknown as Record<string, unknown>)[key];
           if (size >= partLimit) flush();

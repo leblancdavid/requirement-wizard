@@ -8,12 +8,12 @@ import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import Database from "better-sqlite3";
 import { ProjectStore } from "./store.js";
 import { PublicationObjects } from "./publication-objects.js";
-import { writePrettyJSON, stageJSON, discardStaged } from "./staged-json.js";
+import { writePrettyJSON, measurePrettyJSON, prettyJSONReplayLimit, stageJSON, discardStaged } from "./staged-json.js";
 import { cleanWorkspaceTemps, cleanWorkspaceTempsInBackground, startWorkspaceTemporaryCleanup, workspaceTemporaryAge } from "./workspace-temporary.js";
 import { continuationState, decodePortable, portableFiles } from "./portable.js";
 import { emptyExecution } from "../core/execution.js";
 import { publicationFailureClassifier } from "./publication-failure.js";
-import { stageContinuation, discardContinuation, decodeContinuationParts, transferPublicationContinuation } from "./continuation-parts.js";
+import { stageContinuation, createContinuationStage, discardContinuation, decodeContinuationParts, transferPublicationContinuation } from "./continuation-parts.js";
 import { hash, renderWorkspace, renderCombinedSpecification, publishWorkspace, checkWorkspace, workspaceFolder, readPortableWorkspace } from "./workspace.js";
 import { implementationNeedsReview } from "../core/implementation.js";
 import { migrateDatabase } from "./migrations.js";
@@ -179,6 +179,91 @@ test("bounded JSON staging preserves exact ordered Unicode bytes and rejects inc
     assert.throws(() => stageJSON(directory, { invalid: 1n }));
     assert.deepEqual(readdirSync(directory), [], "Failed staging leaves no managed or temporary artifact");
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("bounded pretty JSON measurement replays exact Unicode, indentation and boundary bytes", () => {
+  const values = [undefined, null, -0, true, "é😀\ud800\n", [], [undefined, Symbol("null"), () => 0],
+    { empty: {}, array: [null, "é"], omitted: undefined },
+    Object.assign(Object.create(null), { ["k".repeat(16383) + "\ud800😀"]: "x".repeat(32767) + "\udfff😀" })];
+  for (const value of values) for (const depth of [0, 2, 5]) for (const trailingNewline of [false, true]) {
+    const expected = (JSON.stringify(value, null, 2) ?? "null").split("\n")
+      .map((line, index) => index ? "  ".repeat(depth) + line : line).join("\n") + (trailingNewline ? "\n" : "");
+    const measured = measurePrettyJSON(value, { depth, trailingNewline, replay: true });
+    assert.equal(measured.bytes, Buffer.byteLength(expected));
+    assert.equal(measured.chunks!.join(""), expected);
+    assert.ok(measured.chunks!.every(chunk => chunk.length <= 32768));
+    assert.equal(measurePrettyJSON(value, { depth, trailingNewline }).chunks, undefined, "Ordinary measurement never retains encoded output");
+  }
+  for (const text of ["x".repeat(prettyJSONReplayLimit - 2), "é".repeat((prettyJSONReplayLimit - 2) / 2)]) {
+    const exact = measurePrettyJSON(text, { trailingNewline: false, replay: true });
+    assert.equal(exact.bytes, prettyJSONReplayLimit); assert.ok(exact.chunks);
+    assert.equal(exact.chunks.reduce((sum, chunk) => sum + Buffer.byteLength(chunk), 0), prettyJSONReplayLimit);
+    const oversized = measurePrettyJSON(text + "x", { trailingNewline: false, replay: true });
+    assert.equal(oversized.bytes, prettyJSONReplayLimit + 1); assert.equal(oversized.chunks, undefined);
+  }
+  const huge = "Exact retained evidence. ".repeat(100000);
+  const oversized = measurePrettyJSON({ huge }, { replay: true });
+  assert.equal(oversized.bytes, Buffer.byteLength(JSON.stringify({ huge }, null, 2) + "\n"));
+  assert.equal(oversized.chunks, undefined, "An oversized record cannot retain even its bounded encoded prefix");
+  const cycle: unknown[] = []; cycle.push(cycle);
+  for (const invalid of [cycle, { invalid: 1n }, new Date(0)]) assert.throws(() => measurePrettyJSON(invalid, { replay: true }));
+  assert.throws(() => measurePrettyJSON({ huge, invalid: cycle }, { replay: true }), /cyclic/,
+    "Dropping an oversized prefix cannot skip validation of the rest of the record");
+});
+
+test("owned continuation records reuse only bounded first-pass bytes and preserve exact parts without changing caller-owned reads", () => {
+  const directory = mkdtempSync(join(parent, "continuation-replay-"));
+  let reads = 0;
+  const small = new Proxy({ text: "Exact paid evidence. ".repeat(3) }, { get(target, key, receiver) {
+    if (key === "text") reads++;
+    return Reflect.get(target, key, receiver);
+  } });
+  const make = () => Array.from({ length: 2000 }, (_, index) => ({ id: String(index), body: small })) as unknown as Job[];
+  const original = make(), owned = make();
+  const save = (value: Job[], transfer: boolean) => {
+    const sink = createContinuationStage(directory, 16384);
+    try {
+      sink.append("jobs", value, transfer);
+      for (const field of ["objects", "submissions", "snapshots"] as const) sink.append(field, {}, transfer);
+      return sink.finish();
+    } catch (error) { sink.discard(); throw error; }
+  };
+  let ordinary: ReturnType<typeof save> | undefined, replayed: ReturnType<typeof save> | undefined;
+  try {
+    ordinary = save(original, false); assert.equal(reads, 4000);
+    reads = 0; replayed = save(owned, true); assert.equal(reads, 2000, "Small owned records are serialized exactly once, even across repeated shared-body visits");
+    assert.equal(replayed.hash, ordinary.hash);
+    assert.deepEqual(Object.keys(replayed.parts!), Object.keys(ordinary.parts!));
+    assert.equal(Object.keys(original).length, 2000); assert.equal(Object.keys(owned).length, 0);
+    const files = Object.fromEntries(Object.entries(replayed.parts!).map(([name, part]) => [name, readFileSync(part.path, "utf8")]));
+    const decoded = decodeContinuationParts(files, JSON.parse(readFileSync(replayed.path, "utf8"))) as { jobs: unknown[] };
+    assert.equal(decoded.jobs.length, 2000);
+    assert.deepEqual(decoded.jobs[1999], { id: "1999", body: { text: "Exact paid evidence. ".repeat(3) } });
+    const large = new Proxy({ text: "x".repeat(prettyJSONReplayLimit * 2) }, { get(target, key, receiver) {
+      if (key === "text") reads++;
+      return Reflect.get(target, key, receiver);
+    } });
+    reads = 0;
+    const oversized = save([{ body: large }] as unknown as Job[], true);
+    try { assert.equal(reads, 2, "Oversized owned records still use the complete two-pass path"); }
+    finally { discardContinuation(oversized); }
+  } finally {
+    discardContinuation(ordinary); discardContinuation(replayed);
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("replayed continuation failure still discards earlier staged files and retains the invalid owned record", () => {
+  const directory = mkdtempSync(join(parent, "continuation-replay-failure-"));
+  const cycle: unknown[] = []; cycle.push(cycle);
+  const input = [{ text: "An exact record flushed before the later failure.".repeat(4) }, { cycle }] as unknown as Job[];
+  const sink = createContinuationStage(directory, 128);
+  try {
+    assert.throws(() => sink.append("jobs", input, true), /cyclic/);
+    assert.equal(Object.hasOwn(input, "0"), false, "Only successfully staged private records were consumed");
+    assert.equal(Object.hasOwn(input, "1"), true);
+    assert.deepEqual(readdirSync(directory), [], "Failure cannot leave a partially valid-looking private publication");
+  } finally { sink.discard(); rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("bounded string encoding preserves escapes and lone/pair surrogates at every chunk boundary", () => {

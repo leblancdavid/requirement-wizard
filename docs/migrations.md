@@ -1,5 +1,25 @@
 # Data migrations and upgrade compatibility
 
+## Exact bounded continuation-byte replay (2026-11-30)
+
+SQLite remains 105; portable/index/artifact formats, snapshot generation 3 and
+all saved evidence/freshness identities remain unchanged. No forward migration,
+startup backfill, data reset or paid-work replay is needed. For explicitly owned
+JSON records only, staging can replay up to 128 KiB of its own actual first-pass
+encoded output. Larger records retain the full existing second pass; their
+remaining contents still undergo all serializer checks. Caller-owned graphs keep
+their prior reread behavior.
+
+Part sizes/boundaries, index order, hashes and failure/journal semantics are
+preserved; no stored size or model manifest becomes authority. The buffer is
+per-record, never persisted or retained across records/projects. Existing source
+authentication and continuation adoption remain unchanged. The real-copy pair
+preserves all 2,318 file hashes and authoritative physical tables under the
+unchanged heap cap. All 794 targeted tests and both TypeScript checks pass,
+including old-schema/cache upgrades, portable adoption, exact UTF-8 replay
+boundaries, large-record fallback, partial failure and saved-attempt/lease
+recovery. See [qualification](storage-optimization.md#bounded-first-pass-continuation-byte-replay-2026-11-30).
+
 ## Indexed refinement identity computation and primitive sharing keys (2026-11-30)
 
 SQLite remains 105, portable formats and disposable snapshot generation 3 remain

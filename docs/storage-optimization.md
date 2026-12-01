@@ -1,5 +1,88 @@
 # Lossless local database compaction
 
+## Bounded first-pass continuation-byte replay (2026-11-30)
+
+Multipart staging previously serialized every `[key, record]` twice: once to
+measure exact UTF-8 bytes for its existing part boundary, then again to write.
+Explicitly transferred, publication-private records can now retain at most
+**128 KiB of already-encoded chunks for one record**, replaying those exact
+chunks immediately instead of walking/escaping the same JSON a second time.
+There is no joined whole-record string, cross-record memo or startup work.
+The normal serializer's bounded buffers are additional to that encoded-byte cap;
+this is not a measured peak-heap/RSS reduction.
+
+If a record exceeds the cap, its captured prefix is released and the serializer
+still measures/validates the **entire** remaining record. The ordinary complete
+second pass then writes it. Caller-owned/non-transferred graphs retain the
+existing two reads; reuse requires the explicitly owned JSON graph to stay
+immutable through writing. Cycles, unsupported prototypes, actual part/project
+size bounds, failure cleanup, lease/journal handling and durable SQLite evidence
+are unchanged. Record size claims are never accepted from a saved manifest.
+
+### Actual-record and full-save qualification
+
+The prior real-copy export contains **5,030 records in 883 continuation parts**,
+161,960,753 part bytes (excluding its 210,330-byte index). A distribution pass
+measures 4,966 records / 147,474,095 encoded record bytes fitting the 128-KiB cap:
+98.7% of records and 91.1% of encoded record bytes. The largest record is 820,793
+bytes. Thus 64 records retain two-pass serialization; no evidence is truncated.
+The fixed cap is not increased for larger records or projects.
+
+A per-original-part replay reads only those private exported bytes, validates
+every source hash and reproduces every part boundary/hash/byte count. It keeps
+input setup separate from the measured append interval and does **not** reproduce
+the full publisher's retained-history memory pressure. The first distribution-
+instrumented baseline took 4.29 seconds; the candidate took 3.77 seconds. This
+single, partially instrumented timing is not a production speed guarantee.
+
+Separate native-JSON-call-counted replays preserve all 883 hashes:
+
+| Staging replay work | Previous two-pass path | Bounded replay |
+| --- | ---: | ---: |
+| `JSON.stringify` calls | 5,751,983 | 3,043,751 |
+| Characters returned by those calls | 235,387,610 | 129,149,735 |
+| Original part hashes/bytes | Identical | Identical |
+
+This is **47.1% fewer calls** and **45.1% fewer serialized characters** within
+that staging replay, not the whole app. Counted runs execute concurrently with
+each other and focused checks; their elapsed values are excluded from comparison.
+The normal 8-MiB part policy, 64-MiB per-artifact bound and 256-MiB project bound
+remain unchanged.
+
+A fresh serial full-save pair used the same owned revision-4316 database and
+fresh private output folders/processes under `--max-old-space-size=256`:
+
+| Stored full-publication measurement | Committed baseline | Bounded replay |
+| --- | ---: | ---: |
+| History preparation | 5.7 s | 5.3 s |
+| Selection | 11.1 s | 9.9 s |
+| Snapshot reads | 2.15 s | 2.01 s |
+| Total continuation interval | 18.3 s | 16.1 s |
+| Total publication interval | 26.9 s | 24.1 s |
+
+Every **2,318 file hash** and authoritative physical-table hash matches, including
+the preceding committed final result. Both retain 1,341 jobs, 865 snapshots,
+162,171,083 continuation bytes, 216,313,651 artifact bytes and 5,108 snapshot
+object reads. Snapshot normalization/cache writes/full source reads remain zero.
+Some of the total difference comes from unrelated phase variation; this pair is
+not evidence that replay alone always saves 2.8 seconds or a fixed percentage.
+The preceding regressing/variable full-save samples below remain relevant.
+No model call or live-store/workspace write occurred. Private scripts, database
+copies and exported diagnostics remain ignored, separate from application data.
+
+SQLite 105, portable formats, snapshot generation 3, saved layouts/attempts and
+freshness identities are unchanged; no migration or paid-work replay is needed.
+Cold publication/import, peak heap/RSS, installed desktop activation, browser/full
+repository checks and question yield remain unqualified for this slice.
+
+Verification: **794 targeted tests**, `npm run check`, desktop TypeScript checking
+and diff checks passed. New deterministic checks compare exact Unicode/indentation
+bytes, the UTF-8 cap boundary, oversized-prefix release and continued validation,
+2,000 owned records needing one serializer traversal versus two for caller-owned
+records, oversized two-pass fallback, identical parts and partial-failure cleanup.
+Existing heap-capped large/repeated paid-ledger publication, old-schema/cache
+upgrade, portable adoption, stale/cancel/recovery and lease ownership checks pass.
+
 ## Short primitive sharing keys and indexed refinement selection (2026-11-30)
 
 History sharing now uses the exact typed JSON signature directly for primitive

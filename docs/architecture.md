@@ -2,6 +2,14 @@
 
 ## Efficiency design checklist
 
+Multipart staging can replay at most 128 KiB of one owned record's actual
+first-pass encoded chunks, without joining a document or caching history.
+Oversized records release the prefix, finish full measurement/validation and
+use the complete second pass. Non-transferred caller-owned graphs retain two
+reads. Existing record/part bounds, file bytes/hashes, failure cleanup and
+durable paid evidence are unchanged. Startup work and persisted formats are
+unaffected. See [actual-workload qualification](storage-optimization.md#bounded-first-pass-continuation-byte-replay-2026-11-30).
+
 Refinement matching indexes first-match relationship routing once per immutable
 current project and shares exact context data between scoped/legacy digests.
 Historical-origin indexes are temporary; no archive cache or origin-read shortcut

@@ -2,6 +2,15 @@
 
 ## Real-store acceptance gate — 2026-11-30
 
+The continuation-staging follow-up replays at most 128 KiB of one explicitly
+owned record's actual encoded output. Exact-byte measurement and oversized
+two-pass fallback remain mandatory; caller-owned data is not cached. On all
+883 prior real-export parts, the counted replay removes 47.1% of JSON stringify
+calls with identical part hashes. A fresh full-save pair takes 26.9/24.1 seconds
+under the unchanged cap and preserves all 2,318 artifact hashes; unrelated phase
+variation contributes, so no fixed overall gain is established. See
+[scope and limits](storage-optimization.md#bounded-first-pass-continuation-byte-replay-2026-11-30).
+
 The next history/selection slice uses collision-free short primitive keys in the
 existing sharing pool (no extra text cache) and indexed, shared refinement context
 calculation with identical saved digests/origin checks. Actual-history SHA calls
