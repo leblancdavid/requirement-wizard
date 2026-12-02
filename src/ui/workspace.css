@@ -55,8 +55,9 @@ main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height:
 /* Keep identity and navigation on one compact row when desktop space permits. */
 @media (min-width: 1101px) {
   .topbar { flex-wrap: nowrap; padding: 8px 24px; }
-  .topbar:has(.main-tabs) { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-  .topbar .main-tabs { grid-column: 2; flex: 0 0 auto; flex-wrap: nowrap; }
+  .topbar:has(.main-tabs) { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding-bottom: 0; }
+  .topbar:has(.main-tabs) .app-header-leading { padding-bottom: 8px; }
+  .topbar .main-tabs { grid-column: 2; flex: 0 0 auto; flex-wrap: nowrap; align-self: end; }
   .topbar .main-tabs button { white-space: nowrap; }
 }
 .main-tabs button { padding: 12px 16px; }

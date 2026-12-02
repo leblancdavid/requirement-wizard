@@ -60,7 +60,9 @@ try {
     const identity = (await page.locator(".app-header-leading").boundingBox())!;
     const tabs = (await page.getByRole("tablist", { name: "Workspace", exact: true }).boundingBox())!;
     assert.ok(identity.x + identity.width <= tabs.x, "Identity precedes the tabs without overlap");
-    assert.ok(Math.abs(identity.y + identity.height / 2 - tabs.y - tabs.height / 2) < 1, "Identity and tabs align on the same row");
+    const header = (await page.locator(".topbar").boundingBox())!;
+    assert.ok(tabs.y < identity.y + identity.height, "Identity and tabs remain on the same row");
+    assert.ok(Math.abs(tabs.y + tabs.height - (header.y + header.height - 1)) < 1, "Tabs sit flush with the header bottom border");
     const content = (await page.locator(".workspace-content").boundingBox())!;
     assert.ok(Math.abs(tabs.x + tabs.width / 2 - content.x - content.width / 2) < 1, "Tabs are centered above the content, not the remaining header space");
   };

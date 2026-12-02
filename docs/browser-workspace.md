@@ -3,8 +3,9 @@
 ## Compact workspace layout (2026-12-02)
 
 The compact header contains the project identity, connection and workspace tabs.
-Above 1,100 CSS pixels, identity and tabs share one vertically centered row with
-reduced header padding. Equal flexible columns on either side of the tabs center
+Above 1,100 CSS pixels, identity and tabs share one compact row, with tabs aligned
+flush to the header's bottom border and padding retained beneath the identity.
+Equal flexible columns on either side of the tabs center
 navigation over the content, rather than over the space left beside the title.
 Long project/connection labels truncate within their own column instead of
 shifting or overlapping navigation. Smaller windows retain centered, wrapping tabs below the
@@ -46,6 +47,9 @@ model calls were made. The separately invoked legacy
 `definition-continuous-browser-check.ts` stops earlier at its outdated
 “until finished or you pause” copy expectation; that standalone flow is not
 qualified by this change.
+The subsequent bottom-alignment-only adjustment passed type checking, UI build,
+desktop/mobile workspace-layout browser checks and diff checking; the full
+browser lifecycle was not rerun for that CSS adjustment.
 
 New comparison loads tolerate repeated and already-detailed record IDs within
 the same charged attempt. This avoids a fatal redundant-read error and can expose

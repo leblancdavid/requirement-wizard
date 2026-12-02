@@ -1039,7 +1039,9 @@ try {
     for (const row of tabRows) assert.ok(Math.abs((row.left + row.right) / 2 - (tabsBounds.x + tabsBounds.width / 2)) < 1, "Each tab row is centered within its navigation area, including mobile wrapping");
     if (width > 1100) {
       const identity = (await header.locator(".app-header-leading").boundingBox())!;
-      assert.ok(Math.abs(identity.y + identity.height / 2 - (tabsBounds.y + tabsBounds.height / 2)) < 1, "Desktop identity and tabs share one row");
+      assert.ok(tabsBounds.y < identity.y + identity.height, "Desktop identity and tabs share one row");
+      const bounds = (await header.boundingBox())!;
+      assert.ok(Math.abs(tabsBounds.y + tabsBounds.height - (bounds.y + bounds.height - 1)) < 1, "Desktop tabs sit flush with the header bottom border");
       assert.ok((await header.boundingBox())!.height < 80, "Single-row desktop header stays compact");
     }
     await expect(workspaceTabs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
