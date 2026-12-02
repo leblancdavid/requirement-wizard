@@ -11,7 +11,7 @@ import { planEpicReview, stagedEpicReview, epicBatchKey } from "../core/epic-rev
 import { gapEvidence } from "../core/gap-backlog.js";
 import { emptyEpicDraft, mergeEpicDraft, validateEpicStages, epicStageContext } from "../core/epic-stages.js";
 import { retrievalEvidenceBasis, expandedEvidence, type EpicStages } from "../core/gap-retrieval.js";
-import { planLinkedEvidenceRecovery } from "../core/epic-linked-evidence.js";
+import { planLinkedEvidenceRecovery, planConnectedComparisonRecovery, planFailedLoadRecovery, linkedEvidenceStageBase } from "../core/epic-linked-evidence.js";
 import { continuationState, decodePortable } from "../storage/portable.js";
 import { renderWorkspace } from "../storage/workspace.js";
 import { emptyExecution } from "../core/execution.js";
@@ -19,11 +19,21 @@ import { planEpicVerification, epicVerificationContexts } from "../core/epic-ver
 import { projectLogs, jobHistoryLog } from "../ui/log-records.js";
 import { discoveryPrompt } from "../runtime/discovery.js";
 import { reusablePlanningCheckpoint, type EpicPlanningCheckpoint } from "../core/epic-planning-checkpoint.js";
+import { candidateComparisonContext, recordCandidateAccess } from "../core/epic-candidate-access.js";
+import { candidateLoadSchema } from "../core/epic-candidate-access-types.js";
+import { ContextBudgetError } from "../core/context.js";
+import { databaseSchemaVersion } from "../storage/schema-version.js";
+import { canonicalJSON } from "../core/assessment-identity.js";
+import { reservedStageCharacters } from "../core/epic-stage-context.js";
+import { comparisonWindowLimits, type ComparisonWindowProfile } from "../core/epic-comparison-window.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const empty = () => analysisSchema.parse({ summary: "Synthetic read", goals: [], actors: [], assumptions: [], questions: [], requirements: [], retireQuestions: [] });
+const loadAdmission = (data: Record<string, unknown>) => data.candidateLoadAdmission as {
+  requestedIDs: string[]; loadedIDs: string[]; unreadIDs: string[];
+};
 
-function fixture(hugeQuestion = false, pendingCount = 0, noteCount = 12, lateDecision = false, comparison = false) {
+function fixture(hugeQuestion = false, pendingCount = 0, noteCount = 12, lateDecision = false, comparison = false, comparisonSupport = 0, connected = false) {
   const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });
   const directory = mkdtempSync(join(root, "linked-epic-")), path = join(directory, "state.sqlite");
   let store = new ProjectStore(path);
@@ -51,6 +61,25 @@ function fixture(hugeQuestion = false, pendingCount = 0, noteCount = 12, lateDec
     requirements: [...project.requirements, { id: "zz-comparison", epicID: "project", statement: "Keep an audit record of failed upgrades.",
       rationale: "Original human rule", acceptance: ["A failed upgrade has an audit record"], status: "accepted", sourceIDs: ["zz-audit-answer"] }],
   });
+  if (comparisonSupport) {
+    const support = Array.from({ length: comparisonSupport }, (_, i) => ({
+      id: `zz-comparison-note-${i}`, kind: "note" as const, epicID: "project", text: `Exact audit constraint ${i}` }));
+    project.sources.push(...support);
+    project.requirements[1]!.sourceIDs.push(...support.map(s => s.id));
+  }
+  if (connected) {
+    const proof = project.sources.find(s => s.id === "m-note-00")!;
+    proof.kind = "confirmation";
+    proof.text = "Every upgrade begins with an established audit checkpoint and can return to it after failure.";
+    project.sources.push({ id: "zz-established-answer", kind: "answer", epicID: "project", questionID: "zz-established-question", text: "The checkpoint exists from the start." });
+    project.questions.push({ ...question, id: "zz-established-question", epicID: "project", sourceID: "zz-established-answer",
+      text: "Does every upgrade start with an established audit checkpoint?" });
+    project.requirements.push({ id: "zz-established-rule", epicID: "project", status: "accepted",
+      statement: "Every upgrade begins with an established audit checkpoint, so failed upgrades have a return location from the start.",
+      rationale: "The original human decision is still current", acceptance: ["An upgrade can return to its initial checkpoint"],
+      sourceIDs: [proof.id, "zz-established-answer"] });
+  }
+  project = projectSchema.parse(project);
   store.close();
   const db = new Database(path);
   try { db.prepare("UPDATE projects SET payload=? WHERE id=?").run(JSON.stringify(project), project.id);
@@ -99,6 +128,587 @@ const poolDraft = (count: number) => ({ ...empty(), questions: Array.from({ leng
   options: [{ label: "Wait", consequence: "Keep the current state" }, { label: "Retry", consequence: "Try again" }],
 })) });
 
+function poolProtocol(prompt: string) {
+  const turn = JSON.parse(prompt.match(/^CURRENT TURN .*?: (.+)$/m)![1]!) as {
+    attemptsSpent: number; attemptsRemaining: number; searchCompleted: boolean; exactLoadCompleted: boolean; allowedResponses: string[] };
+  const schema = JSON.parse(prompt.split("\nSchema: ")[1]!.split("\nExact working packet: ")[0]!);
+  const envelopes = schema.anyOf.flatMap((branch: { properties?: object }) => Object.keys(branch.properties ?? {}))
+    .filter((key: string) => ["searchEvidence", "retrieveEvidence", "reviewBlocked"].includes(key));
+  assert.deepEqual(envelopes.sort(), turn.allowedResponses.filter(name => name !== "analysis").sort(),
+    "Prompt action inventory and JSON schema must describe exactly the same active turn");
+  return turn;
+}
+
+function oldPaidComparison(f: ReturnType<typeof fixture>, loadPolicy?: "exact-budget-v2" | "bounded-admission-v3" | "scoped-admission-v4", blocked = true) {
+  const task = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!;
+  const base = task.batches![0]!, draft = emptyEpicDraft();
+  const oldContext = candidateComparisonContext(f.project, base, draft, ["zz-comparison"], undefined, loadPolicy);
+  const digest = (value: unknown) => createHash("sha256").update(canonicalJSON(value)).digest("hex");
+  const contextKey = (context: typeof base) => digest([context.data, context.manifest.includedIDs, context.manifest.omittedIDs]);
+  const work: EpicStages = { format: 1, planKey: epicBatchKey(task.batches!), batches: task.batches!.length,
+    contextPolicy: "staged-dense-records-v5", discoveryPolicy: "candidate-pool-v3", proposalPolicy: "independent-frontier-v1",
+    checkPolicy: "exact-epic-check-v1", completionPolicy: "empty-proposals-v1", phase: "discover", nextBatch: 0, candidates: draft, receipts: [],
+    candidateAccess: [{ fromReceipt: 0, attempt: 1, ...(loadPolicy ? { loadPolicy } : {}),
+      prefixKey: digest([]), draftKey: digest(draft), beforeKey: contextKey(base), afterKey: contextKey(oldContext),
+      request: { retrieveEvidence: { format: 1, recordIDs: ["zz-comparison"], reason: "Compare the audit decision" } } }] };
+  validateEpicStages(f.project, task.review, work, task.batches);
+  const { job } = f.store.beginJob(f.project.id, f.project.revision); f.store.claimJob(job.id, Date.now() + 60000);
+  const context = epicStageContext(oldContext, work); context.manifest.questionTarget = 5;
+  f.store.checkpointRetrieval(job.id, { format: 1, research: false, attempts: 2, stages: [], epicStages: work }, context.manifest);
+  if (blocked) f.store.finishEpicReviewBlocked(job.id, { format: 1, total: 1, reviewed: 0, pending: 0, waiting: 0, blocked: 1, modelCalls: 2,
+    explanation: "Old paid fixture needs a missing exact comparison", blockers: [{ packageID: task.review.packageID, epicID: "orders",
+      reason: "The original checkpoint requirement and its human answer are missing. The comparison is needed before asking another question." }] });
+  else f.store.failJob(job.id, "failed", "Candidate pooling permits at most one search followed by one exact load per proposal frontier.");
+  const saved = f.store.getJob(job.id);
+  return { task, base, work, oldContext, saved };
+}
+
+function failedPackingFixture() {
+  const f = fixture(false, 0, 30, true, true);
+  const project = structuredClone(f.project);
+  for (const suffix of ["one", "two"]) {
+    const proof = { id: `zz-proof-${suffix}`, kind: "note" as const, epicID: "project",
+      text: Array.from({ length: 950 }, (_, i) => hash(`failed-proof-${suffix}-${i}`)).join("") };
+    project.sources.push(proof);
+    project.requirements.push({ ...project.requirements[1]!, id: `zz-load-${suffix}`,
+      sourceIDs: [proof.id, ...(suffix === "two" ? [project.sources[0]!.id] : [])] });
+  }
+  f.project = projectSchema.parse(project);
+  f.store.close();
+  const db = new Database(f.path);
+  db.prepare("UPDATE projects SET payload=? WHERE id=?").run(JSON.stringify(f.project), f.project.id);
+  db.prepare("UPDATE revisions SET payload=? WHERE project_id=? AND revision=?").run(JSON.stringify(f.project), f.project.id, f.project.revision);
+  db.close(); f.store = new ProjectStore(f.path);
+  const task = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!;
+  const base = task.batches![0]!, draft = emptyEpicDraft();
+  const work: EpicStages = { format: 1, planKey: epicBatchKey(task.batches!), batches: task.batches!.length,
+    contextPolicy: "staged-dense-records-v5", discoveryPolicy: "candidate-pool-v3", proposalPolicy: "independent-frontier-v1",
+    checkPolicy: "exact-epic-check-v1", completionPolicy: "empty-proposals-v1", phase: "discover", nextBatch: 0, candidates: draft, receipts: [] };
+  recordCandidateAccess(f.project, work, base, base, 1, { searchEvidence: { format: 1, query: "audit", limit: 8 } });
+  let failure: ContextBudgetError | undefined;
+  try { candidateComparisonContext(f.project, base, draft, ["zz-load-one", "zz-load-two"], undefined, "exact-budget-v2", "connected-window-v1"); }
+  catch (e) { if (!(e instanceof ContextBudgetError)) throw e; failure = e; }
+  assert.ok(failure);
+  const job = f.store.beginJob(f.project.id, f.project.revision).job; f.store.claimJob(job.id, Date.now() + 60000);
+  f.store.checkpointRetrieval(job.id, { format: 1, research: false, attempts: 2, stages: [], epicStages: work }, failure.manifest);
+  f.store.failJob(job.id, "failed", failure.message);
+  return { ...f, task, base, work, failed: f.store.getJob(job.id),
+    cleanup: () => { f.store.close(); rmSync(f.directory, { recursive: true, force: true }); } };
+}
+
+test("failed load inventory recovery preserves the missing wire response and authenticates only local evidence selection", () => {
+  const f = failedPackingFixture();
+  try {
+    const saved = structuredClone(f.failed), support = planFailedLoadRecovery(f.project, f.work, 2, f.task.batches!, f.failed)!;
+    assert.equal(support.kind, "failed-load-priority-v6");
+    assert.equal(support.requestedIDs, undefined, "Never manufacture an unavailable model request");
+    assert.equal(support.sourceJobID, f.failed.id);
+    const work = structuredClone(f.work); work.linkedEvidence = [support];
+    validateEpicStages(f.project, f.task.review, work, f.task.batches);
+    const context = linkedEvidenceStageBase(f.project, work, f.base, 0, work.candidates);
+    assert.ok(reservedStageCharacters(context) <= 96000);
+    assert.equal(context.epicCandidatePool!.attempts, 2);
+    assert.equal(context.epicCandidatePool!.navigation, false);
+    const promptContext = epicStageContext(context, work); promptContext.manifest.questionTarget = 5;
+    const prompt = discoveryPrompt(f.project, promptContext);
+    assert.match(prompt, /CANDIDATE-LOCAL BLOCKERS/);
+    assert.match(prompt, /return valid empty analysis additions and preserve the existing draft/);
+    assert.doesNotMatch(prompt, /return reviewBlocked if another indispensable comparison is still absent/);
+    const data = expandedEvidence(context.data);
+    assert.equal((data.candidateLoadAdmission as { basis: { policy: string } }).basis.policy, "failed-context-priority-v2");
+    assert.equal(loadAdmission(data).loadedIDs[0], "zz-load-two", "Shared target evidence takes priority over arbitrary ID order");
+    assert.ok(loadAdmission(data).loadedIDs.length);
+    assert.ok(loadAdmission(data).unreadIDs.length);
+    for (const spent of [0, 1, 3]) assert.equal(planFailedLoadRecovery(f.project, f.work, spent, f.task.batches!, f.failed), undefined);
+    const changed = structuredClone(f.failed); changed.context!.characters++;
+    assert.equal(planFailedLoadRecovery(f.project, f.work, 2, f.task.batches!, changed), undefined);
+    for (const corrupt of [
+      (w: EpicStages) => { w.linkedEvidence![0]!.comparisonIDs!.reverse(); },
+      (w: EpicStages) => { w.linkedEvidence![0]!.failedContextKey = "f".repeat(64); },
+      (w: EpicStages) => { w.linkedEvidence![0]!.sourceJobID = "different-source"; },
+      (w: EpicStages) => { w.linkedEvidence![0]!.addedIDs.pop(); },
+      (w: EpicStages) => { w.linkedEvidence![0]!.draftKey = "f".repeat(64); },
+    ]) {
+      const bad = structuredClone(work); corrupt(bad);
+      assert.throws(() => validateEpicStages(f.project, f.task.review, bad, f.task.batches));
+    }
+    assert.deepEqual(f.store.getJob(f.failed.id), saved);
+  } finally { f.cleanup(); }
+});
+
+test("older paid ID-ordered failed-load windows retain their exact replay through 111 upgrade", () => {
+  const f = failedPackingFixture();
+  let store = f.store;
+  try {
+    const fresh = planFailedLoadRecovery(f.project, f.work, 2, f.task.batches!, f.failed)!;
+    const before = linkedEvidenceStageBase(f.project, f.work, f.base, 0, f.work.candidates);
+    const comparisonIDs = [...fresh.comparisonIDs!].sort();
+    const oldContext = candidateComparisonContext(f.project, f.base, f.work.candidates, comparisonIDs, undefined,
+      "bounded-admission-v3", "connected-window-v1", undefined,
+      { policy: "failed-context-inventory-v1", sourceJobID: f.failed.id, failedContextKey: fresh.failedContextKey! });
+    const oldSupport = { ...fresh, kind: "failed-load-window-v5" as const, comparisonIDs,
+      addedIDs: oldContext.manifest.includedIDs.filter(id => !before.manifest.includedIDs.includes(id)).sort(),
+      afterEvidenceKey: retrievalEvidenceBasis(oldContext).key };
+    const work = structuredClone(f.work); work.linkedEvidence = [oldSupport];
+    validateEpicStages(f.project, f.task.review, work, f.task.batches);
+    assert.equal(loadAdmission(expandedEvidence(oldContext.data)).loadedIDs[0], "zz-load-one");
+    const job = store.beginJob(f.project.id, f.project.revision).job; store.claimJob(job.id, Date.now() + 60000);
+    store.checkpointRetrieval(job.id, { format: 1, research: false, attempts: 2, stages: [], epicStages: work }, oldContext.manifest);
+    store.failJob(job.id, "cancelled", "Original paid local ID-order window retained");
+    const original = store.getJob(job.id);
+    store.close();
+    const db = new Database(f.path); db.exec("DELETE FROM migration_history WHERE version>=112; PRAGMA user_version=111"); db.close();
+    for (let n = 0; n < 2; n++) {
+      store = new ProjectStore(f.path);
+      assert.deepEqual(store.getJob(job.id), original);
+      validateEpicStages(f.project, f.task.review, store.getJob(job.id).retrievalWork!.epicStages!, f.task.batches);
+      const replay = linkedEvidenceStageBase(f.project, work, f.base, 0, work.candidates);
+      assert.deepEqual(replay.data, oldContext.data);
+      store.close();
+    }
+  } finally { try { store.close(); } catch {} rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test("explicit failed-load continuation reaches only the third attempt and retains every mandatory check", async () => {
+  const f = failedPackingFixture();
+  try {
+    let final = 0, checks = 0;
+    const checked = new Set<string>();
+    const done = await new DiscoveryService(f.store, { async analyze(_p, { context }) {
+      const data = expandedEvidence(context.data), stage = data.stagedGuardrailReview as { phase: string; batch: number };
+      if (stage.phase === "validate") {
+        checks++; context.manifest.includedIDs.forEach(id => checked.add(id));
+        return { guardrailVerdict: { keepQuestions: [0], keepRequirements: [] } };
+      }
+      if (stage.batch !== 1) return empty();
+      final++;
+      assert.equal(context.epicCandidatePool!.attempts, 2);
+      assert.deepEqual(poolProtocol(discoveryPrompt(f.project, context)).allowedResponses, ["analysis", "reviewBlocked"]);
+      const admission = loadAdmission(data), response = poolDraft(1);
+      response.questions[0]!.evidenceIDs = ["target", admission.loadedIDs[0]!];
+      return response;
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(final, 1);
+    assert.equal(done.result!.questions.length, 1);
+    const work = done.retrievalWork!.epicStages!;
+    assert.equal(work.receipts[0]!.attempts, 3);
+    assert.equal(work.candidateAccess!.length, 1, "The absent paid load response must remain absent");
+    assert.equal(work.linkedEvidence![0]!.kind, "failed-load-priority-v6");
+    assert.equal(checks, work.verification!.groups.length);
+    assert.deepEqual(checked, new Set([...done.context!.includedIDs, ...done.context!.omittedIDs]));
+    assert.deepEqual(validateEpicStages(f.project, done.context!.epicReview!, work), done.result);
+    assert.deepEqual(f.store.getJob(f.failed.id), f.failed);
+  } finally { f.cleanup(); }
+});
+
+test("failed-load recovery survives cancellation, 111 upgrade rollback and format-78 clone without repeating navigation", async () => {
+  const f = failedPackingFixture(), clone = new ProjectStore(":memory:");
+  let store = f.store;
+  try {
+    const controller = new AbortController();
+    const pause = await new DiscoveryService(store, { async analyze() { throw new Error("No call after cancellation"); } })
+      .analyze(f.project.id, f.project.revision, { ...poolOptions, signal: controller.signal,
+        onProgress(message) { if (message.includes("Continuing the saved draft")) controller.abort(); } });
+    assert.equal(pause.status, "cancelled", pause.diagnostic);
+    assert.equal(pause.retrievalWork!.attempts, 2);
+    assert.equal(pause.retrievalWork!.epicStages!.linkedEvidence![0]!.kind, "failed-load-priority-v6");
+    store.close();
+    let db = new Database(f.path);
+    const original = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(pause.id) as { payload: string }).payload;
+    const future = JSON.parse(original);
+    future.retrievalWork.epicStages.linkedEvidence[0].kind = "unsupported-failed-load-window";
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), pause.id);
+    db.exec("DELETE FROM migration_history WHERE version>=112; PRAGMA user_version=111"); db.close();
+    assert.throws(() => new ProjectStore(f.path));
+    db = new Database(f.path);
+    assert.equal(db.pragma("user_version", { simple: true }), 111);
+    assert.equal((db.prepare("SELECT payload FROM jobs WHERE id=?").get(pause.id) as { payload: string }).payload, JSON.stringify(future));
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(original, pause.id); db.close();
+    for (let n = 0; n < 2; n++) {
+      store = new ProjectStore(f.path);
+      assert.deepEqual(store.getJob(pause.id), pause);
+      assert.deepEqual(store.getJob(f.failed.id), f.failed);
+      store.close();
+    }
+    store = new ProjectStore(f.path);
+    const wire = renderWorkspace(f.project, undefined, continuationState(f.project, store.jobs(f.project.id), [], r => store.get(f.project.id, r)));
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 78);
+    assert.deepEqual(decodePortable(wire, f.project.model).continuation.jobs.find(j => j.id === pause.id)!.retrievalWork, pause.retrievalWork);
+    for (const formatVersion of [76, 77])
+      assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion }) }, f.project.model), /format 78/);
+    const folder = join(f.directory, "failed-load-clone"); mkdirSync(folder);
+    store.connectWorkspace(f.project.id, f.project.revision, folder); clone.openWorkspace(folder, f.project.model);
+    let final = 0;
+    const done = await new DiscoveryService(clone, { async analyze(_p, { context }) {
+      const stage = expandedEvidence(context.data).stagedGuardrailReview as { phase: string; batch: number };
+      if (stage.phase === "validate") return { guardrailVerdict: { keepQuestions: [0], keepRequirements: [] } };
+      if (stage.batch !== 1) return empty();
+      final++;
+      assert.equal(context.epicCandidatePool!.attempts, 2);
+      const admission = loadAdmission(expandedEvidence(context.data)), response = poolDraft(1);
+      response.questions[0]!.evidenceIDs = ["target", admission.loadedIDs[0]!];
+      return response;
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(final, 1);
+    assert.equal(done.retrievalWork!.epicStages!.receipts[0]!.attempts, 3);
+    assert.equal(done.result!.questions.length, 1);
+    assert.deepEqual(validateEpicStages(f.project, done.context!.epicReview!, done.retrievalWork!.epicStages!), done.result);
+  } finally { try { store.close(); } catch {} clone.close(); rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test("connected windows retain an existing checkpoint and full support without discarding requested evidence", () => {
+  const f = fixture(false, 0, 30, true, true, 0, true);
+  try {
+    const task = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!, base = task.batches![0]!;
+    assert.ok(base.manifest.includedIDs.includes("m-note-00"));
+    const original = structuredClone(base), project = structuredClone(f.project), profile = {} as ComparisonWindowProfile;
+    const legacy = candidateComparisonContext(project, base, emptyEpicDraft(), ["zz-comparison"], undefined, "exact-budget-v2");
+    assert.ok(!legacy.manifest.includedIDs.includes("zz-established-rule"));
+    const context = candidateComparisonContext(project, base, emptyEpicDraft(), ["zz-comparison"], undefined, "exact-budget-v2", "connected-window-v1", profile);
+    for (const id of ["target", "zz-comparison", "zz-established-rule", "m-note-00", "zz-established-question", "zz-established-answer"])
+      assert.ok(context.manifest.includedIDs.includes(id), `Retain the exact connected unit: ${id}`);
+    assert.ok(reservedStageCharacters(context) <= 96000);
+    assert.ok(profile.probes <= comparisonWindowLimits.probes);
+    assert.deepEqual(new Set([...context.manifest.includedIDs, ...context.manifest.omittedIDs]),
+      new Set([...base.manifest.includedIDs, ...base.manifest.omittedIDs]));
+    const details = expandedEvidence(context.data);
+    for (const field of ["sources", "questions", "requirements", "research"] as const)
+      assert.deepEqual(details[field], project[field].filter(r => context.manifest.includedIDs.includes(r.id)));
+    assert.deepEqual(base, original);
+    assert.deepEqual(project, f.project);
+    const restricted = structuredClone(base);
+    restricted.manifest.omittedIDs = restricted.manifest.omittedIDs.filter(id => id !== "zz-established-answer");
+    const outside = candidateComparisonContext(project, restricted, emptyEpicDraft(), ["zz-comparison"], undefined, "exact-budget-v2", "connected-window-v1");
+    assert.ok(!outside.manifest.includedIDs.includes("zz-established-rule"), "Do not include partial support outside the frozen union");
+    assert.ok(!outside.manifest.includedIDs.includes("zz-established-answer"));
+    const oversized = structuredClone(project);
+    const largeSource = { id: "oversized-checkpoint-proof", kind: "note" as const, epicID: "project",
+      text: Array.from({ length: 2000 }, (_, i) => hash(`oversized exact original ${i}`)).join("") };
+    oversized.sources.push(largeSource);
+    oversized.requirements.find(r => r.id === "zz-established-rule")!.sourceIDs.push(largeSource.id);
+    const oversizedBase = structuredClone(base); oversizedBase.manifest.omittedIDs.push(largeSource.id);
+    const skipped = candidateComparisonContext(oversized, oversizedBase, emptyEpicDraft(), ["zz-comparison"], undefined, "exact-budget-v2", "connected-window-v1");
+    assert.ok(!skipped.manifest.includedIDs.includes("zz-established-rule"), "An oversized optional unit is omitted whole, not partially supplied");
+    assert.ok(!skipped.manifest.includedIDs.includes(largeSource.id));
+    assert.ok(skipped.manifest.includedIDs.includes("zz-comparison"), "Requested evidence is never displaced by optional evidence");
+    assert.throws(() => candidateComparisonContext(oversized, oversizedBase, emptyEpicDraft(), ["zz-established-rule"],
+      undefined, "exact-budget-v2", "connected-window-v1"), /bounded input budget/, "Oversized indispensable support still blocks");
+  } finally { f.cleanup(); }
+});
+
+test("bounded load admission retains whole fitting units and explicitly reports oversized requested comparisons", () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    const base = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!.batches![0]!;
+    const project = structuredClone(f.project);
+    for (const suffix of ["one", "two", "huge"]) {
+      const source = { id: `proof-${suffix}`, epicID: "project", kind: "note" as const,
+        text: Array.from({ length: suffix === "huge" ? 2000 : 850 }, (_, i) => hash(`${suffix}-${i}`)).join("") };
+      project.sources.push(source);
+      project.requirements.push({ ...project.requirements[1]!, id: `comparison-${suffix}`, sourceIDs: [source.id] });
+      base.manifest.omittedIDs.push(source.id, `comparison-${suffix}`);
+    }
+    const requested = ["comparison-one", "comparison-huge", "comparison-two", "zz-comparison"];
+    assert.throws(() => candidateComparisonContext(project, base, emptyEpicDraft(), requested, undefined, "exact-budget-v2"), /bounded input budget/);
+    const original = structuredClone(base), snapshot = structuredClone(project);
+    const context = candidateComparisonContext(project, base, emptyEpicDraft(), requested, undefined, "bounded-admission-v3", "connected-window-v1");
+    assert.ok(reservedStageCharacters(context) <= 96000);
+    const data = expandedEvidence(context.data);
+    assert.deepEqual(loadAdmission(data).requestedIDs, requested);
+    assert.deepEqual(loadAdmission(data).loadedIDs, ["comparison-one", "zz-comparison"]);
+    assert.deepEqual(loadAdmission(data).unreadIDs, ["comparison-huge", "comparison-two"]);
+    for (const id of ["comparison-one", "proof-one", "zz-comparison", "zz-audit-question", "zz-audit-answer"])
+      assert.ok(context.manifest.includedIDs.includes(id), id);
+    for (const id of ["comparison-two", "proof-two", "comparison-huge", "proof-huge"])
+      assert.ok(context.manifest.omittedIDs.includes(id), id);
+    const unsafe = poolDraft(1); unsafe.questions[0]!.evidenceIDs = ["target", "comparison-two"];
+    assert.throws(() => mergeEpicDraft(project, context, emptyEpicDraft(), unsafe, 0), /evidence|unseen|detailed/i,
+      "Requesting a comparison must not make its unread body citable");
+    for (const field of ["sources", "questions", "requirements", "research"] as const)
+      assert.deepEqual(data[field], project[field].filter(r => context.manifest.includedIDs.includes(r.id)));
+    assert.deepEqual(new Set([...context.manifest.includedIDs, ...context.manifest.omittedIDs]),
+      new Set([...base.manifest.includedIDs, ...base.manifest.omittedIDs]));
+    assert.deepEqual(candidateComparisonContext(project, base, emptyEpicDraft(), requested, undefined, "bounded-admission-v3", "connected-window-v1"), context);
+    const none = candidateComparisonContext(project, base, emptyEpicDraft(), ["comparison-huge"], undefined, "bounded-admission-v3");
+    assert.deepEqual(loadAdmission(expandedEvidence(none.data)).loadedIDs, []);
+    assert.deepEqual(loadAdmission(expandedEvidence(none.data)).unreadIDs, ["comparison-huge"]);
+    const outside = structuredClone(base); outside.manifest.omittedIDs = outside.manifest.omittedIDs.filter(id => id !== "proof-one");
+    assert.throws(() => candidateComparisonContext(project, outside, emptyEpicDraft(), ["comparison-one"], undefined, "bounded-admission-v3"), /missing original support/);
+    assert.deepEqual(base, original); assert.deepEqual(project, snapshot);
+  } finally { f.cleanup(); }
+});
+
+test("scoped admission keeps excluded workspace observations unread without inventing missing human support", () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    const base = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!.batches![0]!;
+    const p = structuredClone(f.project), source = { id: "workspace:excluded", kind: "workspace" as const,
+      epicID: "project", text: "An implementation observation, not a human preference." };
+    p.sources.push(source); p.requirements.find(r => r.id === "zz-comparison")!.sourceIDs.push(source.id);
+    const saved = structuredClone(base), project = structuredClone(p);
+    assert.throws(() => candidateComparisonContext(p, base, emptyEpicDraft(), ["zz-comparison"], undefined, "bounded-admission-v3"), /missing original support/,
+      "Old paid v3 replay remains strict, not silently reinterpreted");
+    const context = candidateComparisonContext(p, base, emptyEpicDraft(), ["zz-comparison"], undefined, "scoped-admission-v4", "connected-window-v1");
+    const data = expandedEvidence(context.data);
+    assert.deepEqual(loadAdmission(data).loadedIDs, ["zz-comparison"]);
+    assert.deepEqual(loadAdmission(data).unreadIDs, []);
+    assert.deepEqual((data.candidateLoadAdmission as { outsideScopeWorkspaceReferences: unknown[] }).outsideScopeWorkspaceReferences,
+      [{ recordID: "zz-comparison", count: 1 }]);
+    assert.ok(!context.manifest.includedIDs.includes(source.id));
+    assert.ok(!context.manifest.omittedIDs.includes(source.id), "Never expand the original evidence union");
+    assert.ok(reservedStageCharacters(context) <= 96000);
+    for (const field of ["sources", "questions", "requirements", "research"] as const)
+      assert.deepEqual(data[field], p[field].filter(r => context.manifest.includedIDs.includes(r.id)));
+    const invalidCitation = poolDraft(1); invalidCitation.questions[0]!.evidenceIDs = ["target", source.id];
+    assert.throws(() => mergeEpicDraft(p, context, emptyEpicDraft(), invalidCitation, 0), /evidence|unseen|detailed/i);
+    for (const kind of ["note", "answer", "confirmation"] as const) {
+      const human = structuredClone(p); human.sources.at(-1)!.kind = kind;
+      const rejected = candidateComparisonContext(human, base, emptyEpicDraft(), ["zz-comparison"], undefined, "scoped-admission-v4", "connected-window-v1");
+      assert.deepEqual(loadAdmission(expandedEvidence(rejected.data)).unreadIDs, ["zz-comparison"]);
+      assert.ok(!rejected.manifest.includedIDs.includes("zz-comparison"));
+      assert.deepEqual((expandedEvidence(rejected.data).candidateLoadAdmission as { unreadReasons: unknown[] }).unreadReasons,
+        [{ recordID: "zz-comparison", reason: "required-support-outside-frozen-union" }]);
+    }
+    const unknown = structuredClone(p); unknown.sources.pop();
+    const unavailable = candidateComparisonContext(unknown, base, emptyEpicDraft(), ["zz-comparison"], undefined, "scoped-admission-v4");
+    assert.deepEqual(loadAdmission(expandedEvidence(unavailable.data)).unreadIDs, ["zz-comparison"]);
+    const inScope = structuredClone(base); inScope.manifest.omittedIDs.push(source.id);
+    const full = candidateComparisonContext(p, inScope, emptyEpicDraft(), ["zz-comparison"], undefined, "scoped-admission-v4");
+    assert.ok(full.manifest.includedIDs.includes(source.id), "In-scope workspace support must not be dropped");
+    assert.deepEqual(new Set([...context.manifest.includedIDs, ...context.manifest.omittedIDs]),
+      new Set([...base.manifest.includedIDs, ...base.manifest.omittedIDs]));
+    assert.deepEqual(base, saved); assert.deepEqual(p, project);
+  } finally { f.cleanup(); }
+});
+
+for (const policy of ["bounded-admission-v3", "scoped-admission-v4"] as const)
+test(`113 upgrade retains an older paid ${policy} job byte-for-byte`, () => {
+  const f = fixture(false, 0, 30, true, true);
+  let store = f.store;
+  try {
+    const old = oldPaidComparison(f, policy), saved = structuredClone(old.saved);
+    store.close();
+    const db = new Database(f.path); db.exec("DELETE FROM migration_history WHERE version>=114; PRAGMA user_version=113"); db.close();
+    for (let n = 0; n < 2; n++) {
+      store = new ProjectStore(f.path);
+      assert.deepEqual(store.getJob(saved.id), saved);
+      validateEpicStages(f.project, old.task.review, store.getJob(saved.id).retrievalWork!.epicStages!, old.task.batches);
+      store.close();
+    }
+  } finally { try { store.close(); } catch {} rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test("continuing an old missing-support failure keeps two spent attempts and cannot repeat its unavailable load", async () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    const task = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!;
+    const work: EpicStages = { format: 1, planKey: epicBatchKey(task.batches!), batches: task.batches!.length,
+      contextPolicy: "staged-dense-records-v5", discoveryPolicy: "candidate-pool-v3", proposalPolicy: "independent-frontier-v1",
+      checkPolicy: "exact-epic-check-v1", completionPolicy: "empty-proposals-v1", phase: "discover", nextBatch: 0, candidates: emptyEpicDraft(), receipts: [] };
+    const job = f.store.beginJob(f.project.id, f.project.revision).job; f.store.claimJob(job.id, Date.now() + 60000);
+    const context = epicStageContext(task.batches![0]!, work); context.manifest.questionTarget = 5;
+    f.store.checkpointRetrieval(job.id, { format: 1, research: false, attempts: 2, stages: [], epicStages: work }, context.manifest);
+    f.store.failJob(job.id, "failed", "Candidate load cannot invent missing original support.");
+    const original = f.store.getJob(job.id);
+    let calls = 0;
+    const done = await new DiscoveryService(f.store, { async analyze(_p, { context }) {
+      calls++;
+      assert.equal(calls, 1);
+      assert.equal(context.epicCandidatePool!.attempts, 2);
+      assert.deepEqual(poolProtocol(discoveryPrompt(f.project, context)).allowedResponses, ["analysis", "reviewBlocked"]);
+      return empty();
+    } }, { stagedLimits: { requests: 1, durationMs: 900000 } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "interrupted", done.diagnostic);
+    assert.equal(calls, 1);
+    assert.equal(done.retrievalWork!.epicStages!.receipts[0]!.attempts, 3);
+    assert.equal(done.retrievalWork!.epicStages!.candidateAccess, undefined, "Do not manufacture the unavailable old response");
+    assert.deepEqual(f.store.getJob(job.id), original);
+    assert.equal(f.store.get(f.project.id).questions.length, 2);
+  } finally { f.cleanup(); }
+});
+
+for (const stop of ["cancelled", "stale"] as const)
+test(`old connected-window continuation preserves paid work and publishes nothing when ${stop}`, async () => {
+  const f = fixture(false, 0, 30, true, true, 0, true), controller = new AbortController();
+  try {
+    const old = oldPaidComparison(f, "exact-budget-v2"), saved = structuredClone(old.saved);
+    let calls = 0;
+    const done = await new DiscoveryService(f.store, { async analyze() {
+      calls++;
+      f.store.note(f.project.id, f.project.revision, "A newer explicit human decision", "project");
+      return poolDraft(1);
+    } }).analyze(f.project.id, f.project.revision, { ...poolOptions, signal: controller.signal,
+      onProgress(message) { if (stop === "cancelled" && message.includes("Continuing the saved draft")) controller.abort(); } });
+    assert.equal(done.status, stop, done.diagnostic);
+    assert.equal(calls, stop === "cancelled" ? 0 : 1);
+    assert.equal(done.retrievalWork!.attempts + done.retrievalWork!.epicStages!.receipts.reduce((n, r) => n + r.attempts, 0),
+      stop === "cancelled" ? 2 : 3);
+    assert.equal(done.retrievalWork!.epicStages!.linkedEvidence![0]!.kind, "connected-window-v4");
+    assert.deepEqual(done.retrievalWork!.epicStages!.candidateAccess, old.work.candidateAccess);
+    assert.deepEqual(f.store.getJob(old.saved.id), saved);
+    assert.equal(f.store.get(f.project.id).questions.length, f.project.questions.length);
+    if (stop === "stale") assert.equal(f.store.get(f.project.id).sources.at(-1)!.text, "A newer explicit human decision");
+  } finally { f.cleanup(); }
+});
+
+test("connected window ranking and exact packing stay bounded on a large repeated inventory", () => {
+  const f = fixture(false, 0, 30, true, true, 0, true);
+  try {
+    const base = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!.batches![0]!;
+    const project = structuredClone(f.project);
+    const records = Array.from({ length: 6000 }, (_, i) => ({ ...project.requirements[1]!, id: `large-audit-${i}`,
+      statement: `An audit record preserves failed upgrade behavior ${i}. ${"Bounded lexical navigation. ".repeat(30)}`, sourceIDs: [project.sources[0]!.id] }));
+    project.requirements.push(...records); base.manifest.omittedIDs.push(...records.map(r => r.id));
+    const profiles: ComparisonWindowProfile[] = [];
+    const contexts = Array.from({ length: 2 }, () => {
+      const profile = {} as ComparisonWindowProfile; profiles.push(profile);
+      return candidateComparisonContext(project, base, emptyEpicDraft(), ["zz-comparison"], undefined, "exact-budget-v2", "connected-window-v1", profile);
+    });
+    assert.deepEqual(contexts[0], contexts[1]);
+    assert.deepEqual(profiles[0], profiles[1]);
+    for (const p of profiles) {
+      assert.ok(p.probes <= comparisonWindowLimits.probes);
+      assert.ok(p.candidates <= comparisonWindowLimits.candidates);
+      assert.ok(p.rankedRecords <= comparisonWindowLimits.rankedRecords);
+      assert.ok(p.rankedCharacters <= comparisonWindowLimits.rankedCharacters);
+    }
+    assert.ok(contexts[0]!.manifest.includedIDs.includes("zz-established-rule"));
+    assert.ok(reservedStageCharacters(contexts[0]!) <= 96000);
+  } finally { f.cleanup(); }
+});
+
+for (const loadPolicy of [undefined, "exact-budget-v2"] as const)
+test(`explicit old ${loadPolicy ?? "unmarked"} load continuation adds connected support without replay or refund`, async () => {
+  const f = fixture(false, 0, 30, true, true, 0, true), clone = new ProjectStore(":memory:");
+  try {
+    const old = oldPaidComparison(f, loadPolicy, !loadPolicy), saved = structuredClone(old.saved);
+    const oldWire = renderWorkspace(f.project, undefined, continuationState(f.project, f.store.jobs(f.project.id), [], r => f.store.get(f.project.id, r)));
+    assert.equal(JSON.parse(oldWire["state.json"]!).formatVersion, loadPolicy ? 74 : 73);
+    assert.deepEqual(decodePortable(oldWire, f.project.model).continuation.jobs.find(j => j.id === old.saved.id)!.retrievalWork, old.saved.retrievalWork);
+    f.store.close();
+    let db = new Database(f.path);
+    const originalPayload = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(old.saved.id) as { payload: string }).payload;
+    db.exec("DELETE FROM migration_history WHERE version>=109; PRAGMA user_version=108"); db.close();
+    for (let reopen = 0; reopen < 2; reopen++) {
+      f.store = new ProjectStore(f.path);
+      assert.deepEqual(f.store.getJob(old.saved.id), saved);
+      assert.equal(f.store.jobs(f.project.id).length, 1, "Startup does not activate recovery or begin a model job");
+      f.store.close();
+    }
+    db = new Database(f.path);
+    assert.equal((db.prepare("SELECT payload FROM jobs WHERE id=?").get(old.saved.id) as { payload: string }).payload, originalPayload);
+    db.close(); f.store = new ProjectStore(f.path);
+    const support = planConnectedComparisonRecovery(f.project, old.work, 2, old.task.batches!)!;
+    assert.equal(support.kind, "connected-window-v4");
+    const planned = planEpicReview(f.project, [old.saved], "orders", [], r => f.store.get(f.project.id, r), { targetFirst: true });
+    assert.equal(planned.task?.prior?.id, old.saved.id, JSON.stringify(planned.report));
+    assert.equal(planConnectedComparisonRecovery(f.project, old.work, 3, old.task.batches!), undefined);
+    const recovered = structuredClone(old.work); recovered.linkedEvidence = [support];
+    validateEpicStages(f.project, old.task.review, recovered, old.task.batches);
+    for (const corrupt of [
+      (w: EpicStages) => { w.linkedEvidence![0]!.requestedIDs = ["target"]; },
+      (w: EpicStages) => { w.linkedEvidence![0]!.addedIDs.pop(); },
+      (w: EpicStages) => { w.linkedEvidence![0]!.draftKey = "f".repeat(64); },
+      (w: EpicStages) => { w.linkedEvidence![0]!.afterEvidenceKey = "f".repeat(64); },
+    ]) { const changed = structuredClone(recovered); corrupt(changed); assert.throws(() => validateEpicStages(f.project, old.task.review, changed, old.task.batches)); }
+    let calls = 0;
+    const pause = await new DiscoveryService(f.store, { async analyze(p, { context }) {
+      calls++;
+      assert.deepEqual(poolProtocol(discoveryPrompt(p, context)).allowedResponses, ["analysis", "reviewBlocked"]);
+      for (const id of ["zz-established-rule", "zz-established-question", "zz-established-answer", "m-note-00"])
+        assert.ok(context.manifest.includedIDs.includes(id));
+      return poolDraft(1);
+    } }, { stagedLimits: { requests: 1, durationMs: 900000 } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(pause.status, "interrupted", pause.diagnostic);
+    assert.equal(calls, 1, "No repeated paid load or hidden correction call");
+    assert.equal(pause.retrievalWork!.epicStages!.receipts[0]!.attempts, 3);
+    assert.deepEqual(pause.retrievalWork!.epicStages!.candidateAccess, old.work.candidateAccess);
+    assert.equal(pause.retrievalWork!.epicStages!.linkedEvidence![0]!.kind, "connected-window-v4");
+    assert.deepEqual(f.store.getJob(old.saved.id), saved);
+    const wire = renderWorkspace(f.project, undefined, continuationState(f.project, f.store.jobs(f.project.id), [], r => f.store.get(f.project.id, r)));
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 75);
+    assert.deepEqual(decodePortable(wire, f.project.model).continuation.jobs.find(j => j.id === old.saved.id)!.retrievalWork, old.saved.retrievalWork);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 74 }) }, f.project.model), /format 75/);
+    const folder = join(f.directory, "connected-clone"); mkdirSync(folder);
+    f.store.connectWorkspace(f.project.id, f.project.revision, folder); clone.openWorkspace(folder, f.project.model);
+    let remainingProposals = 0;
+    const done = await new DiscoveryService(clone, { async analyze(_p, { context }) {
+      const stage = expandedEvidence(context.data).stagedGuardrailReview as { phase: string; batch: number };
+      if (stage.phase === "validate") return { guardrailVerdict: { keepQuestions: [0], keepRequirements: [] } };
+      remainingProposals++; assert.notEqual(stage.batch, 1); return empty();
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(remainingProposals, 2, "Clone continuation does not repeat the saved corrected proposal");
+    assert.deepEqual(validateEpicStages(f.project, done.context!.epicReview!, done.retrievalWork!.epicStages!), done.result);
+    assert.deepEqual(f.store.getJob(old.saved.id), saved);
+  } finally { clone.close(); f.store.close(); rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test("candidate prompting refuses exhausted or malformed attempt counts before dispatch", () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    const task = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!;
+    const work: EpicStages = { format: 1, planKey: epicBatchKey(task.batches!), batches: task.batches!.length,
+      contextPolicy: "staged-dense-records-v5", discoveryPolicy: "candidate-pool-v3",
+      phase: "discover", nextBatch: 0, candidates: emptyEpicDraft(), receipts: [] };
+    const context = epicStageContext(task.batches![0]!, work);
+    context.manifest.questionTarget = 5;
+    const inventory = (project: Project) => JSON.parse(discoveryPrompt(project, context).match(/^QUESTION STATUS INVENTORY .*?: (.+)$/m)![1]!);
+    assert.deepEqual(inventory(f.project).global, { pending: 0, deferred: 0, delegated: 0, answered: 2, retired: 0 });
+    const withUnanswered = structuredClone(f.project);
+    for (const status of ["pending", "deferred", "delegated"] as const) withUnanswered.questions.push({
+      ...f.question, id: `omitted-${status}`, epicID: "project", status, sourceID: undefined,
+    });
+    const actual = inventory(withUnanswered);
+    assert.equal(actual.scoped.pending, 1); assert.equal(actual.scoped.deferred, 1); assert.equal(actual.scoped.delegated, 1);
+    assert.equal(actual.detailed.pending + actual.detailed.deferred + actual.detailed.delegated, 0,
+      "An inventory must not pretend omitted unanswered bodies are detailed");
+    for (const attempts of [NaN, -1, 0.5, 3]) {
+      context.epicCandidatePool!.attempts = attempts;
+      assert.throws(() => discoveryPrompt(f.project, context), /no valid remaining attempt/);
+    }
+  } finally { f.cleanup(); }
+});
+
+test("comparison load counts new originals, not hundreds of already-pinned shared decisions", () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    const base = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!.batches![0]!;
+    const project = structuredClone(f.project);
+    for (let i = 0; i < 200; i++) {
+      const question = { ...f.question, id: `shared-question-${i}`, sourceID: `shared-answer-${i}` };
+      const answer = { ...f.answer, id: question.sourceID, questionID: question.id };
+      project.questions.push(question); project.sources.push(answer);
+      project.requirements[0]!.sourceIDs.push(answer.id);
+      project.requirements[1]!.sourceIDs.push(answer.id);
+      base.manifest.omittedIDs.push(question.id, answer.id);
+    }
+    // Exactly 32 genuinely new records: comparison, its answer/question, 29 notes.
+    const requested = ["zz-comparison"];
+    const notes = Array.from({ length: 30 }, (_, i) => ({ id: `comparison-note-${i}`, kind: "note" as const,
+      epicID: "project", text: `Exact comparison note ${i}` }));
+    project.sources.push(...notes);
+    base.manifest.omittedIDs.push(...notes.map(n => n.id));
+    project.requirements[1]!.sourceIDs.push(...notes.slice(0, 29).map(n => n.id));
+    const before = structuredClone(base);
+    const context = candidateComparisonContext(project, base, emptyEpicDraft(), requested);
+    assert.equal(context.manifest.includedIDs.length, 436);
+    assert.deepEqual(new Set([...context.manifest.includedIDs, ...context.manifest.omittedIDs]),
+      new Set([...base.manifest.includedIDs, ...base.manifest.omittedIDs]));
+    const data = expandedEvidence(context.data);
+    for (const field of ["sources", "questions", "requirements", "research"] as const)
+      assert.deepEqual(data[field], project[field].filter(r => context.manifest.includedIDs.includes(r.id)));
+    assert.deepEqual(base, before, "Repacking must not mutate the original paid context");
+    project.requirements[1]!.sourceIDs.push(notes[29]!.id);
+    assert.throws(() => candidateComparisonContext(project, base, emptyEpicDraft(), requested), /32-original/);
+    const budgetBounded = candidateComparisonContext(project, base, emptyEpicDraft(), requested, undefined, "exact-budget-v2");
+    assert.equal(budgetBounded.manifest.includedIDs.length, 437);
+    assert.ok(budgetBounded.manifest.characters <= 96000);
+  } finally { f.cleanup(); }
+});
+
 for (const count of [1, 3]) test(`candidate pool loads exact comparisons then shares every check across ${count} questions`, async () => {
   const f = fixture(false, 0, 30, true, true);
   try {
@@ -115,15 +725,39 @@ for (const count of [1, 3]) test(`candidate pool loads exact comparisons then sh
         assert.match(prompt, /CANDIDATE POOL v3/);
         assert.ok(!prompt.includes("Before exploring gaps, inspect eligible existing requirements"));
         assert.ok(!prompt.includes("Ask up to three high-impact new questions"));
-        if (stage.batch !== 1) { screens++; return empty(); }
+        const turn = poolProtocol(prompt);
+        const packet = JSON.parse(prompt.split("Exact working packet: ")[1]!);
+        assert.equal(packet.epicWorkflowReview.finalResponseRequired, undefined);
+        assert.equal(packet.epicWorkflowReview.instruction, undefined);
+        assert.equal(packet.deferredGapEvidence.explanation, undefined);
+        assert.equal(packet.stagedGuardrailReview.instruction, undefined);
+        for (const field of ["sources", "questions", "requirements", "research"] as const)
+          assert.deepEqual(expandedEvidence(packet)[field], data[field], "Protocol cleanup must preserve every exact evidence body");
+        if (stage.batch !== 1) {
+          assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked", "searchEvidence", "retrieveEvidence"],
+            "Paid navigation in an earlier frontier cannot disable a new frontier");
+          assert.equal(turn.searchCompleted, false);
+          assert.equal(turn.exactLoadCompleted, false);
+          screens++; return empty();
+        }
         first++;
-        if (first === 1) return { searchEvidence: { format: 1, query: "audit", limit: 8 } };
+        if (first === 1) {
+          assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked", "searchEvidence", "retrieveEvidence"]);
+          return { searchEvidence: { format: 1, query: "audit", limit: 8 } };
+        }
         if (first === 2) {
+          assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked", "retrieveEvidence"]);
+          assert.equal(turn.searchCompleted, true);
+          assert.equal(turn.exactLoadCompleted, false);
           assert.ok((data.savedEvidenceSearch as { records: { id: string }[] }).records.some(r => r.id === "zz-comparison"));
           assert.ok(!context.manifest.includedIDs.includes("zz-comparison"), "Search labels must not become citation authority");
           return { retrieveEvidence: { format: 1, recordIDs: ["zz-comparison"], reason: "Compare the original audit rule" } };
         }
         screens++;
+        assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked"]);
+        assert.equal(turn.exactLoadCompleted, true);
+        assert.equal(turn.attemptsRemaining, 1);
+        assert.match(prompt, /FINAL ANALYSIS ONLY/);
         assert.ok(context.manifest.includedIDs.includes("zz-comparison"));
         assert.ok(context.manifest.includedIDs.includes("zz-audit-question"));
         assert.ok(context.manifest.includedIDs.includes("zz-audit-answer"));
@@ -162,6 +796,74 @@ for (const count of [1, 3]) test(`candidate pool loads exact comparisons then sh
   } finally { f.cleanup(); }
 });
 
+test("33-original redundant admission survives 113 upgrade and portable continuation without repeating its load", async () => {
+  const f = fixture(false, 0, 30, true, true, 30), clone = new ProjectStore(":memory:");
+  let store = f.store;
+  try {
+    const pause = await new DiscoveryService(store, { async analyze() {
+      return { retrieveEvidence: { format: 1, recordIDs: ["zz-comparison", "zz-comparison"], reason: "Compare the complete audit decision and supporting originals" } };
+    } }, { stagedLimits: { requests: 1, durationMs: 900000 } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(pause.status, "interrupted", pause.diagnostic);
+    assert.equal(pause.retrievalWork!.attempts, 1);
+    assert.equal(pause.retrievalWork!.epicStages!.candidateAccess![0]!.loadPolicy, "idempotent-scoped-v5");
+    assert.deepEqual(pause.retrievalWork!.epicStages!.candidateAccess![0]!.request,
+      { retrieveEvidence: { format: 1, recordIDs: ["zz-comparison", "zz-comparison"], reason: "Compare the complete audit decision and supporting originals" } });
+    assert.equal(pause.retrievalWork!.epicStages!.receipts.length, 0);
+    store.close();
+    let db = new Database(f.path);
+    const original = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(pause.id) as { payload: string }).payload;
+    const future = JSON.parse(original);
+    future.retrievalWork.epicStages.candidateAccess[0].loadPolicy = "unsupported-future-admission";
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), pause.id);
+    db.exec("DELETE FROM migration_history WHERE version>=114; PRAGMA user_version=113"); db.close();
+    assert.throws(() => new ProjectStore(f.path));
+    db = new Database(f.path);
+    assert.equal(db.pragma("user_version", { simple: true }), 113);
+    assert.equal((db.prepare("SELECT payload FROM jobs WHERE id=?").get(pause.id) as { payload: string }).payload, JSON.stringify(future));
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(original, pause.id); db.close();
+    for (let n = 0; n < 2; n++) {
+      store = new ProjectStore(f.path);
+      assert.deepEqual(store.getJob(pause.id), pause);
+      store.close();
+    }
+    store = new ProjectStore(f.path);
+    const wire = renderWorkspace(f.project, undefined, continuationState(f.project, store.jobs(f.project.id), [], r => store.get(f.project.id, r)));
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 80);
+    assert.deepEqual(decodePortable(wire, f.project.model).continuation.jobs.find(j => j.id === pause.id)!.retrievalWork, pause.retrievalWork);
+    for (const formatVersion of [74, 75, 76, 78, 79])
+      assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion }) }, f.project.model), /format 80/);
+    const folder = join(f.directory, "budget-load-clone"); mkdirSync(folder);
+    store.connectWorkspace(f.project.id, f.project.revision, folder); clone.openWorkspace(folder, f.project.model);
+    let proposals = 0, checks = 0;
+    const done = await new DiscoveryService(clone, { async analyze(_p, { context }) {
+      const data = expandedEvidence(context.data), stage = data.stagedGuardrailReview as { phase: string; batch: number };
+      if (stage.phase === "validate") { checks++; return { guardrailVerdict: { keepQuestions: [0], keepRequirements: [] } }; }
+      if (stage.batch !== 1) return empty();
+      proposals++;
+      assert.equal(context.epicCandidatePool!.attempts, 1);
+      const turn = poolProtocol(discoveryPrompt(f.project, context));
+      assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked"],
+        "A paid direct load must require final analysis even with two attempts left, including after clone/reopen");
+      assert.equal(turn.exactLoadCompleted, true);
+      assert.equal(turn.attemptsRemaining, 2);
+      for (const id of ["zz-comparison", "zz-audit-question", "zz-audit-answer",
+        ...Array.from({ length: 30 }, (_, i) => `zz-comparison-note-${i}`)])
+        assert.ok(context.manifest.includedIDs.includes(id), `Full support must remain detailed: ${id}`);
+      return poolDraft(1);
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(proposals, 1, "Resume final analysis, never repeat the completed paid load");
+    assert.equal(done.retrievalWork!.epicStages!.receipts[0]!.attempts, 2);
+    assert.equal(checks, done.retrievalWork!.epicStages!.verification!.groups.length);
+    assert.deepEqual(validateEpicStages(f.project, done.context!.epicReview!, done.retrievalWork!.epicStages!), done.result);
+    const downgraded = structuredClone(done.retrievalWork!.epicStages!);
+    delete downgraded.candidateAccess![0]!.loadPolicy;
+    assert.throws(() => validateEpicStages(f.project, done.context!.epicReview!, downgraded), /distinct/,
+      "Unmarked historical entries must not silently gain the new admission policy");
+    assert.deepEqual(store.getJob(pause.id), pause);
+  } finally { try { store.close(); } catch {} clone.close(); rmSync(f.directory, { recursive: true, force: true }); }
+});
+
 test("candidate pool search survives upgrade failure/reopen/portable continuation without replaying a paid request", async () => {
   const f = fixture(false, 0, 30, true, true), clone = new ProjectStore(":memory:");
   let store = f.store;
@@ -178,7 +880,7 @@ test("candidate pool search survives upgrade failure/reopen/portable continuatio
     const original = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(pause.id) as { payload: string }).payload;
     const future = JSON.parse(original); future.retrievalWork.epicStages.candidateAccess[0].request = { futureSearch: {} };
     db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), pause.id);
-    db.exec("DELETE FROM migration_history WHERE version=107; PRAGMA user_version=106"); db.close();
+    db.exec("DELETE FROM migration_history WHERE version>=107; PRAGMA user_version=106"); db.close();
     assert.throws(() => new ProjectStore(f.path));
     db = new Database(f.path); assert.equal(db.pragma("user_version", { simple: true }), 106);
     assert.equal((db.prepare("SELECT payload FROM jobs WHERE id=?").get(pause.id) as { payload: string }).payload, JSON.stringify(future));
@@ -188,9 +890,9 @@ test("candidate pool search survives upgrade failure/reopen/portable continuatio
     }
     store = new ProjectStore(f.path);
     const wire = renderWorkspace(f.project, undefined, continuationState(f.project, store.jobs(f.project.id), [], r => store.get(f.project.id, r)));
-    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 73);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 75);
     assert.deepEqual(decodePortable(wire, f.project.model).continuation.jobs.find(j => j.id === pause.id)!.retrievalWork, pause.retrievalWork);
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 72 }) }, f.project.model), /format 73/);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 74 }) }, f.project.model), /format 75/);
     const folder = join(f.directory, "pool-clone"); mkdirSync(folder); store.connectWorkspace(f.project.id, f.project.revision, folder);
     clone.openWorkspace(folder, f.project.model);
     let first = 0, calls = 0;
@@ -213,14 +915,13 @@ test("candidate pool search survives upgrade failure/reopen/portable continuatio
   } finally { try { store.close(); } catch {} clone.close(); rmSync(f.directory, { recursive: true, force: true }); }
 });
 
-for (const bad of ["unknown", "duplicate", "over-budget"] as const) test(`candidate pool refuses ${bad} comparison loads without widening evidence or retry allowance`, async () => {
-  const f = fixture(bad === "over-budget", 0, 30, true, true);
+for (const bad of ["unknown"] as const) test(`candidate pool refuses ${bad} comparison loads without widening evidence or retry allowance`, async () => {
+  const f = fixture(false, 0, 30, true, true);
   try {
     let calls = 0;
     const done = await new DiscoveryService(f.store, { async analyze() {
       calls++;
-      return { retrieveEvidence: { format: 1, recordIDs: bad === "unknown" ? ["not-in-this-task"]
-        : bad === "duplicate" ? ["zz-comparison", "zz-comparison"] : Array.from({ length: 8 }, (_, i) => `m-note-0${i}`),
+      return { retrieveEvidence: { format: 1, recordIDs: ["not-in-this-task"],
       reason: "Request a comparison" } };
     } }).analyze(f.project.id, f.project.revision, poolOptions);
     assert.equal(done.status, "failed", done.diagnostic);
@@ -229,7 +930,138 @@ for (const bad of ["unknown", "duplicate", "over-budget"] as const) test(`candid
     assert.equal(done.retrievalWork!.epicStages!.candidateAccess, undefined);
     assert.equal(done.retrievalWork!.epicStages!.receipts.length, 0);
     assert.equal(f.store.get(f.project.id).questions.length, 2);
-    if (bad === "over-budget") assert.match(done.diagnostic!, /exceeds|budget/);
+  } finally { f.cleanup(); }
+});
+
+for (const [label, recordIDs] of [
+  ["already-detailed", ["target"]],
+  ["duplicate", ["zz-comparison", "zz-comparison"]],
+  ["eight-repeated", Array<string>(8).fill("zz-comparison")],
+] as const)
+test(`redundant ${label} reads reach final analysis with one charged load and full verification`, async () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    assert.equal(candidateLoadSchema.safeParse({ retrieveEvidence: { format: 1, recordIDs: Array<string>(9).fill("target"),
+      reason: "Do not normalize before enforcing the raw request bound" } }).success, false);
+    let proposalCalls = 0, checks = 0;
+    const checked = new Set<string>();
+    const done = await new DiscoveryService(f.store, { async analyze(_p, { context }) {
+      const data = expandedEvidence(context.data), stage = data.stagedGuardrailReview as { phase: string; batch: number };
+      if (stage.phase === "validate") {
+        checks++; context.manifest.includedIDs.forEach(id => checked.add(id));
+        return { guardrailVerdict: { keepQuestions: [0], keepRequirements: [] } };
+      }
+      if (stage.batch !== 1) return empty();
+      proposalCalls++;
+      if (proposalCalls === 1) return { retrieveEvidence: { format: 1, recordIDs: [...recordIDs], reason: "Read the same exact comparison and its support" } };
+      assert.equal(proposalCalls, 2);
+      const admission = data.candidateLoadAdmission as { redundantRequest: { duplicateIDs: string[]; alreadyDetailedRecordIDs: string[] } };
+      assert.deepEqual(admission.redundantRequest.duplicateIDs, recordIDs.length > 1 ? ["zz-comparison"] : []);
+      assert.deepEqual(admission.redundantRequest.alreadyDetailedRecordIDs, label === "already-detailed" ? ["target"] : []);
+      assert.equal(new Set(loadAdmission(data).loadedIDs).size, loadAdmission(data).loadedIDs.length);
+      assert.equal(context.epicCandidatePool!.attempts, 1);
+      assert.deepEqual(poolProtocol(discoveryPrompt(f.project, context)).allowedResponses, ["analysis", "reviewBlocked"]);
+      const response = poolDraft(1); response.questions[0]!.evidenceIDs = ["target"];
+      return response;
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(proposalCalls, 2);
+    assert.equal(done.result!.questions.length, 1);
+    const work = done.retrievalWork!.epicStages!;
+    assert.equal(work.candidateAccess!.length, 1);
+    assert.equal(work.receipts[0]!.attempts, 2);
+    assert.deepEqual(work.candidateAccess![0]!.request, { retrieveEvidence: { format: 1, recordIDs: [...recordIDs],
+      reason: "Read the same exact comparison and its support" } }, "Keep the exact paid request, including repetitions");
+    assert.equal(checks, work.verification!.groups.length);
+    assert.deepEqual(checked, new Set([...done.context!.includedIDs, ...done.context!.omittedIDs]));
+    assert.deepEqual(validateEpicStages(f.project, done.context!.epicReview!, work), done.result);
+    const old = structuredClone(work); old.candidateAccess![0]!.loadPolicy = "scoped-admission-v4";
+    assert.throws(() => validateEpicStages(f.project, done.context!.epicReview!, old), /distinct/,
+      "Old policy replay must not silently acquire idempotent semantics");
+  } finally { f.cleanup(); }
+});
+
+test("reaffirming a detailed requirement can load its previously unread supporting question and answer", () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    const base = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!.batches![0]!;
+    assert.ok(!base.manifest.includedIDs.includes("zz-audit-answer"));
+    assert.ok(!base.manifest.includedIDs.includes("zz-audit-question"));
+    const partial = structuredClone(base), data = expandedEvidence(partial.data);
+    (data.requirements as Project["requirements"]).push(f.project.requirements.find(r => r.id === "zz-comparison")!);
+    partial.data = data;
+    partial.manifest.includedIDs.push("zz-comparison");
+    partial.manifest.omittedIDs = partial.manifest.omittedIDs.filter(id => id !== "zz-comparison");
+    partial.manifest.characters = JSON.stringify(data).length;
+    const work: EpicStages = { format: 1, planKey: epicBatchKey([partial]), batches: 1, phase: "discover", nextBatch: 0,
+      contextPolicy: "staged-dense-records-v5", discoveryPolicy: "candidate-pool-v3", candidates: emptyEpicDraft(), receipts: [] };
+    recordCandidateAccess(f.project, work, partial, partial, 1, { retrieveEvidence: { format: 1,
+      recordIDs: ["zz-comparison"], reason: "The body is detailed but its original supporting decision is not" } });
+    const after = linkedEvidenceStageBase(f.project, work, partial, 0, work.candidates);
+    for (const id of ["zz-comparison", "zz-audit-answer", "zz-audit-question"]) assert.ok(after.manifest.includedIDs.includes(id));
+    assert.deepEqual((expandedEvidence(after.data).candidateLoadAdmission as { redundantRequest: { alreadyDetailedRecordIDs: string[] } })
+      .redundantRequest.alreadyDetailedRecordIDs, ["zz-comparison"]);
+    assert.deepEqual(loadAdmission(expandedEvidence(after.data)).loadedIDs, ["zz-comparison"]);
+    assert.ok(reservedStageCharacters(after) <= 96000);
+  } finally { f.cleanup(); }
+});
+
+test("oversized comparison load reaches one final analysis without a packing failure or new allowance", async () => {
+  const f = fixture(true, 0, 30, true, true);
+  try {
+    let calls = 0;
+    const requested = Array.from({ length: 8 }, (_, i) => `m-note-0${i}`);
+    const done = await new DiscoveryService(f.store, { async analyze(_p, { context }) {
+      calls++;
+      if (calls === 1) return { retrieveEvidence: { format: 1, recordIDs: requested, reason: "Compare complete original units" } };
+      assert.equal(calls, 2);
+      const admission = loadAdmission(expandedEvidence(context.data));
+      assert.deepEqual(admission.requestedIDs, requested);
+      assert.ok(admission.unreadIDs.length > 0);
+      assert.ok(reservedStageCharacters(context) <= 96000);
+      assert.deepEqual(poolProtocol(discoveryPrompt(f.project, context)).allowedResponses, ["analysis", "reviewBlocked"]);
+      return { reviewBlocked: { reason: `Specific comparison ${admission.unreadIDs[0]} remains indispensable and unread.` } };
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(calls, 2);
+    assert.equal(done.retrievalWork!.attempts, 2);
+    assert.equal(done.retrievalWork!.epicStages!.candidateAccess!.length, 1);
+    assert.equal(done.retrievalWork!.epicStages!.candidateAccess![0]!.loadPolicy, "idempotent-scoped-v5");
+    assert.equal(done.retrievalWork!.epicStages!.receipts.length, 0);
+    assert.equal(f.store.get(f.project.id).questions.length, 2);
+  } finally { f.cleanup(); }
+});
+
+test("a question after partial load admission still requires every mandatory evidence check", async () => {
+  const f = fixture(true, 0, 30, true, true);
+  try {
+    let navigation = 0, final = 0, checks = 0;
+    const checked = new Set<string>();
+    const done = await new DiscoveryService(f.store, { async analyze(_p, { context }) {
+      const data = expandedEvidence(context.data), stage = data.stagedGuardrailReview as { phase: string; batch: number };
+      if (stage.phase === "validate") {
+        checks++; context.manifest.includedIDs.forEach(id => checked.add(id));
+        return { guardrailVerdict: { keepQuestions: [0], keepRequirements: [] } };
+      }
+      if (stage.batch !== 1) return empty();
+      if (!navigation++) return { retrieveEvidence: { format: 1,
+        recordIDs: Array.from({ length: 8 }, (_, i) => `m-note-0${i}`), reason: "Compare original constraints" } };
+      final++;
+      const admission = loadAdmission(data);
+      assert.ok(admission.loadedIDs.length && admission.unreadIDs.length);
+      const draft = poolDraft(1); draft.questions[0]!.evidenceIDs = ["target", admission.loadedIDs[0]!];
+      return draft;
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(final, 1);
+    const work = done.retrievalWork!.epicStages!;
+    assert.equal(work.candidateAccess!.length, 1);
+    assert.equal(work.receipts[0]!.attempts, 2);
+    assert.equal(done.result!.questions.length, 1);
+    assert.equal(checks, work.verification!.groups.length);
+    const union = new Set([...done.context!.includedIDs, ...done.context!.omittedIDs]);
+    assert.deepEqual(checked, union);
+    assert.deepEqual(validateEpicStages(f.project, done.context!.epicReview!, work), done.result);
   } finally { f.cleanup(); }
 });
 
@@ -252,7 +1084,8 @@ test("an explicit old candidate-blocker continuation loads exact named compariso
       { targetFirst: true, firstPending: true, resolved: new Map([[key, oldCache]]) });
     assert.equal(planned.task!.recoverLinkedEvidence, true);
     assert.equal(planned.task!.prior!.id, old.id);
-    assert.equal(reusablePlanningCheckpoint({ ...oldCache, comparisonRecovery: 1 }), true, "Newly examined blockers can still cache local work");
+    assert.equal(reusablePlanningCheckpoint({ ...oldCache, comparisonRecovery: 1 }), false, "Older CPU receipts must not hide connected-window continuation");
+    assert.equal(reusablePlanningCheckpoint({ ...oldCache, comparisonRecovery: 2 }), true, "Newly examined blockers can still cache local work");
     const contexts = planEpicReview(f.project, [], "orders", [], undefined, { targetFirst: true }).task!.batches!;
     assert.equal(planLinkedEvidenceRecovery(f.project, old.context!.epicReview!, old.retrievalWork!.epicStages!, 3,
       old.epicReviewReport!.blockers[0]!.reason, contexts), undefined, "No recovery of an exhausted stage");
@@ -285,14 +1118,16 @@ test("an explicit old candidate-blocker continuation loads exact named compariso
   } finally { f.cleanup(); }
 });
 
-for (const stop of ["cancelled", "stale"] as const) test(`candidate comparison ${stop} retains paid navigation without publishing drafts`, async () => {
+for (const navigation of ["search", "redundant-load"] as const)
+for (const stop of ["cancelled", "stale"] as const) test(`candidate comparison ${stop} ${navigation} retains paid navigation without publishing drafts`, async () => {
   const f = fixture(false, 0, 30, true, true), controller = new AbortController();
   try {
     let calls = 0;
     const done = await new DiscoveryService(f.store, { async analyze() {
       calls++;
       if (stop === "stale") f.store.note(f.project.id, f.project.revision, "A newer human decision", "project");
-      return { searchEvidence: { format: 1, query: "audit", limit: 8 } };
+      return navigation === "search" ? { searchEvidence: { format: 1, query: "audit", limit: 8 } }
+        : { retrieveEvidence: { format: 1, recordIDs: ["target", "target"], reason: "Reaffirm the target and exact support" } };
     } }).analyze(f.project.id, f.project.revision, { ...poolOptions, signal: controller.signal,
       onProgress(message) { if (stop === "cancelled" && message.includes("Saved candidate comparison")) controller.abort(); } });
     assert.equal(done.status, stop, done.diagnostic);
@@ -305,12 +1140,68 @@ for (const stop of ["cancelled", "stale"] as const) test(`candidate comparison $
   } finally { f.cleanup(); }
 });
 
+for (const history of ["repeat-load", "no-navigation"] as const)
+test(`explicit continuation advertises only final analysis after ${history} used two paid attempts`, async () => {
+  const f = fixture(false, 0, 30, true, true);
+  try {
+    let calls = 0;
+    const failed = await new DiscoveryService(f.store, { async analyze(p, { context }) {
+      calls++;
+      const turn = poolProtocol(discoveryPrompt(p, context));
+      if (history === "repeat-load" && calls === 1)
+        return { retrieveEvidence: { format: 1, recordIDs: ["zz-comparison"], reason: "Read the original comparison" } };
+      if (history === "repeat-load") assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked"]);
+      return { retrieveEvidence: { format: 1, recordIDs: history === "repeat-load"
+        ? ["m-note-29"] : ["not-in-this-task"], reason: "Deliberately invalid fixture request" } };
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(failed.status, "failed", failed.diagnostic);
+    assert.equal(calls, history === "repeat-load" ? 2 : 1, "No hidden correction request is made");
+    let prior = failed;
+    if (history === "no-navigation") {
+      prior = await new DiscoveryService(f.store, { async analyze(p, { context }) {
+        calls++;
+        const turn = poolProtocol(discoveryPrompt(p, context));
+        assert.equal(turn.attemptsSpent, 1);
+        assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked", "retrieveEvidence"]);
+        return { retrieveEvidence: { format: 1, recordIDs: ["not-in-this-task"], reason: "Invalid again without a saved load" } };
+      } }).analyze(f.project.id, f.project.revision, poolOptions);
+      assert.equal(prior.status, "failed", prior.diagnostic);
+    }
+    assert.equal(prior.retrievalWork!.attempts, 2);
+    const saved = structuredClone(prior);
+    // Reopen before the explicit continuation; transient flags are not persisted.
+    f.store.close(); f.store = new ProjectStore(f.path);
+    let resumed = 0;
+    const done = await new DiscoveryService(f.store, { async analyze(p, { context }) {
+      const stage = expandedEvidence(context.data).stagedGuardrailReview as { phase: string; batch: number };
+      if (stage.phase === "validate") return { guardrailVerdict: { keepQuestions: [0], keepRequirements: [] } };
+      const turn = poolProtocol(discoveryPrompt(p, context));
+      if (stage.batch !== 1) return empty();
+      resumed++;
+      assert.equal(turn.attemptsSpent, 2);
+      assert.equal(turn.attemptsRemaining, 1);
+      assert.equal(turn.exactLoadCompleted, history === "repeat-load");
+      assert.deepEqual(turn.allowedResponses, ["analysis", "reviewBlocked"],
+        "The final attempt cannot load even when no earlier load was accepted");
+      return { ...poolDraft(1), questions: poolDraft(1).questions.map(q => ({ ...q, evidenceIDs: history === "repeat-load" ? q.evidenceIDs : ["target"] })) };
+    } }).analyze(f.project.id, f.project.revision, poolOptions);
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(resumed, 1);
+    assert.equal(done.retrievalWork!.epicStages!.receipts[0]!.attempts, 3, "Original spent attempts remain charged");
+    assert.deepEqual(f.store.getJob(prior.id), saved);
+    assert.deepEqual(validateEpicStages(f.project, done.context!.epicReview!, done.retrievalWork!.epicStages!), done.result);
+  } finally { f.store.close(); rmSync(f.directory, { recursive: true, force: true }); }
+});
+
 test("candidate navigation cannot spend a third load/search or refund attempts on another explicit run", async () => {
   const f = fixture(false, 0, 30, true, true);
   try {
     let calls = 0;
-    const done = await new DiscoveryService(f.store, { async analyze() {
+    const done = await new DiscoveryService(f.store, { async analyze(p, { context }) {
       calls++;
+      const turn = poolProtocol(discoveryPrompt(p, context));
+      assert.deepEqual(turn.allowedResponses, calls === 1 ? ["analysis", "reviewBlocked", "searchEvidence", "retrieveEvidence"]
+        : calls === 2 ? ["analysis", "reviewBlocked", "retrieveEvidence"] : ["analysis", "reviewBlocked"]);
       return calls === 1 ? { searchEvidence: { format: 1, query: "audit", limit: 8 } }
         : { retrieveEvidence: { format: 1, recordIDs: ["zz-comparison"], reason: "Read the original audit decision" } };
     } }).analyze(f.project.id, f.project.revision, poolOptions);
@@ -332,8 +1223,11 @@ test(`candidate navigation rejects ${invalid} without resetting the charged requ
   const f = fixture(false, 0, 30, true, true);
   try {
     let calls = 0;
-    const done = await new DiscoveryService(f.store, { async analyze() {
+    const done = await new DiscoveryService(f.store, { async analyze(p, { context }) {
       calls++;
+      const turn = poolProtocol(discoveryPrompt(p, context));
+      if (calls === 2) assert.deepEqual(turn.allowedResponses,
+        invalid === "after-rejected-citation" ? ["analysis", "reviewBlocked"] : ["analysis", "reviewBlocked", "retrieveEvidence"]);
       if (invalid === "after-rejected-citation" && calls === 1) return poolDraft(1);
       return { searchEvidence: { format: 1, query: "audit", limit: 8,
         ...(invalid === "cursor" ? { cursor: "not-an-authorized-page" } : {}) } };
@@ -529,7 +1423,7 @@ test("105 to 106 rolls back and retries without rewriting paid v1 screens or sta
       store.close();
     }
     db = new Database(f.path); assert.deepEqual(payloads(), before);
-    db.pragma("user_version=108"); db.close();
+    db.pragma(`user_version=${databaseSchemaVersion + 1}`); db.close();
     assert.throws(() => new ProjectStore(f.path), /Unsupported project database version/);
     db = new Database(f.path); assert.deepEqual(payloads(), before); db.close();
   } finally { try { store.close(); } catch {} rmSync(f.directory, { recursive: true, force: true }); }

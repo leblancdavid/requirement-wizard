@@ -52,12 +52,20 @@ export const epicStagesSchema = z.object({
     draftKey: z.string().regex(/^[a-f0-9]{64}$/), response: analysisSchema,
   }).strict()).min(1).max(8).optional(),
   linkedEvidence: z.array(z.object({ format: z.literal(1), fromReceipt: z.number().int().min(0).max(31),
-    kind: z.enum(["pending-questions-v1", "requirement-decisions-v2", "candidate-comparisons-v3"]).optional(),
+    kind: z.enum(["pending-questions-v1", "requirement-decisions-v2", "candidate-comparisons-v3", "connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"]).optional(),
     requestedIDs: z.array(z.string().min(1).max(200)).min(1).max(8).optional(),
-    addedIDs: z.array(z.string().min(1).max(200)).min(1).max(32).refine(ids => new Set(ids).size === ids.length, "Duplicate supporting records"),
+    comparisonIDs: z.array(z.string().min(1).max(200)).min(1).max(8).optional(),
+    sourceJobID: z.string().min(1).max(200).optional(),
+    failedContextKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    addedIDs: z.array(z.string().min(1).max(200)).min(1).max(128).refine(ids => new Set(ids).size === ids.length, "Duplicate supporting records"),
     prefixKey: z.string().regex(/^[a-f0-9]{64}$/), draftKey: z.string().regex(/^[a-f0-9]{64}$/),
     beforeEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/), afterEvidenceKey: z.string().regex(/^[a-f0-9]{64}$/),
-  }).strict()).min(1).max(16).optional(),
+  }).strict().refine(s => ["connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "") || s.addedIDs.length <= 32,
+    "Historical support windows retain their original record bound.")
+    .refine(s => ["failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "") === !!s.comparisonIDs
+      && ["failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "") === !!s.sourceJobID
+      && ["failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "") === !!s.failedContextKey,
+    "Failed-load recovery requires its distinct local comparison provenance.")).min(1).max(16).optional(),
   receipts: z.array(z.object({ phase: z.enum(["discover", "validate"]), batch: z.number().int().min(0).max(15),
     evidenceKey: z.string().regex(/^[a-f0-9]{64}$/), attempts: z.number().int().min(0).max(3),
     reusedFrom: epicReusedCheckSchema.optional(),
@@ -81,18 +89,22 @@ export const epicStagesSchema = z.object({
       || index > 0 && (entry.fromReceipt < all[index - 1]!.fromReceipt
         || entry.fromReceipt === all[index - 1]!.fromReceipt && entry.attempt <= all[index - 1]!.attempt))))
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid candidate comparison navigation or spent-attempt sequence." });
+  if (JSON.stringify(work.linkedEvidence?.filter(s => ["connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "")) ?? []).length > 32768)
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Connected comparison recovery exceeds its bounded ledger." });
   const checks = work.verification?.groups.length ?? work.batches, total = reads + checks;
   const activeBatches = work.phase === "discover" ? reads : checks;
   const done = empty ? completed : work.phase === "discover" ? work.nextBatch : work.phase === "validate" ? reads + work.nextBatch : total;
   if (work.nextBatch >= activeBatches && work.phase !== "complete" || work.phase === "complete" && work.nextBatch !== checks
-    || work.linkedEvidence?.some(s => (s.kind === "requirement-decisions-v2" || s.kind === "candidate-comparisons-v3") && !work.discoveryPolicy
-      || (s.kind === "candidate-comparisons-v3") !== !!s.requestedIDs
-      || s.kind === "candidate-comparisons-v3" && s.fromReceipt >= reads)
-    || work.discoveryPolicy && (work.contextPolicy !== "staged-dense-records-v5" || !!work.collectionBaseline || work.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3"].includes(s.kind ?? ""))
+     || work.linkedEvidence?.some(s => ["requirement-decisions-v2", "candidate-comparisons-v3", "connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "") && !work.discoveryPolicy
+      || ["candidate-comparisons-v3", "connected-window-v4"].includes(s.kind ?? "") !== !!s.requestedIDs
+       || ["candidate-comparisons-v3", "connected-window-v4"].includes(s.kind ?? "") && s.fromReceipt >= reads
+       || ["failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "") && s.fromReceipt >= reads
+       || ["connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "") && work.discoveryPolicy !== "candidate-pool-v3")
+     || work.discoveryPolicy && (work.contextPolicy !== "staged-dense-records-v5" || !!work.collectionBaseline || work.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3", "connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? ""))
       || work.phase !== "discover" && !empty && !work.verification)
     || (work.verification?.policy === "candidate-first-verification-v3") !== (!!work.discoveryPolicy && !!work.verification)
     || work.verification && (work.phase === "discover" || work.contextPolicy !== "staged-dense-records-v5" || (work.discoveryPolicy ? checks > work.batches : checks >= work.batches)
-      || work.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3"].includes(s.kind ?? "")) || JSON.stringify(work.verification.draft).length > 8000)
+       || work.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3", "connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? "")) || JSON.stringify(work.verification.draft).length > 8000)
     || reused >= work.batches || reused > 0 && work.contextPolicy !== "staged-dense-records-v5"
     || empty && (work.completionPolicy !== "empty-proposals-v1" || work.phase !== "complete" || completed < reads
       || completed >= total || work.candidates.questions.length > 0 || work.candidates.requirements.length > 0)

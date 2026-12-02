@@ -1,5 +1,63 @@
 # Browser workspace, epics, and estimated completeness
 
+New comparison loads tolerate repeated and already-detailed record IDs within
+the same charged attempt. This avoids a fatal redundant-read error and can expose
+supporting originals that were not previously detailed. It never grants another
+load, resets attempts or bypasses verification; saved successful questions remain
+intact. See
+[latest success and remaining failure diagnosis](discovery-performance.md#redundant-comparison-loads-2026-12-02).
+
+Scoped comparison loads distinguish excluded workspace observations from
+mandatory human evidence. A requirement can be compared with all its exact
+in-scope support while out-of-scope workspace bodies remain explicitly unread
+and uncitable. Missing human/unknown support still excludes that requested unit;
+neither case grants extra attempts or skips survivor verification. See
+[the latest guard-failure diagnosis](discovery-performance.md#scoped-comparison-admission-2026-12-02).
+
+New comparison loads report which complete requested units fit and which remain
+unread. An oversized combination no longer fails the job solely on packing; the
+final analysis must use loaded evidence or identify a specific indispensable
+unread comparison. This is not guaranteed question yield or permission for another
+load. Old saved attempts are retained. See
+[latest diagnostic reproduction and remaining limits](discovery-performance.md#bounded-load-admission-2026-12-02).
+
+Explicit continuation also handles a compatible already-failed two-attempt load:
+it derives a bounded local comparison inventory from the saved oversized context
+without inventing the missing model response or resetting attempts. Only final
+analysis follows; unread comparisons remain uncitable and full verification is
+still required. See
+[failed-load recovery](discovery-performance.md#failed-load-continuation-recovery-2026-12-02).
+
+Candidate-local missing comparisons no longer instruct the model to stop all
+independent screening. Unsupported candidates remain excluded; empty analysis is
+valid and never proves scope completeness. The latest isolated live recovery
+completed all three proposal screens without a packing error/evidence blocker,
+but produced zero questions; useful-question yield remains unqualified.
+
+## Connected discovery comparison evidence (2026-12-01)
+
+Discovery comparison loads now retain fitting connected current rules and their
+complete human support, rather than replacing the entire frontier with a minimal
+requested subset. Lexical/provenance relationships only order retrieval; the model
+must still compare the exact records, and every surviving question requires the
+full mandatory verification schedule. Questions are never invented to fill the
+collection target.
+
+Prompts also receive complete saved question-status counts. An omitted historical
+answered question is not treated as a possibly pending/deferred/delegated decision.
+Missing bodies can still block a specific indispensable settled-rule comparison.
+The captured live continuation now finishes as an empty bounded screen rather
+than failing; it did not generate questions or establish whole-project completeness.
+
+An explicit continuation of a compatible unfinished older load can locally add
+this comparison window without repeating its paid load or clearing spent attempts.
+Exhausted stages stay exhausted. Saved answers, completed work and original
+policies remain intact; do not reset project data or re-answer a settled choice
+merely to work around an omitted comparison.
+
+See [qualification and bounds](discovery-performance.md#connected-comparison-windows-2026-12-01)
+and [SQLite/portable compatibility](migrations.md#connected-comparison-windows-2026-12-01).
+
 ## Guided saved-response decisions (2026-11-30)
 
 Design and Specification now lead with **One decision to finish this review**,

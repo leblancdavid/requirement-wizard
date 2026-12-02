@@ -2,6 +2,34 @@
 
 ## Efficiency design checklist
 
+Idempotent comparison loads retain at most eight raw requested IDs, deduplicate
+only local unit work, and derive bounded duplicate/already-detailed metadata from
+the authenticated current context. Exact original requests remain authoritative
+history; no extra request, render loop or startup work is added. See
+[redundant-read qualification](discovery-performance.md#redundant-comparison-loads-2026-12-02).
+
+Failed-load continuation checks at most eight candidate identities before lexical
+ranking, uses at most eight target statements/2,048 characters per statement, and
+performs one exact oversized-inventory proof before bounded window selection.
+Only bounded support identities/hashes are persisted, not another full context
+or history archive. See
+[failed-load recovery qualification](discovery-performance.md#failed-load-continuation-recovery-2026-12-02).
+
+New bounded load admission adds at most eight whole requested-unit trials plus
+pinned/final renders, before the existing bounded connected selector. It stores
+only the original request/policy and reconstructs a bounded loaded/unread inventory;
+it never adds attempts or treats omitted originals as reviewed. See
+[measured oversized-load reproduction](discovery-performance.md#bounded-load-admission-2026-12-02).
+
+Candidate comparison selection preserves required exact evidence, then tries at
+most 16 rendered optional-unit packets from 64 retrieval candidates. Label work
+is capped at 5,000 records/1,000,000 characters; current-project maps and expanded
+metadata live only for that invocation. No history cache or startup scan is added.
+Fitting optional evidence can enlarge prompts; do not claim token/latency savings.
+Versioned new windows and explicit unfinished-load supplements preserve old paid
+replay and attempts. See
+[comparison selection qualification](discovery-performance.md#connected-comparison-windows-2026-12-01).
+
 Record-table comparison cancels ordinary JSON field values common to both
 layouts and measures only exact key/framing/null/omission-mask overhead. It
 materializes table cells/masks only for a strict winner; final context/section

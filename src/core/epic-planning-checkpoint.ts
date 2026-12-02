@@ -10,7 +10,7 @@ import type { ContextPack } from "./context.js";
  */
 export const epicPlanningCheckpointSchema = z.object({ format: z.literal(1),
   planningPolicy: z.enum(["staged-headroom-v2", "staged-current-spec-v3", "staged-records-v4", "staged-dense-records-v5"]).optional(),
-  comparisonRecovery: z.literal(1).optional(),
+  comparisonRecovery: z.union([z.literal(1), z.literal(2)]).optional(),
   tasks: z.array(z.object({ review: epicReviewSchema, state: z.enum(["reviewed", "waiting", "blocked"]),
     reason: z.string().optional(), contextCharacters: z.number().int().nonnegative().optional(),
     blocker: z.object({ kind: z.enum(["context-limit", "staged-target", "staged-seed", "stage-limit", "saved-blocker", "attempt-limit"]),
@@ -24,9 +24,7 @@ export type EpicPlanningBlocker = NonNullable<EpicPlanningCheckpoint["tasks"][nu
  * Old unknown blockers are replanned conservatively; saved model history is
  * reconstructed before the new policy can be selected. */
 export function reusablePlanningCheckpoint(value: EpicPlanningCheckpoint) {
-  if (!value.comparisonRecovery && value.tasks.some(task => task.state === "blocked" && task.blocker?.kind === "saved-blocker"
-    && /\b(original|linked|supporting|source|question|answer|decision|requirement)s?\b/i.test(task.reason ?? "")
-    && /\b(not displayed|not shown|missing|unavailable|needed|provide|not included)\b/i.test(task.reason ?? ""))) return false;
+  if (value.comparisonRecovery !== 2 && value.tasks.some(task => task.state === "blocked" && task.blocker?.kind === "saved-blocker")) return false;
   return value.planningPolicy === "staged-dense-records-v5" || !value.tasks.some((task) => task.state === "blocked"
     && task.blocker?.kind !== "saved-blocker" && task.blocker?.kind !== "attempt-limit");
 }

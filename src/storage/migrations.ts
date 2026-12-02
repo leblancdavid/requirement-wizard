@@ -556,6 +556,27 @@ const migrations = [{ version: 2, name: "execution-schema-and-assessment-identit
 } }, { version: 107, name: "candidate-pool-exact-comparison-access", apply() {
   // Fresh policy only. Never relabel saved work, backfill navigation or reset
   // attempts. Original layouts and complete verification unions are unchanged.
+} }, { version: 108, name: "budget-bounded-exact-candidate-loads", apply() {
+  // Fence newly marked load entries; old replay policies, paid prefixes and
+  // attempt counts are unchanged. No project/job payload rewrite or backfill.
+} }, { version: 109, name: "connected-candidate-comparison-windows", apply() {
+  // Reader fence for marked new windows and explicit unfinished-load support.
+  // Original paid contexts, policies, receipts and attempts are never rewritten.
+} }, { version: 110, name: "bounded-candidate-load-admission", apply() {
+  // Reader fence for new bounded-admission-v3 entries. Old exact loads retain
+  // their original all-or-nothing replay; no paid response or attempt is reset.
+} }, { version: 111, name: "explicit-failed-load-inventory-recovery", apply() {
+  // Reader fence only. Failed response wire data is never manufactured; local
+  // recovery retains its separate failed-manifest provenance and spent attempts.
+} }, { version: 112, name: "target-prioritized-failed-load-recovery", apply() {
+  // Preserve paid v5 canonical inventory replay; fresh v6 local recovery ranks
+  // exact target-source neighbors before lexical comparisons, without authority.
+} }, { version: 113, name: "frozen-scope-candidate-load-admission", apply() {
+  // New scoped-admission-v4 loads distinguish excluded workspace observations
+  // from required human support. Old paid load keys and attempts stay unchanged.
+} }, { version: 114, name: "idempotent-scoped-candidate-loads", apply() {
+  // New marked loads tolerate redundant IDs within the same charged attempt.
+  // Old paid policies, requests, evidence keys and completed results are retained.
 } }];
 
 /** Ordered, synchronous, transactional startup upgrades; never performs model calls

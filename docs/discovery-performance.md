@@ -1,5 +1,568 @@
 # Discovery and answer-processing performance
 
+## Redundant comparison loads (2026-12-02)
+
+The latest exports identify the expected installed build
+`959e7f0b8e9343ab4f879de93bfa5e3187267ff0632d99a53111c1be1f04de73`.
+They distinguish a successful nonempty result from another protocol guard failure:
+
+- Job `cad159ac-b6e6-403b-9910-37a77ccabec9` completed with one surviving question
+  after 16 mandatory verification batches. Read-only replay validated its full
+  saved staged result, and the question is present in the saved project. This
+  is user-supplied live evidence of one successful package, not a new agent model
+  call or qualification of consistent project-wide question quality.
+- Its earlier job `eb7f80e0-7c71-4eb8-a24c-83df6bdf32c8` failed with
+  **“Candidate comparison must load distinct, not-already-detailed originals.”**
+  It retains one completed proposal receipt/draft and two spent attempts at the
+  next proposal step. The failed response wire was not saved, so the combined
+  diagnostic cannot distinguish duplicate IDs from an all-already-detailed load.
+
+New loads use **`idempotent-scoped-v5`**. Both redundant cases are tolerated within
+the same charged load: keep the exact original request (including repetitions),
+deduplicate only the local comparison-unit work, and permit final analysis next.
+`redundantRequest.duplicateIDs` and `alreadyDetailedRecordIDs` are bounded dispatch
+facts, not citation/review authority. **A detailed record body does not imply all
+its support was detailed**; reaffirming a requirement can load its complete
+in-scope original question/answer evidence.
+
+There is no attempt refund, new load, correction retry or verification exemption.
+The raw input still permits at most eight IDs before deduplication. Unknown or
+out-of-union IDs, cursor paging, repeated loads after a completed load, and
+exhausted attempts remain invalid. Scoped workspace/human-support rules and
+whole-unit budget admission are unchanged. Every surviving question still needs
+the full mandatory verification union before publication.
+
+Read-only representative guard probes at the actual failed step try one already-
+detailed ID, the same ID twice and the same ID eight times. All validate through
+the paid prefix with no model call, preserve the prior receipt/draft, and fit at
+**94,740**, **94,743**, and **94,755 reserved characters** respectively. The original
+successful/failed jobs and schema were asserted unchanged. These are representative
+cases for the combined guard, not invented reconstructions of the missing response.
+
+Work is bounded to eight raw IDs/unique units and two at-most-eight identity lists.
+No archive scan, new render loop, persistent cache, startup inference or extra
+model request is introduced. The extra metadata is included in exact packing.
+Old paid v3/v4 replay retains its strict guard and hashes. See
+[upgrade behavior](migrations.md#idempotent-scoped-loads-2026-12-02).
+
+Deterministic tests cover already-detailed/duplicate/eight-repeated requests,
+unread support for an already-detailed requirement, exact original request
+preservation, final-only continuation, complete verification/publication,
+cancellation/stale edits, old v3/v4 reopen preservation, upgrade rollback/retry,
+portable downgrade refusal and clone continuation without repeating a paid load.
+No new live model calls or real-store writes were made for this correction.
+Consistent multi-package yield and unexplained verifier removals remain separate
+qualification gaps; empty screens alone are not failures or scope completeness.
+
+Final checks: **402 targeted regression tests pass**, as do type checking,
+Windows installer packaging and diff checking. One older invalid-navigation
+fixture was updated to use an actually unknown ID rather than duplicate IDs now
+accepted by the new policy. The rebuilt installer fingerprint is
+`8b42765029425b6df093f7d9d38044076d111007c42ad1fe632712668fe7fe62`.
+It has not been installed automatically. The existing Vite chunk-size warning
+remains; no new live qualification of this policy or consistent whole-project
+question yield is claimed.
+
+## Scoped comparison admission (2026-12-02)
+
+The installed updated build was confirmed by diagnostics fingerprint
+`d8a79b1b9ceb5f7cd3cc50044a2a9ef1261984b05bcc8557ca64c19e027c707d`.
+Jobs `57c5b1c9-9b93-46ca-b54e-dd218f94b93b` and
+`cfcf1fa5-dbfd-45c5-8b83-898956d12973` failed with
+**“Candidate load cannot invent missing original support.”** They retain one
+and two spent attempts respectively, with no validated candidate-access entry
+for the unavailable failed responses.
+
+Read-only inspection found **16 of 69 requirements** in the latest task's frozen
+union reference source bodies outside that union. Every such excluded source in
+this captured task is a saved **workspace observation**, not human input. Ordinary
+workflow scoping deliberately excludes unrelated workspace observations; the new
+v3 load guard incorrectly required those observations as if all were mandatory
+human comparison evidence.
+
+Fresh **`scoped-admission-v4`** loads now:
+
+- Preserve the requirement's exact wording, acceptance, rationale and original
+  source-ID references, and every in-scope direct-support/question-answer unit.
+- Keep workspace observations outside the frozen union **unread and uncitable**.
+  A bounded per-request record/count inventory makes those references explicit;
+  it does not claim their bodies were loaded or establish a human preference.
+- Refuse admission of a whole requested unit if required human/unknown support
+  is outside the frozen union, without turning that one unavailable candidate
+  into a fatal packing error. No human body is silently truncated or replaced.
+- Preserve the unchanged original evidence union, complete survivor verification
+  schedule and original search/load/final attempt ceiling.
+
+Old v3 entries retain their strict replay and hashes. Old failed responses are
+not manufactured or reissued: a two-attempt continuation has only final analysis
+left. A deterministic service test checks that continuation uses the third
+attempt, preserves the source failed job, and cannot repeat the missing load.
+No completed result is invalidated or marked newly current.
+
+Local read-only qualification tried all **69 single-requirement selections plus
+nine deterministic groups of up to eight** (78 total) against the latest saved
+package. Every corrected comparison stayed within the unchanged bound, with a
+maximum **95,994 reserved characters**, exact detailed bodies and exact evidence
+union asserted. Original job/schema were unchanged; **zero model calls** were
+made. These are representative scope/packing probes, not recovery of the
+unavailable original response wire or an exhaustive test of all ID combinations.
+
+The new metadata contains at most eight per-request records/counts and eight
+unread reasons, never copied outside source bodies or a growing history ledger.
+No additional render probe, archive scan, startup inference or automatic retry
+is added beyond bounded admission/connected packing. See
+[compatibility rules](migrations.md#scoped-comparison-admission-2026-12-02).
+
+The latest exports also show completed empty packages and one drafted question
+removed by a saved empty keep-verdict. That verifier supplied no rejection reason,
+so its rationale cannot be established from the saved verdict alone. This patch
+does not weaken verification to force question yield. The log detail strings
+were truncated mid-JSON; diagnosis used the valid diagnostics export and read-only
+saved jobs instead of treating the truncated strings as complete records.
+Full live multi-package discovery and useful-question yield remain unqualified.
+
+Checks for this correction: **396 targeted tests pass**, including required-human/
+unknown support refusal, excluded versus in-scope workspace evidence, exact-body/
+union preservation, old v3 upgrade preservation, format-79 rollback/clone checks
+and remaining-third-attempt continuation. Type checking, Windows packaging and
+diff checking pass (the existing Vite chunk-size warning remains). The rebuilt
+installer has fingerprint
+`959e7f0b8e9343ab4f879de93bfa5e3187267ff0632d99a53111c1be1f04de73`;
+it has not been installed automatically. No additional live provider call or real
+project write was made.
+
+## Failed-load continuation recovery (2026-12-02)
+
+### Current target-prioritized recovery
+
+The first isolated live recovery used **one request** in about 30.6 seconds:
+it avoided the packing crash but returned a specific evidence blocker because
+the ID-ordered selection omitted the partner-admission rule. It drafted/published
+zero questions and never reached verification. Original job/schema stayed unchanged.
+This run did not qualify useful recovery.
+
+Fresh supports now use **`failed-load-priority-v6`** and
+`basis.policy: failed-context-priority-v2`. Within the same at-most-eight selected
+requirement identities, records sharing exact source IDs with the target are
+tried before other records, then bounded statement-word overlap and ID tie-breaks.
+At most eight targets and 2,048 characters per statement contribute to lexical
+ranking. Relationship/word overlap orders retrieval only: it does not establish
+precedence, independence, product preferences, or a completed comparison.
+
+Read-only qualification of the saved failure now retains the partner-admission
+rule and its complete support first, with three selected units loaded and one
+explicitly unread at **95,745 reserved characters**. An indispensable unread
+comparison can still block. The complete four-unit inventory remains 115,089
+characters, so retaining every comparison simultaneously is not claimed.
+
+Prior v5 supports retain their exact ID-ordered replay, evidence keys and spent
+attempts; no paid trial is silently reranked. SQLite 112/conditional portable 78
+fence the new policy. Tests specifically distinguish a source-linked second-ID
+record from the old first-ID choice, retain the old v5 window across reopen/upgrade,
+and exercise new-policy cancellation, portable continuation and full verification.
+
+The user explicitly authorized a second isolated test capped at **19 further
+requests**, preserving the original source stage's two spent attempts. It used
+one request in about 31.9 seconds and returned a specific blocker for the
+remaining unread mission-ending rule, again with zero questions and no verification.
+This removed the admission-rule omission but did not qualify successful recovery.
+
+Inspection then exposed a prompt conflict: broad independent candidate screening
+was combined with an instruction to stop if *another* indispensable comparison
+was absent. The prompt now distinguishes a **candidate-local** missing comparison
+from evidence indispensable to the entire actual draft/task. It sets unsupported
+hypothetical candidates aside, considers other detailed independent workflows,
+and permits valid empty analysis without pretending omitted evidence was reviewed.
+Genuine whole-task/current-draft blockers and full survivor verification remain.
+This is prompt-only; paid contexts, completed results and evidence keys are unchanged.
+
+The user authorized one final isolated run capped at **18 additional requests**
+and ten minutes, for at most 20 across these three recovery trials. This final
+run used **7 requests** in about **51.5 seconds**: recovered final analysis, then
+two further search/load/analysis screens. All three proposal receipts completed,
+with **zero drafted/published questions**, no packing error or evidence blocker,
+and no mandatory verification requested or credited. This qualifies continuation
+through the latest captured failure as an empty bounded screen, **not useful
+question generation, full project review, or nonempty live verification**.
+
+The three recovery trials used **9 requests combined**. No further live calls
+were made. Each trial asserted the real original job and schema unchanged, used
+manual publication on a private backup, and did not adopt any private result into
+the real project. Earlier failed/blocked trials are retained as dated evidence,
+not reset into successes.
+
+The three additional private SQLite backups each measured **1,601,064,960 bytes**
+(about 4.80 GB combined), separate from the earlier two diagnostic copies. They
+are one-off qualification storage, not application history duplication introduced
+by this feature. They retain private paid trial evidence and have not been silently
+deleted or adopted into the real project.
+
+**393 targeted tests passed** before the final prompt clarification. After that
+clarification and a correction to one new prompt test's missing stage envelope,
+all five affected focused tests and then the full **63-test linked-evidence
+suite pass**; type checking passes. Deterministic cases
+exercise nonempty drafts through every mandatory check, independently from the
+live empty outcome. Desktop packaging passed with the final prompt; the final
+installer is rebuilt after the bounded candidate-count preflight safeguard.
+The existing Vite chunk-size warning remains. The installed application is not
+automatically replaced, and installer execution/restarted production discovery
+are not claimed as verified.
+
+### Historical ID-ordered recovery and shared safeguards
+
+Bounded admission fixes new loads but alone cannot enrich the already-failed
+latest job: its model load response was not saved. Explicit continuation now
+supports a **distinct local inventory recovery**, `failed-load-window-v5`, without
+manufacturing the unavailable wire request, order, reason, or a completed paid
+navigation entry.
+
+Eligibility is intentionally narrow: a failed candidate-pool proposal with exactly
+two spent attempts, one paid first-attempt search, no reached supplementation or
+citation correction, and a saved oversized context for the same package input.
+The app selects at most eight newly detailed requirement identities from the failed
+manifest in canonical ID order. Reconstructing their old all-or-nothing load must
+reproduce the exact saved included/omitted inventory and reserved character count.
+If that proof fails, the path is not eligible. Pinned overflow still blocks.
+
+The selected IDs then use bounded complete-unit admission. The packet explicitly
+identifies `basis.policy: failed-context-inventory-v1`, the source job and failed
+inventory key. These are local comparison candidates, not a recovered model
+request. Loaded/unread status is explicit and included in the rendered budget.
+The append-only support receipt authenticates the original paid prefix, draft,
+before/after evidence keys, selected identities and newly included originals.
+Replay rejects changed provenance, inventories, receipt prefixes, drafts or IDs.
+
+The original paid search stays untouched, the rejected load response remains
+absent, and attempts remain **2 of 3 spent**. Only final analysis is authorized;
+no additional search/load or allowance is granted. Every surviving draft still
+requires the full mandatory verification schedule. Empty screens are not
+whole-project completeness, and an indispensable unread comparison may still
+produce an honest evidence blocker.
+
+Read-only qualification on the real latest job constructs a **93,843-character**
+reserved window within the unchanged 96,000 bound, with three loaded selected
+units and one explicitly unread. Canonical recovery order differs from the earlier
+95,930-character diagnostic experiment in project order; neither claims to recover
+the original response order. Original job/schema are asserted unchanged. Startup
+does not perform this recovery or make a model call.
+
+Work is bounded to one historical-overflow reconstruction plus the existing
+bounded admission/connected selection. It uses only the selected current project
+and active saved failure, not growing archives. The support ledger retains at
+most eight candidate identities, 128 added identities and the existing 32,768
+serialized-character aggregate bound. It does not store another full context.
+
+Deterministic tests cover final-third-attempt continuation, mandatory verification
+and safe publication, exhausted-attempt refusal, changed failed inventory, tampered
+provenance/draft/support, cancellation before inference, 110→111 rollback/retry,
+repeated reopen, format-77 downgrade refusal and clone continuation without paid
+navigation replay. A newly user-authorized isolated-copy live check is bounded
+to this package, 20 requests/ten minutes, with saved provider/model and unchanged
+stage allowances; its result is not yet claimed.
+
+## Bounded load admission (2026-12-02)
+
+New diagnostics from job `2a2108b1-2c87-4506-9c71-b352062c8405` show
+search → load → packing failure at **115,089 / 96,000 reserved characters**,
+with two spent attempts and no final analysis. This is a different package from
+the prior successful empty live continuation. That earlier check did not qualify
+the project-wide workflow.
+
+Four newly selected requirements in the failed manifest each fit with their
+complete direct support alone, but their union does not. New exact-load entries
+use `bounded-admission-v3`: preserve pinned targets/initial/pending/draft-citation
+units, try complete requested units in request order, and expose exact
+`candidateLoadAdmission.requestedIDs`, `loadedIDs`, and `unreadIDs`. An oversized
+unit is not truncated or summarized; later smaller units can still fit. Connected
+optional retrieval uses remaining headroom. Admission metadata itself is measured
+inside the reserved bound. An individually oversized pinned unit still blocks.
+
+Unread requests remain omitted and uncitable, even though requested. The next
+response remains final analysis or a specific evidence blocker, never another
+load. All surviving questions retain the full mandatory verification union.
+This prevents a packing-only job failure; it does not guarantee that indispensable
+comparisons all fit or that a question can safely be drafted.
+
+Local read-only reconstruction of the four-requirement set reproduces the exact
+115,089-character failure. New admission retains three complete units and marks
+the fourth unread at **95,930 reserved characters / 49 detailed originals**.
+Exact detailed bodies and unchanged original job/schema were asserted. This
+reconstructs the selected set in project order, **not the unavailable original
+response wire order**; another request order can admit a different safe subset.
+No live requests or production writes were made for this correction.
+
+The additional work is bounded by eight requested units: at most ten admission
+renders (pinned, eight trials, and final) plus the existing 16 connected-selection
+renders. Relationship maps are invocation-local. Metadata contains at most eight
+requested IDs and two partitions of that list; it does not copy history or create
+extra model calls, background retries, or persistent caches. Larger loaded packets
+can still increase model input use. Tests cover indivisible overflow, later fitting
+units, exact original bodies/union, unread-citation rejection, no navigation after
+admission, paid-attempt retention, future-marker upgrade rollback/retry and portable
+downgrade refusal.
+
+Old unmarked/`exact-budget-v2` entries preserve all-or-nothing replay.
+The latest failed job did **not** persist its rejected load response, only the
+search ledger and oversized diagnostic manifest. Migration cannot manufacture its
+request order/reason or refund its two attempts. No automatic adoption of the
+reconstructed trial is performed. See [compatibility](migrations.md#bounded-load-admission-2026-12-02).
+Useful-question generation and complete real-project discovery remain unverified.
+
+Verification for this correction: **340 targeted regression tests passed**;
+after adding a further partial-admission publication test and strengthening the
+109→110 future-policy case, all four affected focused tests passed. The new
+publication fixture keeps every mandatory verification check despite an unread
+requested comparison. Type checking, desktop build and diff checking pass
+(the existing Vite large-chunk warning remains). These are deterministic/local
+results, not an additional live model qualification or installed-app update.
+
+## Connected comparison windows (2026-12-01)
+
+The previous live blocker identified an evidence-selection defect, not a missing
+human preference: comparison loading discarded the original detailed frontier,
+including human records connected to an existing rule. Simply retaining everything
+measures 108,367 reserved characters and exceeds the 96,000-character bound.
+
+New navigation entries carry `windowPolicy: connected-window-v1`:
+
+- Required target/initial/pending/draft-citation units and requested originals with
+  their complete direct support remain indispensable. Overflow blocks; their
+  bodies are never shortened or replaced by summaries.
+- A search keeps its detailed original frontier when it fits with the bounded
+  navigation result. Search labels still supply no citation authority.
+- Loads use remaining headroom for complete optional comparison units. Current
+  counterparts of displayed human evidence are considered first, followed by
+  directly motivated requirements/questions, lexical comparisons, and original
+  background. Optional requirement units include every direct source and complete
+  linked question/answer pairs, or are omitted whole.
+- Ranking is retrieval only: neither a source link, status nor wording similarity
+  proves a decision, precedence, independence, freshness or completeness. No
+  transitive requirement-graph closure, arbitrary project expansion or new model
+  allowance is introduced. Omitted records remain explicitly unread and mandatory
+  in the unchanged full verification schedule.
+
+Selection uses at most **16 exact render probes and 64 candidates**. Lexical
+ranking reads at most 5,000 labels/1,000,000 characters, 2,048 per label, against
+at most eight bounded queries. Current-project identity/relationship maps are
+invocation-local; no history archive scan, persistent cache, startup model work or
+polling is added. Optional overflow rejects that whole unit and continues within
+the probe bound. These bounds do not promise the optimal or exhaustive comparison
+window. More exact input can increase provider input use and request time; this is
+an evidence-correctness change, not a claimed latency/token reduction.
+
+Read-only replay of the captured failed state now includes the omitted current
+checkpoint requirement **and all its sources/question-answer support**, while
+retaining every requested/pinned original. It adds 43 originals to the old
+20-record comparison, for 63 detailed records and **95,115 reserved characters**.
+The capped search examines 267 labels/92,265 characters and uses 16 render probes.
+A local plan/replay check took roughly one second including repeated
+reconstruction; this is not a production wall-time qualification.
+
+Compatible unfinished old loads can receive an append-only
+`connected-window-v4` supporting window on explicit continuation. The original
+load request, policy, context replay, paid prefix and attempts stay untouched.
+Only the next unfinished proposal window is enriched; no search/load is newly
+authorized and no attempt is refunded. Exhausted stages, completed work, already
+supplemented steps and rejected-citation steps do not gain this recovery.
+See [upgrade rules](migrations.md#connected-comparison-windows-2026-12-01).
+
+Local tests cover exact retained bodies/union, whole-unit overflow/out-of-union
+refusal, a deterministic repeated 6,000-requirement inventory with work-count
+bounds, old unmarked/v2 load replay, byte-preserved 108→109 reopen, explicit
+remaining-attempt continuation, format-75 clone continuation without repeating
+the paid proposal/load, malformed future markers, cancellation and stale human
+edits. A broader 339-test run initially exposed two incorrect new cancellation/
+staleness assertions (progress is prefixed; validated stale receipts can advance
+the active counter); both were corrected and the focused cases pass.
+
+The first user-authorized bounded package test used **3 requests** in about 44.9
+seconds on an isolated SQLite backup. The corrected reached step returned valid
+empty analysis; the final frontier loaded comparisons, then blocked on allegedly
+missing text/options for 21 existing questions. No questions were drafted or
+published and mandatory verification was not reached. The real job and schema
+were unchanged. This did not qualify useful-question generation.
+
+### Authoritative question-status inventory (2026-12-02)
+
+Read-only inspection establishes that all 522 saved questions are answered or
+retired (520 answered, two retired); there are **zero** pending/deferred/delegated
+questions. The model's possible-unanswered dependency blocker was not supported
+by saved statuses. Prompts now include complete app-computed global/scoped/detailed
+status counts at the selected revision. They distinguish unknown bodies from
+known lifecycle state: omitted answered questions cannot be assumed pending.
+Counts do not authorize citations, establish product intent or eliminate a
+specific indispensable settled-rule comparison.
+
+The inventory has fixed-size metadata and one current-question pass; it does not
+copy history or change stored contexts/paid evidence keys. Tests cover zero-open
+inventories and genuinely omitted pending/deferred/delegated bodies without
+pretending those bodies were loaded.
+
+The user explicitly authorized a fresh corrected test with at most **17 further
+requests**, keeping both package tests within their approved total of 20, each
+bounded to ten minutes with the same saved stage allowances/provider/model.
+This run again uses a private SQLite backup with manual publication; it never
+migrates the real store, publishes its workspace, or silently adopts trial receipts.
+Both private backups preserve their paid evidence but add roughly 1.6 GB each of
+one-off diagnostic storage; this is not routine application storage growth.
+The corrected run used **3 additional requests** in about 46.2 seconds and
+completed all remaining proposal steps as an empty bounded screen: valid
+analysis → exact load → valid analysis, with no protocol failure or missing-
+evidence blocker. It drafted/published **zero questions**, so no mandatory
+verification calls were necessary or credited. This qualifies the captured
+package's continuation through the earlier failure, not useful-question yield,
+whole-project completeness, other packages' fit, or semantic verification of a
+nonempty draft.
+
+The two package trials used **6 requests combined**, not the allowed 20. No
+further requests were made. The real original job and database schema were checked
+unchanged in each trial. All **339 targeted regression tests pass**, including
+the corrected cancellation/stale-receipt cases. Type checking and desktop builds
+pass; the existing Vite chunk-size warning remains. Installer deployment and
+broader live discovery yield remain unqualified.
+
+## Turn-specific candidate actions and one-request live result (2026-12-01)
+
+Follow-up build `34f484df…` passed the earlier expanded-load admission, but the
+latest two jobs failed on repeated/final-attempt navigation. They made eleven
+requests across their frontiers and drafted no questions. The prompt still exposed
+search/load schema branches after the corresponding action was no longer valid;
+an attempt counter and general “one search/one load” text did not describe the
+current turn precisely.
+
+Authenticated per-frontier access now reconstructs transient `searchUsed` and
+`loadUsed` flags outside stored data/manifests and evidence hashes. The active
+prompt and JSON schema agree:
+
+| Saved state before dispatch | Available response envelopes |
+| --- | --- |
+| Fresh frontier, zero attempts | analysis, blocker, search, load |
+| Search accepted, one attempt spent | analysis, blocker, load |
+| Direct load accepted | analysis, blocker |
+| Two attempts spent, even without accepted navigation | analysis, blocker |
+| Citation correction or legacy supplemented continuation | analysis, blocker |
+| Three attempts spent or invalid count | no prompt dispatch |
+
+No search/load allowance is added. Prior-frontier navigation cannot disable a
+new frontier, and new transient flags cannot change paid replay keys. Invalid
+model navigation is still rejected and charged; this is not an automatic
+correction/retry mechanism.
+
+Read-only reconstruction validates both failed jobs' original three paid analysis
+receipts and six saved navigation entries (including inherited history). The
+formerly rejected turns now advertise final analysis/blocker only. The latest job
+has one remaining attempt; the earlier job has none and remains exhausted.
+
+With explicit user consent, **one** live request exercised the latest saved state
+on an isolated JSON snapshot through its unchanged selected OpenCode model, with
+a 120-second timeout, all tools/research denied, no retries and no real-project
+writes. It returned in about 6.1 seconds with valid `reviewBlocked`, not forbidden
+navigation, and **zero questions**. Full verification was not requested or
+completed, and no project changes were published. The private snapshot, reserved
+attempt journal, exact prompt, raw response and session identity are retained
+outside Git; this trial is not silently adopted as a production receipt.
+
+The blocker needs the existing decision about returning before a shared checkpoint
+has been reached. Local inspection finds an accepted requirement establishing a
+return point at mission start, omitted from this comparison packet. The original
+frontier also contained full historical human approval snapshots of that rule
+that were displaced by comparison repacking: 40 detailed records became 20, and
+the request shrank from roughly 87k to 30k characters. These observations identify
+an unresolved evidence-window/continuity limitation; they do **not** establish a
+safe general packing fix, semantic precedence between historical records, or
+successful question generation.
+
+A private all-background sizing probe also fails: retaining the original frontier
+plus the requested full comparison units measures 108,367 reserved characters
+against 96,000. Simply keeping everything would violate the existing bound; no
+such task/policy mutation, truncation or dispatch was performed.
+
+The linked-navigation suite passes 51 tests; 154
+epic/resume/diagnostic/question-collection regressions also pass.
+Type checking, desktop build and diff checking pass (the existing Vite large-chunk
+warning remains). The turn-state calculation inspects at most six saved
+navigation entries, adds two transient booleans and bounded prompt/schema metadata,
+and introduces no startup/history reads, persistent cache, polling or model calls.
+Live model compliance is qualified for this single final turn only, not general
+discovery usefulness. No further model calls were authorized or made.
+
+## Budget-bounded comparisons and consistent candidate prompts (2026-12-01)
+
+Follow-up exports identify packaged build `0cf3f68…` with the earlier counting
+patch, but discovery still fails at the 32-original cap. The earlier patch was
+**insufficient**, not an installation diagnosis.
+
+Read-only reconstruction of the six newest exported jobs against the saved
+revision reproduces an omitted requirement with **33 additional exact supporting
+originals** in each window. Each complete comparison fits the existing reserved
+96,000-character envelope: 52,989–72,477 characters across those six contexts.
+All 344 single-requirement comparison probes (including repeated inventories)
+fit with the new policy, preserving exact bodies and the included/omitted union.
+This is admission qualification, not proof of which IDs the failed models requested:
+the exports do not retain those rejected load requests.
+
+The reconstructed candidate packets also contain legacy `No ... loads` text,
+`finalResponseRequired: true`, and a deferred-evidence explanation saying loading
+is unavailable. These contradict the active candidate-pool prompt. Candidate
+prompt serialization now removes only obsolete app-owned protocol fields from
+`epicWorkflowReview`, `deferredGapEvidence`, and `stagedGuardrailReview`. Scope,
+phase, capacity, draft and every evidence body remain exact. Original contexts,
+paid receipt hashes and old search/load reconstruction are not rewritten.
+Non-candidate prompts are unchanged; legacy comparison continuations still forbid
+further navigation through their active prompt contract.
+
+New exact-load entries carry `loadPolicy: exact-budget-v2`. Eight requested IDs,
+the original mandatory union, full pinned/support units, three frontier attempts,
+six-entry/32,768-character navigation ledger, reserved 96,000-character envelope
+and all mandatory verification remain enforced. The arbitrary expanded-record cap
+no longer rejects these newly marked loads. Unmarked saved entries retain their
+old limit and replay bytes; no paid work is relabelled or refunded. Oversized
+indispensable support still blocks rather than truncates. See
+[forward compatibility](migrations.md#budget-bounded-candidate-loads-and-prompt-correction-2026-12-01).
+
+Verification: 180 focused epic/navigation/migration/portable tests pass, including
+33-original load pause/reopen/clone continuation with no repeated load, failed
+upgrade rollback/retry, downgrade refusal, unchanged old-entry replay, exact prompt
+evidence, malformed loads, cancellation/staleness and attempts. Type checking,
+desktop build and `git diff --check` also pass (Vite retains its large-chunk warning).
+The first focused run exposed a hard-coded future-version test boundary;
+it was updated to use the schema-version constant and the combined suite passed.
+
+The real-store connection was explicitly read-only, without startup migration,
+publication or inference. New admission still indexes/scans the current project
+and can serialize more exact originals before measuring the envelope; no new
+history scan, cache, polling or model request is introduced. Prompt cleanup uses
+shallow metadata copies, retaining compressed evidence rather than expanding it.
+CPU, peak memory, model compliance, useful-question yield and desktop deployment
+are not qualified. Existing 307k–334k indivisible planning chains and exhausted
+paid blockers are not repaired or reset by this change.
+
+## Shared comparison-load accounting correction (2026-12-01)
+
+New user exports from build `16ec411` show two discovery failures at revision
+4331 with `Candidate comparison exceeds the 32-original exact-load bound.`
+Each stopped after one returned load request with no draft. Another run resumed
+one failed package and stopped on an evidence blocker after two further requests.
+These exports do not contain the requested load IDs or full model replies, so
+they cannot establish the exact overlap or explain the separate semantic blocker.
+
+Comparison admission previously charged already-pinned shared decision records
+against the additional-load limit. It now counts requested/support originals
+**outside the pinned set**. No originals are removed to meet the limit; the
+96,000-character reserved envelope, eight requested-ID limit, three-attempt
+ceiling and full mandatory verification remain unchanged.
+
+A deterministic regression retains 400 shared question/answer originals plus
+the original pinned target/support, accepts exactly 32 additional originals,
+and refuses 33. It checks exact bodies, unchanged evidence union and no mutation
+of the original context. The focused linked-evidence suite passes 47/47,
+including saved navigation replay, reopen/portable continuation, cancellation,
+staleness, malformed loads and exhausted attempts; `npm run check` passes.
+The counting change adds one current-window set and a linear membership pass,
+not history reads, startup work, stored caches or model calls. No CPU/latency or
+memory improvement is claimed. Actual-project recovery, useful-question yield,
+the separate evidence/refinement blockers and desktop distribution are unverified.
+
 ## Bounded comparison access and shared candidate pools (2026-12-01)
 
 Fresh explicit dense question collections use `candidate-pool-v3`: a standalone
@@ -13,7 +576,7 @@ Each proposal frontier can request one bounded label search and one exact load,
 or one direct load, within its unchanged **three paid attempts including final
 analysis**. Search is limited to eight results, twelve literal terms/160 query
 characters, without cursor paging. Loads accept up to eight IDs from the original
-mandatory union, expanding to at most 32 originals. Labels are not citable.
+mandatory union, expanding to at most 32 additional unpinned originals. Labels are not citable.
 Exact loading repacks proposal comparisons only: focus decision units, initial
 input, pending questions, incoming draft citations and requested units stay exact.
 Displaced background is explicitly unread and still mandatory in verification.

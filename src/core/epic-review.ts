@@ -1211,7 +1211,7 @@ export function planEpicReview(project: Project, jobs: Job[], focusEpicID?: stri
     for (const field of Object.keys(planningDecisions) as (keyof typeof planningDecisions)[]) planningDecisions[field] += cached.decisions[field];
   };
   const checkpoint = (key: string, start: number, before: typeof planningDecisions) => {
-    const value: EpicPlanningCheckpoint = { format: 1, planningPolicy: "staged-dense-records-v5", comparisonRecovery: 1, tasks: tasks.slice(start).map((task) => ({
+    const value: EpicPlanningCheckpoint = { format: 1, planningPolicy: "staged-dense-records-v5", comparisonRecovery: 2, tasks: tasks.slice(start).map((task) => ({
       review: task.review, state: task.state as "reviewed" | "waiting" | "blocked",
       ...(task.reason !== undefined ? { reason: task.reason } : {}),
       ...(task.blocker ? { blocker: task.blocker } : {}),

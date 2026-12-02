@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Analysis, Project } from "./model.js";
+import type { Analysis, Project, Job } from "./model.js";
 import type { ContextPack } from "./context.js";
 import type { EpicReview } from "./epic-review-types.js";
 import { expandedEvidence, retrievalEvidenceBasis, type EpicStages } from "./gap-retrieval.js";
@@ -9,6 +9,7 @@ import { ContextBudgetError } from "./context.js";
 import { epicDiscoveryBatch } from "./epic-candidate-frontiers.js";
 import { epicVerificationContexts } from "./epic-verification.js";
 import { candidatePoolStageBase, candidateComparisonContext } from "./epic-candidate-access.js";
+import { wordingSimilarity } from "./similarity.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type Support = NonNullable<EpicStages["linkedEvidence"]>[number];
@@ -91,6 +92,8 @@ function supportingContext(project: Project, base: ContextPack, pending = false,
  * blocker is resolved. A new paid verdict must check the unchanged draft. */
 export function planLinkedEvidenceRecovery(project: Project, review: EpicReview, work: EpicStages, attempts: number,
   reason: string | undefined, contexts: ContextPack[]): Support | undefined {
+  const connected = planConnectedComparisonRecovery(project, work, attempts, contexts);
+  if (connected) return connected;
   // Existing paid candidate schedules keep their exact layout, prefix and
   // attempts. Supplement only this reached step from its ORIGINAL union; a new
   // paid response is still required. No new allowance or automatic retry.
@@ -158,6 +161,97 @@ export function planLinkedEvidenceRecovery(project: Project, review: EpicReview,
   }
 }
 
+/** Explicit continuation only: enrich an unfinished old paid load, never replace
+ * its authenticated ledger, completed prefix, draft or remaining allowance. */
+export function planConnectedComparisonRecovery(project: Project, work: EpicStages, attempts: number, contexts: ContextPack[]): Support | undefined {
+  const index = work.receipts.length;
+  const load = work.candidateAccess?.find(entry => entry.fromReceipt === index && "retrieveEvidence" in entry.request);
+  if (work.discoveryPolicy !== "candidate-pool-v3" || work.phase !== "discover" || attempts < 1 || attempts >= 3
+    || !load || load.windowPolicy || work.linkedEvidence?.some(s => s.fromReceipt === index)
+    || work.citationCorrections?.some(c => c.fromReceipt === index) || !("retrieveEvidence" in load.request)) return;
+  try {
+    const base = contexts[epicDiscoveryBatch(work, work.nextBatch)]!;
+    const before = candidatePoolStageBase(project, work, base, index, work.candidates);
+    const requestedIDs = load.request.retrieveEvidence.recordIDs;
+    const after = candidateComparisonContext(project, base, work.candidates, requestedIDs, undefined, "exact-budget-v2", "connected-window-v1");
+    const addedIDs = after.manifest.includedIDs.filter(id => !before.manifest.includedIDs.includes(id)).sort();
+    if (!addedIDs.length || addedIDs.length > 128) return;
+    const support: Support = { format: 1, kind: "connected-window-v4", fromReceipt: index, requestedIDs: [...requestedIDs], addedIDs,
+      prefixKey: hash(work.receipts), draftKey: hash(work.candidates),
+      beforeEvidenceKey: retrievalEvidenceBasis(before).key, afterEvidenceKey: retrievalEvidenceBasis(after).key };
+    if (JSON.stringify([...(work.linkedEvidence?.filter(s => s.kind === "connected-window-v4") ?? []), support]).length > 32768) return;
+    return support;
+  } catch (error) { if (error instanceof ContextBudgetError) return; throw error; }
+}
+
+const failedContextKey = (manifest: ContextPack["manifest"]) => hash({
+  includedIDs: [...manifest.includedIDs].sort(), omittedIDs: [...manifest.omittedIDs].sort(), characters: manifest.characters,
+});
+class FailedLoadInventoryError extends Error {}
+function prioritizedFailedComparisons(project: Project, base: ContextPack, ids: string[]): string[] {
+  const targets = project.requirements.filter(r => base.manifest.epicReview!.recordIDs.includes(r.id)).slice(0, 8);
+  const sources = new Set(targets.flatMap(r => r.sourceIDs));
+  const selected = new Set(ids);
+  const ranked = project.requirements.filter(r => selected.has(r.id)).map(r => ({
+    id: r.id, links: r.sourceIDs.filter(id => sources.has(id)).length,
+    score: Math.max(0, ...targets.map(target => wordingSimilarity(target.statement.slice(0, 2048), r.statement.slice(0, 2048)))),
+  }));
+  return ranked.sort((a, b) => b.links - a.links || b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(r => r.id);
+}
+
+/** Reproduce the saved oversized inventory, not an unavailable model request.
+ * This is local evidence selection only; never invent request order or reason. */
+function failedLoadComparison(project: Project, work: EpicStages, base: ContextPack, draft: Analysis,
+  comparisonIDs: string[], sourceJobID: string, expectedKey: string, priority = false): ContextPack {
+  const ordered = priority ? prioritizedFailedComparisons(project, base, comparisonIDs) : [...comparisonIDs].sort();
+  if (new Set(comparisonIDs).size !== comparisonIDs.length
+    || JSON.stringify(comparisonIDs) !== JSON.stringify(ordered))
+    throw new FailedLoadInventoryError("Failed-load comparison identities must retain their canonical inventory order.");
+  let failure: ContextBudgetError | undefined;
+  try { candidateComparisonContext(project, base, draft, comparisonIDs, undefined, "exact-budget-v2", "connected-window-v1"); }
+  catch (error) { if (!(error instanceof ContextBudgetError)) throw error; failure = error; }
+  if (!failure || failedContextKey(failure.manifest) !== expectedKey)
+    throw new FailedLoadInventoryError("Failed-load recovery does not reproduce its original oversized evidence inventory.");
+  const context = candidateComparisonContext(project, base, draft, comparisonIDs, undefined,
+    "bounded-admission-v3", "connected-window-v1", undefined,
+    { policy: priority ? "failed-context-priority-v2" : "failed-context-inventory-v1", sourceJobID, failedContextKey: expectedKey });
+  const before = candidatePoolStageBase(project, work, base, work.receipts.length, draft);
+  context.epicCandidatePool = { ...before.epicCandidatePool!, attempts: 2, navigation: false, loadUsed: true };
+  return context;
+}
+
+/** Explicit continuation of a two-attempt packing failure. The failed manifest
+ * can authorize a local inventory selection, never a fabricated paid load. */
+export function planFailedLoadRecovery(project: Project, work: EpicStages, attempts: number,
+  contexts: ContextPack[], prior: Job): Support | undefined {
+  const index = work.receipts.length, manifest = prior.context;
+  const entries = work.candidateAccess?.filter(entry => entry.fromReceipt === index) ?? [];
+  if (prior.status !== "failed" || !prior.diagnostic?.startsWith("Project context exceeds the bounded input budget")
+    || prior.projectID !== project.id || !manifest?.epicReview || manifest.characters <= 96000
+    || manifest.epicReview.inputKey !== contexts[0]?.manifest.epicReview?.inputKey
+    || work.discoveryPolicy !== "candidate-pool-v3" || work.phase !== "discover" || attempts !== 2
+    || entries.length !== 1 || !("searchEvidence" in entries[0]!.request) || entries[0]!.attempt !== 1
+    || work.linkedEvidence?.some(s => s.fromReceipt === index) || work.citationCorrections?.some(c => c.fromReceipt === index)) return;
+  try {
+    const base = contexts[epicDiscoveryBatch(work, work.nextBatch)]!;
+    const before = candidatePoolStageBase(project, work, base, index, work.candidates);
+    const detailed = new Set(before.manifest.includedIDs), failedIDs = new Set(manifest.includedIDs);
+    const candidates = project.requirements.filter(r => failedIDs.has(r.id) && !detailed.has(r.id)).map(r => r.id);
+    if (!candidates.length || candidates.length > 8) return;
+    const comparisonIDs = prioritizedFailedComparisons(project, base, candidates);
+    const key = failedContextKey(manifest);
+    const after = failedLoadComparison(project, work, base, work.candidates, comparisonIDs, prior.id, key, true);
+    const addedIDs = after.manifest.includedIDs.filter(id => !detailed.has(id)).sort();
+    if (!addedIDs.length || addedIDs.length > 128) return;
+    const support: Support = { format: 1, kind: "failed-load-priority-v6", fromReceipt: index,
+      comparisonIDs, sourceJobID: prior.id, failedContextKey: key, addedIDs,
+      prefixKey: hash(work.receipts), draftKey: hash(work.candidates),
+      beforeEvidenceKey: retrievalEvidenceBasis(before).key, afterEvidenceKey: retrievalEvidenceBasis(after).key };
+    if (JSON.stringify([...(work.linkedEvidence ?? []), support]).length > 32768) return;
+    return support;
+  } catch (error) { if (error instanceof ContextBudgetError || error instanceof FailedLoadInventoryError) return; throw error; }
+}
+
 /** Recompute supplementation for replay and dispatch; no original batch or receipt
  * is rewritten. The prefix/draft authenticate activation; pending inventories stay
  * visible thereafter, while older linked-pair support remains one-step-only. */
@@ -165,6 +259,37 @@ export function linkedEvidenceStageBase(project: Project, work: EpicStages, base
   const support = work.linkedEvidence?.find(value => value.fromReceipt === index)
     ?? work.linkedEvidence?.find(value => value.kind === "pending-questions-v1" && value.fromReceipt < index);
   if (!support) return candidatePoolStageBase(project, work, base, index, draft);
+  if (support.kind === "failed-load-window-v5" || support.kind === "failed-load-priority-v6") {
+    const entries = work.candidateAccess?.filter(entry => entry.fromReceipt === index) ?? [];
+    if (entries.length !== 1 || entries[0]!.attempt !== 1 || !("searchEvidence" in entries[0]!.request))
+      throw new Error("Failed-load recovery must retain its original paid search and unavailable load attempt.");
+    const before = candidatePoolStageBase(project, work, base, index, draft);
+    // Replay at the original boundary even after later proposal receipts exist.
+    const reached = { ...work, receipts: work.receipts.slice(0, index) };
+    const context = failedLoadComparison(project, reached, base, draft, support.comparisonIDs!, support.sourceJobID!, support.failedContextKey!,
+      support.kind === "failed-load-priority-v6");
+    const addedIDs = context.manifest.includedIDs.filter(id => !before.manifest.includedIDs.includes(id)).sort();
+    if (support.prefixKey !== hash(work.receipts.slice(0, index)) || support.draftKey !== hash(draft)
+      || JSON.stringify(support.addedIDs) !== JSON.stringify(addedIDs)
+      || support.beforeEvidenceKey !== retrievalEvidenceBasis(before).key || support.afterEvidenceKey !== retrievalEvidenceBasis(context).key)
+      throw new Error("Failed-load recovery differs from its paid prefix, draft or local comparison inventory.");
+    return context;
+  }
+  if (support.kind === "connected-window-v4") {
+    const load = work.candidateAccess?.find(entry => entry.fromReceipt === index && "retrieveEvidence" in entry.request);
+    if (!load || load.windowPolicy || !("retrieveEvidence" in load.request)
+      || JSON.stringify(support.requestedIDs) !== JSON.stringify(load.request.retrieveEvidence.recordIDs))
+      throw new Error("Connected comparison recovery must retain its original exact-load request.");
+    const before = candidatePoolStageBase(project, work, base, index, draft);
+    const context = candidateComparisonContext(project, base, draft, support.requestedIDs!, undefined, "exact-budget-v2", "connected-window-v1");
+    const addedIDs = context.manifest.includedIDs.filter(id => !before.manifest.includedIDs.includes(id)).sort();
+    if (support.prefixKey !== hash(work.receipts.slice(0, index)) || support.draftKey !== hash(draft)
+      || JSON.stringify(support.addedIDs) !== JSON.stringify(addedIDs)
+      || support.beforeEvidenceKey !== retrievalEvidenceBasis(before).key || support.afterEvidenceKey !== retrievalEvidenceBasis(context).key)
+      throw new Error("Connected comparison recovery differs from its paid prefix, draft or exact originals.");
+    context.epicCandidatePool = { ...before.epicCandidatePool!, navigation: false };
+    return context;
+  }
   const context = support.kind === "candidate-comparisons-v3"
     ? legacyCandidateComparison(project, base, draft, support.requestedIDs!)
     : supportingContext(project, base, support.kind === "pending-questions-v1", support.kind === "requirement-decisions-v2").context;

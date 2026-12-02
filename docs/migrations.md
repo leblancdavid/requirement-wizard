@@ -1,5 +1,236 @@
 # Data migrations and upgrade compatibility
 
+## Idempotent scoped loads (2026-12-02)
+
+SQLite **113 → 114** is an ordered transactional reader fence for fresh
+`candidateAccess.loadPolicy: idempotent-scoped-v5`. The exact original request,
+including duplicate IDs/order/reason, remains saved. Replay derives unique local
+units and bounded duplicate/already-detailed-record metadata from that request
+and its authenticated current context; it does not normalize or replace paid
+history. The resulting packet and metadata remain inside the exact context hash.
+
+Old unmarked/v2/v3/v4 loads retain their original rejection/replay rules and hashes.
+Prior semantic keys, optimistic revisions, original attempts, completed receipts,
+published questions and valid finished results are unchanged. Tests preserve
+old v3/v4 jobs across repeated reopen byte-for-byte. Missing historical failed
+responses are not manufactured, refunded or reissued; a two-attempt continuation
+still has only final analysis left at that original step.
+
+Portable **1–79 remain readable**. Format **80** is selected only when retained
+jobs carry the new policy, and a lower declaration carrying it rejects before
+adoption. Future policy markers roll back the reader fence without overwrite and
+can retry after repair. Tests retain the exact duplicated request through upgrade,
+reopen, format-80 clone continuation and all mandatory verification. Startup
+does not perform inference, reinterpret finished work, or require reassessment.
+
+## Scoped comparison admission (2026-12-02)
+
+Source SQLite **112 → 113** is an ordered transactional reader fence for fresh
+`candidateAccess.loadPolicy: scoped-admission-v4`. New replay retains exact
+in-scope comparison bodies and explicitly distinguishes out-of-scope saved
+workspace references from unavailable required human/unknown support. The
+loaded/unread inventory and bounded reference counts/reasons are included in
+the exact context hash; no original human record or reference is rewritten.
+
+Old unmarked/v2/v3 load replay, paid policies, evidence keys, attempt counts,
+completed work and freshness remain unchanged. Repeated reopen preserves old
+v3 jobs byte-for-byte. Unavailable failed-response wire data is not backfilled;
+continuation cannot refund or repeat those paid attempts.
+
+Portable **1–78 remain readable**; format **79** is chosen only for retained
+scoped-admission entries. A lower declared format carrying the new policy rejects
+before adoption. Unsupported future policies roll back the reader fence without
+overwriting saved rows and can retry after repair. Tests cover older v3 job
+preservation, rollback/retry, repeated reopen, portable downgrade refusal and
+clone continuation without repeating a paid load. No startup/model calls,
+historical backfill, data reset or reassessment of valid completed work is needed.
+
+## Target-prioritized failed-load recovery (2026-12-02)
+
+SQLite **111 → 112** fences `linkedEvidence.kind: failed-load-priority-v6`.
+New recovery orders the same bounded failed-context candidate inventory by shared
+target source IDs, bounded lexical overlap, then stable IDs. Replay recomputes
+that ordering and the full resulting context, not a semantic verdict.
+`basis.policy: failed-context-priority-v2` distinguishes its local selection
+from the missing original model response.
+
+Existing **v5 ID-order supports remain unchanged** and reconstruct their original
+canonical ordering and `failed-context-inventory-v1` packet. New selection never
+reinterprets old paid evidence keys, repeats a paid load, or refunds attempts.
+The migration is a transactional reader fence, without payload backfill or inference.
+Future support kinds fail without overwrite and can retry after repair.
+
+Portable **1–77 remain readable**. Format **78** is used only when retained jobs
+need v6 support; declarations of 77 or earlier carrying v6 reject before adoption.
+Tests retain old v5 windows through repeated 111→112 reopen and exercise v6
+rollback/retry, cancellation, downgrade refusal and clone continuation.
+
+## Failed-load inventory recovery (2026-12-02)
+
+SQLite **110 → 111** adds an ordered transactional reader fence for
+`linkedEvidence.kind: failed-load-window-v5`. It does not modify old payloads,
+attempts, completed work, freshness keys or original paid policies.
+Recovery is activated only by explicit continuation, never migration/startup.
+
+The new support kind retains `comparisonIDs` (canonical local inventory order),
+`sourceJobID`, `failedContextKey`, added IDs and the original prefix/draft/
+before/after evidence keys. It deliberately has **no `requestedIDs`** and adds
+no paid candidate-access entry: an unavailable old model response is not invented.
+The failed inventory's exact IDs and reserved size must reproduce before local
+bounded selection can be authenticated. Two spent attempts stay spent and the
+third is final analysis; completed checks and exhausted stages gain no allowance.
+
+Portable **1–76 remain readable** and preserve original semantics. Format **77**
+is chosen only for retained failed-load recovery supports. Older-format declarations
+carrying this new kind reject before adoption. The recovery contains enough bounded
+provenance to replay without requiring the source job's full activity archive.
+Unsupported future support kinds roll back the reader fence without overwriting
+saved work and can retry after repair.
+
+Tests cover failed upgrade preservation, repeated reopen, cancellation/recovery,
+format-77 clone continuation with unchanged spent attempts and completed navigation,
+and unchanged original failed jobs. No reset, fabricated request or repeated paid
+load is required. See [selection bounds and qualification](discovery-performance.md#failed-load-continuation-recovery-2026-12-02).
+
+## Bounded load admission (2026-12-02)
+
+Source SQLite **109 → 110** is an ordered transactional reader fence for new
+`candidateAccess[].loadPolicy: bounded-admission-v3` entries. New replay
+deterministically reconstructs whole admitted units and the explicit requested/
+loaded/unread inventory inside the exact context hash. Navigation still spends
+the same original attempt, with no extra load, retry or verification exemption.
+
+Old unmarked/`exact-budget-v2` loads and `connected-window-v1` selection retain
+their exact prior replay; existing jobs, contexts, semantic keys, attempts and
+completed results are not rewritten or invalidated. New admission is a separate
+branch and never reinterprets an older paid load. Unknown future policies reject
+without overwrite; migration rolls back and can retry after repair.
+
+Portable **1–75 remain readable**. Format **76** is selected only when retained
+jobs have bounded-admission entries; downgrade to 75 or earlier is rejected before
+adoption. Jobs without the new policy retain their prior format selection.
+Tests cover repeated reopen, future-policy rollback/retry, exact paid job
+preservation, portable adoption, and continuation without repeating a load.
+
+No startup model calls or historical backfill are introduced. In particular, a
+historical oversized response absent from its paid navigation ledger cannot be
+reconstructed from a diagnostic manifest as if its exact request were saved.
+Preserve its existing attempt count and original evidence; do not reset the project.
+
+## Connected comparison windows (2026-12-01)
+
+Source SQLite 108 → target 109 is an ordered transactional reader fence for
+`candidateAccess[].windowPolicy: connected-window-v1` and supporting
+`linkedEvidence[].kind: connected-window-v4`. Existing project/job payloads,
+paid policies, receipts, original contexts, record IDs, semantic/freshness keys,
+attempts and completed work are not rewritten. Unknown future window/kind formats
+fail validation without overwrite; failure rolls back the version/ledger and
+permits retry after repair.
+
+Unmarked/v2 paid navigation reconstructs its exact old minimal window. Newly
+dispatched marked navigation uses bounded connected comparison selection. On
+**explicit continuation only**, a compatible old exact load at an unfinished
+proposal step with one or two attempts spent can gain a supporting window:
+
+- Its requested IDs must equal the authenticated original load request.
+- Before/after evidence keys, receipt prefix, unchanged draft and exact added IDs
+  authenticate the local enrichment. Prior paid loads/receipts are not replaced.
+- Up to 128 added identities per window and 32,768 serialized characters across
+  connected recovery entries bound the support ledger. Other historical support
+  kinds retain their original 32-record limit.
+- Current supplements/citation rejections, already-marked loads, completed stages
+  and exhausted attempts remain ineligible. No inference, attempt reset, new
+  allowance or automatic retry is introduced by migration/startup.
+- All surviving proposals still need all mandatory verification; no historical
+  blocker is relabelled as a completed review.
+
+Derived local planning receipts now record `comparisonRecovery: 2`. Older receipts
+containing saved blockers are reconsidered lazily during relevant planning, rather
+than allowing cached negative eligibility to hide the new continuation path.
+Exact context caches and paid evidence are retained; there is no startup backfill.
+
+The related question-status inventory is prompt-only, derived from validated
+question lifecycle states at the selected revision. It does not change persisted
+source/evidence representations, completed-result freshness or semantic authority.
+No additional migration or reassessment is required for those factual counters.
+
+Portable formats 1–74 remain readable with their original marker rules. Exports
+choose **75 only when retained navigation/support needs connected windows**;
+downgraded markers are rejected before adoption. Pure older unmarked/v2 jobs
+continue to export as 73/74 and retain their original replay.
+
+Tests cover future-marker rollback/retry from 108, repeated byte-preserved old
+job reopen, old format-73/74 decoding, new format-75 downgrade refusal, unchanged
+paid load/attempt preservation, prefix/draft/support tampering, clone continuation,
+cancellation and stale edits. Real-project qualification is read-only or uses an
+explicitly authorized isolated copy, never an automatic production migration.
+See [selection bounds and verification](discovery-performance.md#connected-comparison-windows-2026-12-01).
+
+## Candidate turn-state prompt correction (2026-12-01)
+
+SQLite remains 108 and conditional portable formats through 74 are unchanged.
+Search/load-used flags are reconstructed from the current frontier's authenticated
+navigation ledger and live outside persisted data/manifests. Prompt/schema branch
+selection additionally uses the existing spent-attempt count and citation/legacy
+continuation state. No persisted representation, evidence hash, receipt, freshness
+rule, paid policy or completed result changes; no new migration is needed.
+
+Reopen/clone reconstructs the same flags rather than storing or trusting stale UI
+state. Tests retain exact old-job payloads and spent attempts through explicit
+continuation, including a rejected second load, failed requests with no saved
+navigation, new-frontier reset and exhausted-stage refusal. An exhausted earlier
+job stays exhausted. A one-request user-authorized live check on an isolated
+snapshot returned a valid blocker and no questions; it is retained privately, not
+adopted into real project history or used to reset allowance. See
+[verification and the unresolved evidence-window gap](discovery-performance.md#turn-specific-candidate-actions-and-one-request-live-result-2026-12-01).
+
+## Budget-bounded candidate loads and prompt correction (2026-12-01)
+
+Source SQLite 107 → target 108 is a transactional reader fence for the optional
+`candidateAccess[].loadPolicy: exact-budget-v2` marker. Newly dispatched loads
+use this marker to admit complete supporting units by the existing reserved
+96,000-character envelope instead of the expanded-record cap. Search entries
+cannot carry it. Unmarked historical loads retain their original cap, bodies
+and hashes; old entries are never relabelled, replaced or replayed automatically.
+Existing paid prefixes, drafts, policies, attempts, IDs and completed work remain
+unchanged. Failed requests not checkpointed cannot be manufactured from exports.
+No attempt refund, new allowance or automatic request is introduced.
+
+Portable formats 1–73 remain readable. Exports choose **74 only when retained jobs
+contain the new marker**; a downgraded marker is rejected before adoption. Existing
+v3 jobs without marked loads still export as 73. Unsupported future marker/database
+versions fail without overwrite. Upgrade validation uses the existing staged-work
+validation pass; no extra startup scan or payload rewrite is added.
+
+The prompt correction strips obsolete app-owned instructions only while serializing
+candidate requests. It does not change stored base contexts, paid evidence keys,
+source provenance, freshness rules or non-candidate prompts. No data migration
+or semantic reassessment is necessary for this representation correction.
+
+Tests cover 107→108 rollback/retry on an unsupported marker, repeated reopen with
+exact original jobs, old unmarked replay, format-74 downgrade refusal, clone
+continuation without repeating the paid load, unchanged attempts and all mandatory
+verification. Real-project read-only admission checks pass, but no live inference,
+production migration, publication or desktop installation was performed. See
+[reproduction and remaining limits](discovery-performance.md#budget-bounded-comparisons-and-consistent-candidate-prompts-2026-12-01).
+
+## Shared comparison-load accounting correction (2026-12-01)
+
+SQLite remains 107 and conditional portable format 73 is unchanged. Admission
+now charges only requested/support originals outside the already-pinned decision
+set against the 32-additional-original limit. Previously accepted contexts produce
+identical bodies, ordering, manifests and replay keys: only an over-conservative
+rejection changes. No persisted representation, freshness rule or completed
+result changes, so no forward data rewrite or schema migration is necessary.
+
+Existing paid navigation, receipts, attempts and policies stay intact. Failed
+requests whose load IDs were not checkpointed cannot be reconstructed from the
+diagnostic export; this patch does not manufacture or refund that work, reset
+attempts, automatically resume it, or turn exhausted blockers into pending work.
+Tests exercise exact saved navigation replay and upgrade/reopen/portable
+continuation alongside the new large-overlap admission boundary. See
+[verification and limits](discovery-performance.md#shared-comparison-load-accounting-correction-2026-12-01).
+
 ## Bounded candidate comparisons and shared pools (2026-12-01)
 
 Source SQLite 106 → target 107 is a transactional reader fence. No existing

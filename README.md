@@ -29,6 +29,60 @@ helper diagnostics remain collapsed unless you open them.
 
 ## Project status
 
+New comparison loads now tolerate redundant or already-detailed IDs without
+failing the job, while retaining the exact paid request and original attempt
+ceiling. An already-detailed requirement may still need unread supporting
+question/answer evidence. SQLite 114/conditional portable 80 preserve older
+paid replay. The latest user-supplied run produced one question through all 16
+verification batches; a separate redundant-load failure is locally reproduced
+and corrected, not yet newly live-qualified. See
+[current qualification](docs/discovery-performance.md#redundant-comparison-loads-2026-12-02).
+
+The latest updated-build failure exposed a regression in comparison admission:
+some requirements reference saved workspace observations outside their task's
+frozen scope. New scoped loads keep those observations explicitly unread rather
+than failing to load the in-scope requirement/human evidence. Missing human or
+unknown support still prevents admission of that whole unit. SQLite 113/
+conditional portable 79 preserve old paid replay. See
+[latest reproduction and limits](docs/discovery-performance.md#scoped-comparison-admission-2026-12-02).
+
+Explicit continuation can now recover the latest already-failed oversized load
+using a bounded local selection from its saved failed-context inventory. It keeps
+the two spent attempts and missing response history, then permits only the
+remaining final analysis. Fresh recovery prioritizes shared target evidence before
+lexical neighbors; older ID-ordered recovery retains its exact replay.
+SQLite 112/conditional portable 78 preserve these distinct policies. See
+[recovery qualification](docs/discovery-performance.md#failed-load-continuation-recovery-2026-12-02).
+
+The final isolated live check of the latest failure completed all three proposal
+screens without a packing error or evidence blocker in seven requests. It returned
+**zero questions**: recovery is verified for that package, not whole-project
+completeness or useful-question yield. The real project and its attempts were
+unchanged.
+
+The latest diagnostics exposed another load failure: individually fitting
+comparison units exceeded 96,000 characters when combined. New loads now admit
+whole fitting units and explicitly report requested originals that remain unread,
+rather than failing the job before final analysis. SQLite 110/conditional portable
+76 retain older paid replay unchanged. This packing correction is locally
+reproduced, **not live-qualified for useful question generation**; see
+[latest failure and limits](docs/discovery-performance.md#bounded-load-admission-2026-12-02).
+
+Connected comparison windows now retain fitting current decisions and full
+support instead of discarding the whole evidence frontier after a load. The
+captured failed case now includes its missing checkpoint rule within the unchanged
+96,000-character bound. Explicit continuation can enrich an unfinished older paid
+load without repeating it or resetting attempts. SQLite 109/conditional portable
+75 preserve existing work. Prompts now expose legal turn actions and authoritative
+question-status counts rather than guessing whether omitted questions are pending.
+See
+[behavior and qualification](docs/discovery-performance.md#connected-comparison-windows-2026-12-01).
+
+The corrected captured package completed its remaining proposal steps in a live
+isolated-copy check without a failure/evidence blocker, returning **zero new
+questions**. That is an empty bounded screen, not proof of whole-project
+completeness or useful-question yield. The real project was not modified.
+
 Fresh dense question collection gathers independent candidates across up to three
 evidence frontiers, with bounded search/exact comparison loading inside the same
 attempt limit. All candidates share full mandatory verification. Saved paid

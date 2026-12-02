@@ -33,7 +33,7 @@ import { exactEpicCheckKey, type ExactEpicCheck } from "../core/epic-change-impa
 import { prepareExactEpicCheckSource } from "./epic-check-preparation.js";
 import { epicDiscoveryBatch } from "../core/epic-candidate-frontiers.js";
 import { planEpicVerification, epicVerificationContexts, epicCheckBatches, epicReadBatches, epicTotalStages } from "../core/epic-verification.js";
-import { planLinkedEvidenceRecovery, linkedEvidenceStageBase } from "../core/epic-linked-evidence.js";
+import { planLinkedEvidenceRecovery, planConnectedComparisonRecovery, planFailedLoadRecovery, linkedEvidenceStageBase } from "../core/epic-linked-evidence.js";
 import { epicDiagnosticEvidence, epicVerdictRemovals, type EpicDecisionEvent } from "../core/epic-decision-diagnostics.js";
 import { epicReviewBlockedSchema, epicReviewDiagnostic, guardrailVerdictSchema, isStagedPolicy } from "../core/epic-review-types.js";
 import { recordCandidateAccess } from "../core/epic-candidate-access.js";
@@ -868,7 +868,7 @@ export class DiscoveryService {
           validateEpicStages(project, review, staged, batches, proposalCounts, readCollectionSource);
           let checkBatches = epicVerificationContexts(project, batches, staged);
           const prepareChecks = () => {
-            if (staged.phase !== "validate" || staged.nextBatch || work.attempts || staged.verification || staged.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3"].includes(s.kind ?? ""))
+            if (staged.phase !== "validate" || staged.nextBatch || work.attempts || staged.verification || staged.linkedEvidence?.some(s => !["requirement-decisions-v2", "candidate-comparisons-v3", "connected-window-v4", "failed-load-window-v5", "failed-load-priority-v6"].includes(s.kind ?? ""))
               || staged.receipts.some(receipt => receipt.phase === "validate") || !staged.candidates.questions.length && !staged.candidates.requirements.length) return;
             const verification = planEpicVerification(project, batches, staged.candidates, staged.proposalPolicy,
               staged.discoveryPolicy ? "candidate-first-verification-v3" : "relevance-first-epic-verification-v2");
@@ -885,10 +885,14 @@ export class DiscoveryService {
           context = staged.phase === "complete" && (!staged.discoveryPolicy || staged.candidates.questions.length) ? epicStagePublicationContext(batches, staged)
             : epicStageContext(linkedEvidenceStageBase(project, staged, activeBatch(), staged.receipts.length, staged.candidates), staged);
           checkpoint();
-          if (epicPlan.task.recoverLinkedEvidence) {
-            const support = planLinkedEvidenceRecovery(project, review, staged, work.attempts,
-              prior?.epicReviewReport?.blockers.find(blocker => blocker.packageID === review.packageID)?.reason, batches);
-            if (!support) throw new Error("Saved linked-evidence recovery is no longer compatible. Original stages and spent attempts remain saved.");
+          const support = epicPlan.task.recoverLinkedEvidence
+            ? planLinkedEvidenceRecovery(project, review, staged, work.attempts,
+              prior?.epicReviewReport?.blockers.find(blocker => blocker.packageID === review.packageID)?.reason, batches)
+            : prior?.diagnostic ? planConnectedComparisonRecovery(project, staged, work.attempts, batches)
+              ?? planFailedLoadRecovery(project, staged, work.attempts, batches, prior) : undefined;
+          if (epicPlan.task.recoverLinkedEvidence && !support)
+            throw new Error("Saved linked-evidence recovery is no longer compatible. Original stages and spent attempts remain saved.");
+          if (support) {
             (staged.linkedEvidence ??= []).push(support);
             validateEpicStages(project, review, staged, batches, proposalCounts, readCollectionSource);
             context = epicStageContext(linkedEvidenceStageBase(project, staged, activeBatch(), staged.receipts.length, staged.candidates), staged);
