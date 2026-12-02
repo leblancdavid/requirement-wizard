@@ -125,12 +125,15 @@ export function ProcessingQueue({ project, active, progress, refinementProgress,
     for (const activity of running) if (activity.stop) stopActivity(activity.stop);
   };
   if (!diagnostics) return <ActionScope><ProjectStatus working={working}
-    spinner={<Spinner />} progress={<ActivityBar label="Project work" />}
-    label={workflow?.active && workflow.paused ? "Pausing · Saving current progress…" : running[0]?.title ?? (active ? discoveryHeadline : "Reviewing your specification…")}
-    pending={stopDisabled || !!workflow?.active && workflow.paused} disabled={disabled} pause={pauseCurrent} resume={continueSaved} /></ActionScope>;
+    spinner={<Spinner />} progress={<ActivityBar label="Project work"
+      completed={taskCount === 1 ? active ? completed : running[0]?.completed : undefined}
+      total={taskCount === 1 ? active ? total : running[0]?.total : undefined} />}
+    label={workflow?.active && workflow.paused ? "Stopping · Saving current progress…" : taskCount > 1 ? `${taskCount} tasks processing · ${liveStage ?? discoveryHeadline}` : running[0]?.title ?? (active ? discoveryHeadline : "Reviewing your specification…")}
+    pending={stopDisabled || !!workflow?.active && workflow.paused} stop={pauseCurrent} /></ActionScope>;
 
   return <ActionScope>
     <div className="queue-header">
+      {!working && continueSaved && <button className="primary queue-header-action" disabled={disabled} title={`${continueSaved.label}. Uses your AI plan.`} onClick={continueSaved.onClick}>{continueSaved.label}</button>}
       <button className="round-status queue-trigger" aria-label={`Processing & queue: ${headline} · ${waiting.length} waiting${attentionCount ? ` · ${attentionCount} need attention` : ""}`}
         aria-haspopup="dialog" aria-expanded={open} aria-controls="processing-queue" onClick={() => setOpen(true)}>
         {working ? <Spinner /> : <span className="connection-dot" aria-hidden="true" />}

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { startApp } from "./server.js";
 import { ProjectStore } from "../storage/store.js";
 import { OpenCodeCatalog } from "../runtime/catalog.js";
-import { workspaceMenu } from "./menu-check-helpers.js";
+import { workspaceMenu, technicalProcessing, closeTechnicalViews } from "./menu-check-helpers.js";
 import { browserDiagnostics } from "./browser-diagnostics.js";
 import { emptyExecution } from "../core/execution.js";
 
@@ -25,6 +25,8 @@ p = store.get(p.id);
 const failed = store.beginJob(p.id, p.revision).job;
 store.claimJob(failed.id, Date.now() + 60000);
 store.failJob(failed.id, "failed", "Original review diagnostic <script>not executable</script> access_token=private-secret");
+const attentionResponse = structuredClone(store.submissions(p.id).find(item => item.id === response.id)!);
+store.saveSubmission({ ...attentionResponse, status: "completed" });
 let calls = 0;
 const app = await startApp({ store, port: 0,
   catalog: new OpenCodeCatalog("unused", async () => ({ connected: ["openai"], all: [{ id: "openai", name: "OpenAI", models: { fixture: { name: "Fixture" } } }] })),
@@ -44,6 +46,66 @@ try {
   let before = structuredClone(store.get(p.id));
   const footer = page.getByRole("contentinfo", { name: "Discovery controls", exact: true });
   await expect(footer).toBeInViewport();
+  const assertActionBarPosition = async () => {
+    const header = (await page.locator(".topbar").boundingBox())!;
+    const actions = (await page.locator(".design-footer").boundingBox())!;
+    const content = (await page.locator(".tab-content").boundingBox())!;
+    assert.ok(Math.abs(actions.y - header.y - header.height) < 1, "Actions sit directly below tabs");
+    assert.ok(Math.abs(content.y - actions.y - actions.height) < 1, "Content starts below actions");
+  };
+  await assertActionBarPosition();
+  await expect(page.getByRole("region", { name: "Current processing", exact: true })).toHaveCount(0);
+  assert.ok((await page.locator(".topbar").boundingBox())!.height < 80, "Idle desktop header uses one compact row");
+  const assertHeaderRow = async () => {
+    const identity = (await page.locator(".app-header-leading").boundingBox())!;
+    const tabs = (await page.getByRole("tablist", { name: "Workspace", exact: true }).boundingBox())!;
+    assert.ok(identity.x + identity.width <= tabs.x, "Identity precedes the tabs without overlap");
+    assert.ok(Math.abs(identity.y + identity.height / 2 - tabs.y - tabs.height / 2) < 1, "Identity and tabs align on the same row");
+    const content = (await page.locator(".workspace-content").boundingBox())!;
+    assert.ok(Math.abs(tabs.x + tabs.width / 2 - content.x - content.width / 2) < 1, "Tabs are centered above the content, not the remaining header space");
+  };
+  await assertHeaderRow();
+  // A snapshot-backed task exercises the notification without an AI request.
+  const processingSnapshotRoute = `**/api/projects/${p.id}`;
+  let processing = true;
+  let stopped = 0;
+  await page.route(processingSnapshotRoute, async route => {
+    const snapshot = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...snapshot, active: processing } });
+  });
+  await page.route(`**/api/projects/${p.id}/cancel`, async route => {
+    stopped++; processing = false; await route.fulfill({ json: {} });
+  });
+  await page.reload();
+  const status = page.getByRole("region", { name: "Current processing", exact: true });
+  await expect(status).toBeVisible();
+  await expect(status.getByRole("progressbar", { name: "Project work" })).toBeVisible();
+  await expect(status.getByRole("button")).toHaveCount(1);
+  await expect(status.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+  await expect(page.locator(".topbar .project-status")).toHaveCount(0);
+  const activeHeaderHeight = (await page.locator(".topbar").boundingBox())!.height;
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width > 1100) await assertHeaderRow();
+    await assertActionBarPosition();
+    await expect(status).toBeInViewport({ ratio: 1 });
+    const bounds = (await status.boundingBox())!;
+    assert.ok(bounds.y > 844 / 2 && bounds.y + bounds.height <= 844 - 15, "Status floats near the bottom");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  }
+  await page.screenshot({ path: ".reqwizit-state/browser-floating-processing-mobile.png" });
+  await status.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(status).toHaveCount(0);
+  assert.equal(stopped, 1, "Stop dispatches once to the task owner");
+  await page.setViewportSize({ width: 1280, height: 960 });
+  assert.equal((await page.locator(".topbar").boundingBox())!.height, activeHeaderHeight, "Processing never expands the header");
+  processing = true;
+  await page.reload();
+  await expect(status).toBeVisible();
+  processing = false;
+  await expect(status).toHaveCount(0); // Completion disappears on the normal snapshot poll.
+  await page.unroute(processingSnapshotRoute);
+  await page.unroute(`**/api/projects/${p.id}/cancel`);
   await expect(footer.getByRole("button", { name: "Discover", exact: true })).toBeEnabled();
   await expect(footer.getByRole("combobox", { name: "Filter by feature" })).toHaveValue("all");
   await expect(footer.getByRole("combobox", { name: "Filter by feature" }).locator('option[value="all"]')).toHaveText("All epics");
@@ -76,6 +138,11 @@ try {
   await expect(page.locator(".question-cleanup")).toHaveCount(0);
   // Answered questions with failed follow-up must remain reachable from the badge
   // without recreating the duplicate attention list or starting AI work.
+  store.saveSubmission(attentionResponse);
+  await page.reload();
+  await expect(footer.getByRole("button", { name: "Process answers", exact: true })).toBeEnabled();
+  await expect(footer.getByRole("button", { name: "Discover", exact: true })).toHaveCount(0);
+  await expect(footer.getByRole("combobox", { name: "Question batch target" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /^Design/ })).toContainText("1");
   await expect(page.getByRole("button", { name: "To answer 0", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Submitted 0", exact: true })).toBeVisible();
@@ -97,8 +164,34 @@ try {
   const originalAttempt = structuredClone(store.submissions(p.id).find(item => item.id === response.id)!);
   const corrected = store.enqueue(p.id, { id: crypto.randomUUID(), auto: false, research: false, input: { type: "answer", questionID: question.id, questionText: question.text, sourceID: store.get(p.id).questions[0]!.sourceID!, answer: { kind: "answer", text: "Keep reports available offline" } } });
   await page.reload();
+  const processRequests: Record<string, unknown>[] = [];
+  const processRoute = `**/api/projects/${p.id}/process-responses`;
+  await page.route(processRoute, async route => {
+    processRequests.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
+  await footer.getByRole("combobox", { name: "Filter by feature" }).selectOption("project");
+  const processAnswers = footer.getByRole("button", { name: "Process answers", exact: true });
+  await expect(processAnswers).toBeEnabled();
+  await expect(processAnswers).toHaveAccessibleDescription(/across all epics.*no new discovery, web research or coding/);
+  await expect(footer.getByRole("button", { name: "Discover", exact: true })).toHaveCount(0);
+  await expect(footer.getByRole("combobox", { name: "Question batch target" })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(processAnswers).toBeInViewport();
+  assert.equal(processRequests.length, 0, "Navigation and filtering cannot process answers");
+  await processAnswers.click();
+  await expect.poll(() => processRequests.length).toBe(1);
+  assert.deepEqual(processRequests[0]!.submissionIDs, [response.id, corrected.id], "Retain both unfinished answer attempts, even outside the selected epic");
+  assert.equal(processRequests[0]!.research, false);
+  assert.equal(processRequests[0]!.revision, store.get(p.id).revision);
+  await page.reload();
+  await expect(processAnswers).toBeVisible();
+  assert.equal(processRequests.length, 1, "Reload cannot repeat processing");
+  await footer.getByRole("combobox", { name: "Filter by feature" }).selectOption("all");
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await page.unroute(processRoute);
   await expect(page.getByRole("button", { name: "Needs attention 1", exact: true })).toHaveCount(0);
-  await expect(page.locator(".queue-header").getByRole("button", { name: "Process saved responses", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Current processing", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Submitted 1", exact: true }).click();
   await expect(page.getByRole("heading", { name: question.text, exact: true })).toBeVisible();
   store.applyQueued(p.id);
@@ -109,6 +202,8 @@ try {
     await expect(page.getByRole("button", { name: /^Needs attention/ })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /^Design/ })).toContainText("0");
     await expect(page.getByRole("button", { name: "Previous answers 1", exact: true })).toBeVisible();
+    await expect(footer.getByRole("button", { name: "Process answers", exact: true })).toHaveCount(0);
+    await expect(footer.getByRole("button", { name: "Discover", exact: true })).toBeVisible();
   }
   assert.deepEqual(store.submissions(p.id).find(item => item.id === response.id), originalAttempt, "Old diagnostics and paid-work links remain untouched");
   // Intercept dispatch only: verify the existing bounded action and scope without inference.
@@ -130,6 +225,7 @@ try {
   assert.equal(requests[1]!.questionTarget, 10);
   assert.equal(requests[1]!.collectQuestionBatch, true);
   await page.setViewportSize({ width: 390, height: 844 });
+  await assertActionBarPosition();
   await expect(footer).toBeInViewport();
   await expect(footer.getByRole("combobox", { name: "Question batch target" })).toBeInViewport();
   await expect(footer.getByRole("button", { name: "Discover", exact: true })).toBeInViewport();
@@ -142,6 +238,7 @@ try {
   await expect(footer).toHaveCount(0);
   const refinementFooter = page.getByRole("contentinfo", { name: "Refinement controls", exact: true });
   await expect(refinementFooter).toBeInViewport();
+  await assertActionBarPosition();
   await expect(refinementFooter.getByRole("button", { name: "Refine", exact: true })).toBeEnabled();
   await expect(refinementFooter.locator("small")).toHaveCount(0);
   await expect(refinementFooter.getByRole("button", { name: "Refine", exact: true })).toHaveAccessibleDescription(/Uses your AI plan; no coding/);
@@ -162,12 +259,12 @@ try {
   await page.getByText("Organize features", { exact: true }).click();
   await expect(page.getByLabel("Feature for Save reports offline", { exact: true })).toBeVisible();
   await page.getByText("Organize features", { exact: true }).click();
-  await expect(page.locator(".queue-header").getByRole("button", { name: "Continue Design", exact: true })).toBeVisible();
-  await expect(page.locator(".queue-header")).not.toContainText(/batch|checkpoint|request attempts|processing mode/i);
+  await expect(page.getByRole("region", { name: "Current processing", exact: true })).toHaveCount(0);
   await expect(page.locator(".queue-trigger")).toHaveCount(0);
   await page.getByRole("tab", { name: /^Implement/ }).click();
   const buildFooter = page.getByRole("contentinfo", { name: "Planning and implementation controls", exact: true });
   await expect(buildFooter).toBeInViewport();
+  await assertActionBarPosition();
   await expect(buildFooter.getByRole("button", { name: "Prepare plan", exact: true })).toBeDisabled();
   await expect(buildFooter.getByRole("button", { name: "Start implementation", exact: true })).toBeDisabled();
   await expect(buildFooter.locator("small")).toHaveCount(0);
@@ -261,11 +358,11 @@ try {
   });
   await page.route(stopRoute, async (route) => { stops++; running = false; await route.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
   await page.reload();
-  await expect(page.locator(".queue-header").getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
-  await expect(page.locator(".queue-header").getByRole("button", { name: /^Continue/ })).toHaveCount(0);
-  await expect(page.locator(".queue-header")).not.toContainText("You can keep reading and answering questions.");
-  await expect(page.locator(".queue-header")).not.toContainText("internal-stage-marker");
-  await page.locator(".queue-header").getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(status.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+  await expect(status.getByRole("button", { name: /^Continue/ })).toHaveCount(0);
+  await expect(status).not.toContainText("You can keep reading and answering questions.");
+  await expect(status).not.toContainText("internal-stage-marker");
+  await status.getByRole("button", { name: "Stop", exact: true }).click();
   await expect.poll(() => stops).toBe(1);
   await (await workspaceMenu(page)).getByRole("button", { name: "Logs", exact: true }).click();
   await logs.getByLabel("Source", { exact: true }).selectOption("Live status");
@@ -289,10 +386,11 @@ try {
   await page.route(executionStartRoute, async route => { continued.push(route.request().postDataJSON()); await route.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
   await page.reload();
   await expect(page.locator(".project-status")).toContainText("Planning implementation");
-  await page.locator(".queue-header").getByRole("button", { name: "Pause", exact: true }).click();
+  await status.getByRole("button", { name: "Stop", exact: true }).click();
   await expect.poll(() => executionStops).toBe(1);
-  await expect(page.locator(".project-status")).toContainText("Idle");
-  await page.locator(".queue-header").getByRole("button", { name: "Continue planning", exact: true }).click();
+  await expect(status).toHaveCount(0);
+  await (await technicalProcessing(page)).getByRole("button", { name: "Continue planning", exact: true }).click();
+  await closeTechnicalViews(page);
   await expect.poll(() => continued.length).toBe(1);
   assert.equal(continued[0]!.operation, "plan");
   assert.equal(stops, 1, "Planning Pause did not cancel discovery");
@@ -313,7 +411,7 @@ try {
           answerBatch: { savedResponses: 0, waiting: true }, questionBatch: undefined } } });
     });
     await page.reload();
-    await expect(page.locator(".project-status")).toContainText("Idle · Ready when you are");
+    await expect(status).toHaveCount(0);
     await expect(page.locator(".queue-header").getByRole("button")).toHaveCount(0);
     await expect(footer.getByRole("button", { name: "Discover", exact: true })).toBeVisible();
     await page.unroute(snapshotRoute);

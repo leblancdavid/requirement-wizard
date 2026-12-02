@@ -8,6 +8,12 @@
 .project-status { flex: 1; min-width: 0; padding: 10px 12px 15px; position: relative; }
 .topbar .queue-header .project-status { order: 0; flex: 1 1 0; }
 .project-status .status-copy { flex: 1; min-width: 0; }
+.processing-status { position: fixed; z-index: 25; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); display: flex; align-items: center; gap: 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 8px 32px var(--shadow); }
+.processing-status .project-status { display: flex; align-items: center; gap: 10px; margin: 0; padding: 4px 0 16px; }
+.processing-status .project-status > .activity-bar { left: 0; width: 100%; }
+.processing-status .status-copy strong { white-space: normal; overflow-wrap: anywhere; }
+.processing-status > button { flex: 0 0 auto; min-height: 44px; }
+main:has(.processing-status) > .tab-content { padding-bottom: 120px; }
 .project-status > .activity-bar { position: absolute; bottom: 4px; left: 12px; width: calc(100% - 24px); }
 .project-status .status-copy strong, .project-status .status-copy small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .queue-trigger .status-copy strong, .queue-trigger .status-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

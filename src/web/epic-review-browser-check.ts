@@ -407,7 +407,7 @@ try {
   assert.equal(largeAssessmentCalls, 2, "Reload does not repeat a saved batch or start another model request");
   await page.getByRole("tab", { name: /^Design/ }).click();
   await technicalProcessing(page);
-  await page.locator(".queue-header").getByRole("button", { name: "Stop", exact: true }).click();
+  await page.locator(".processing-status").getByRole("button", { name: "Stop", exact: true }).click();
   await expect.poll(() => store.jobs(large.id).at(-1)!.status).toBe("cancelled");
   const stoppedAssessment = structuredClone(store.jobs(large.id).at(-1)!);
   assert.equal(stoppedAssessment.definitionInterruption!.cause, "user-stop");

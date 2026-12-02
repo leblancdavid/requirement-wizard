@@ -976,7 +976,7 @@ try {
   await runQueueAction(page, "Process saved responses only");
   await expect(page.getByRole("dialog", { name: "Processing & queue", exact: true })).toHaveCount(0);
   await expect.poll(() => releases.length).toBe(1);
-  const headerStatus = page.locator(".topbar .round-status");
+  const headerStatus = page.locator(".processing-status .round-status");
   await expect(headerStatus.locator("strong")).toHaveText("Reviewing saved responses…");
   await expect(headerStatus.locator("small")).toHaveCount(0);
   await expect(headerStatus.locator(".activity-spinner")).toBeVisible();
@@ -988,19 +988,19 @@ try {
   assert.ok(headerBounds);
   assert.ok(Math.abs(headerBounds.x) < 1, "Header starts at viewport edge without a sidebar");
   assert.ok(Math.abs(headerBounds.x + headerBounds.width - 1440) < 1, "Header fills available width");
-  const queueBounds = await page.locator(".queue-header").boundingBox();
-  assert.ok(queueBounds && queueBounds.x >= headerBounds.x && queueBounds.x + queueBounds.width <= headerBounds.x + headerBounds.width, "Project controls fit within the header");
+  const queueBounds = await page.locator(".processing-status").boundingBox();
+  assert.ok(queueBounds && queueBounds.x >= 0 && queueBounds.x + queueBounds.width <= 1440, "Floating status fits within the viewport");
   for (const width of [1440, 2666, 1000, 390]) {
     await page.setViewportSize({ width, height: 700 });
     await assertCenteredContent(page, ".workspace-content");
     await assertCenteredContent(page, ".workspace");
-    const processingBounds = await page.locator(".queue-header").boundingBox();
+    const processingBounds = await page.locator(".processing-status").boundingBox();
     const progressBounds = await headerProgress.boundingBox();
     assert.ok(processingBounds && progressBounds);
     if (width > 1100) {
        assert.ok((await header.boundingBox())!.height < 150, "Active desktop header stays compact");
     }
-    assert.ok(progressBounds.y >= processingBounds.y + processingBounds.height, "Progress is a tab below the header controls");
+    assert.ok(progressBounds.y < processingBounds.y, "Progress tab stays above floating status");
     await expect(headerStatus.locator("small")).toHaveCount(0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "Compact header fits the viewport");
     const content = page.locator(".tab-content");
@@ -1035,27 +1035,24 @@ try {
       }
       return [...rows.values()];
     });
-    for (const row of tabRows) assert.ok(Math.abs((row.left + row.right) / 2 - width / 2) < 1, "Each header tab row is horizontally centered, including mobile wrapping");
+    const tabsBounds = (await workspaceTabs.boundingBox())!;
+    for (const row of tabRows) assert.ok(Math.abs((row.left + row.right) / 2 - (tabsBounds.x + tabsBounds.width / 2)) < 1, "Each tab row is centered within its navigation area, including mobile wrapping");
+    if (width > 1100) {
+      const identity = (await header.locator(".app-header-leading").boundingBox())!;
+      assert.ok(Math.abs(identity.y + identity.height / 2 - (tabsBounds.y + tabsBounds.height / 2)) < 1, "Desktop identity and tabs share one row");
+      assert.ok((await header.boundingBox())!.height < 80, "Single-row desktop header stays compact");
+    }
     await expect(workspaceTabs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const headerInk = await header.evaluate((element) => getComputedStyle(element).color);
-    const surfaceHex = await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--surface").trim());
-    const surfaceColor = `rgb(${[1, 3, 5].map((start) => parseInt(surfaceHex.slice(start, start + 2), 16)).join(", ")})`;
-    for (const control of [headerStatus, ...await header.locator(".queue-header-action").all()]) {
-      await expect(control).toHaveCSS("color", headerInk);
-      await expect(control).not.toHaveCSS("background-color", surfaceColor);
-    }
-    await expect(headerStatus.locator("strong")).toHaveCSS("color", headerInk);
-    await expect(headerStatus.locator("strong")).toHaveCSS("color", headerInk);
-    await expect(headerStatus.locator(".activity-spinner")).toHaveCSS("color", headerInk);
-    await expect(header.locator(".activity-bar > span")).toHaveCSS("background-color", headerInk);
+    await expect(page.locator(".processing-status")).toHaveCSS("position", "fixed");
     await expect(workspaceTabs.getByRole("tab", { selected: true })).toHaveCSS("border-bottom-color", headerInk);
     for (const name of ["Design", "Specification", "Implement", "Activity"]) {
       await expect(workspaceTabs.getByRole("tab", { name: new RegExp(name) })).toBeInViewport({ ratio: 1 });
       await expect(workspaceTabs.getByRole("tab", { name: new RegExp(name) })).toHaveCSS("color", headerInk);
     }
     if (width >= 1440) assert.ok((await header.boundingBox())!.height < 220, "Desktop header uses a compact summary instead of a narrow, tall progress card");
-    assert.ok((await workspaceTabs.boundingBox())!.y >= (await page.locator(".queue-header").boundingBox())!.y + (await page.locator(".queue-header").boundingBox())!.height, "Workspace tabs sit below current processing controls");
-    await expect(header.getByRole("button", { name: "Pause", exact: true })).toBeInViewport();
+    assert.ok(processingBounds.y > 350, "Processing status floats near the bottom");
+    await expect(page.locator(".processing-status").getByRole("button", { name: "Stop", exact: true })).toBeInViewport();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "Sticky header fits viewport");
     await page.screenshot({ path: resolve(`.reqwizit-state/header-${width}.png`) });
     await (await applicationMenu(page)).getByRole("button", { name: "Logs", exact: true }).click();
@@ -1150,25 +1147,25 @@ try {
   await expect(page.getByText(/^Recent completed work/)).toHaveCount(0);
   await closeTechnicalViews(page);
   await expect(page.getByRole("dialog", { name: "Processing & queue", exact: true })).toHaveCount(0);
-  const headerControls = page.locator(".queue-header");
+  const headerControls = page.locator(".processing-status");
   // Submission completion may precede the end of its background follow-up.
   // Stop the still-active work rather than trying to start a concurrent round.
-  await expect(headerControls.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(headerControls.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await headerControls.getByRole("button", { name: "Pause", exact: true }).focus();
+  await headerControls.getByRole("button", { name: "Stop", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(headerControls.getByRole("button", { name: "Process saved responses", exact: true })).toBeVisible();
+  await expect(headerControls).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Processing & queue", exact: true })).toHaveCount(0);
   assert.equal(store.jobs(store.list()[0]!.id).at(-1)!.status, "cancelled", "Header Stop cancels discovery without opening the drawer");
   await page.reload();
-  await expect(headerControls.getByRole("button", { name: "Process saved responses", exact: true })).toBeInViewport();
+  await expect(headerControls).toHaveCount(0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "Header resume fits mobile width");
   const callsBeforeResume = releases.length;
   await runQueueAction(page, "Process saved responses only");
   await expect.poll(() => releases.length).toBe(callsBeforeResume + 1);
   await expect(page.getByRole("dialog", { name: "Processing & queue", exact: true })).toHaveCount(0);
-  await headerControls.getByRole("button", { name: "Pause", exact: true }).click();
-  await expect(headerControls.getByRole("button", { name: "Process saved responses", exact: true })).toBeVisible();
+  await headerControls.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(headerControls).toHaveCount(0);
    await page.getByRole("tab", { name: /^Design/ }).click();
   await page.getByRole("button", { name: /Previous answers/ }).click();
   await expect(detailsCard.locator(".answer-preview")).toHaveText("Corrected job details");
@@ -1208,7 +1205,7 @@ try {
   await discoveryActions(page);
   await expect(page.locator(".gap-controls").getByRole("button", { name: "Discover", exact: true })).toBeDisabled();
   await expect(page.locator(".queue-header").getByRole("button", { name: "Discover missing decisions" })).toHaveCount(0);
-   await expect(page.locator(".queue-header").getByRole("button", { name: "Continue project scan", exact: true })).toBeDisabled();
+    await expect(page.locator(".processing-status")).toHaveCount(0);
   await page.getByRole("tab", { name: /^Specification/ }).click();
   await expect(page.getByRole("button", { name: "Start new scan", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Source initialization" })).toContainText("batches saved");
@@ -1344,12 +1341,12 @@ try {
     assert.equal(store.get(reviewProject.id).requirements.find((r) => r.statement === "Export jobs as CSV")!.status, "accepted");
     assert.equal(store.jobs(reviewProject.id).length, reviewJobs);
     assert.equal(reviewReleases.length, 0);
-     await expect(page.locator(".project-status")).toContainText("Idle · Ready when you are"); // Header reports active work; durable blockers remain on the submitted item.
+     await expect(page.locator(".project-status")).toHaveCount(0); // Durable blockers remain on the submitted item.
     await reviewPanel.getByRole("button", { name: /Submitted/ }).click();
     await expect(reviewPanel).toContainText("too much related information to review in one step");
     await expect(reviewPanel).toContainText("Your response is saved");
     await page.reload();
-     await expect(page.locator(".project-status")).toContainText("Idle · Ready when you are");
+     await expect(page.locator(".project-status")).toHaveCount(0);
      const retainedApproval = structuredClone(store.get(reviewProject.id).requirements.find((r) => r.statement === "Export jobs as CSV")!);
      const retainedAttempts = store.submissions(reviewProject.id).length;
      await runQueueAction(page, "Process saved responses only");
@@ -1665,7 +1662,7 @@ try {
      await page.getByRole("tab", { name: /Specification/ }).click();
       await (await specificationActions(reviewPanel)).getByRole("button", { name: "Improve requirements", exact: true }).click();
        await expect(page.locator(".project-status")).toContainText("Refining requirements");
-      await expect(page.locator(".project-status [role=progressbar]")).not.toHaveAttribute("aria-valuenow");
+      await expect(page.locator(".project-status [role=progressbar]")).toHaveAttribute("aria-valuenow", "0");
       await processingQueue(page);
      const refinementDrawer = page.getByRole("dialog", { name: "Processing & queue", exact: true });
      await expect(refinementDrawer).toContainText("Step 2 of 2 · Wording cleanup");
@@ -2005,7 +2002,7 @@ try {
         await page.reload(); await processingQueue(page); await expect(sharedQueueTrigger).toContainText("Main verification");
         await sharedQueue.getByRole("button", { name: "Stop implementation", exact: true }).click();
        await expect(sharedQueue.getByRole("button", { name: "Stop implementation", exact: true })).toHaveCount(0);
-         await expect(page.locator(".project-status")).toContainText("Idle");
+         await expect(page.locator(".project-status")).toHaveCount(0);
         await expect(sharedQueueTrigger.getByRole("progressbar")).toHaveCount(0);
         await expect(sharedQueueTrigger.locator(".activity-spinner")).toHaveCount(0);
         await expect(sharedQueue.getByText(/^Recent background work/)).toHaveCount(0);
@@ -2014,19 +2011,19 @@ try {
         const backgroundAssessment = backgroundLogs.locator(".log-record").filter({ hasText: "fixture-context-block" });
         await expect(backgroundAssessment).toContainText("Assessment stopped; earlier results retained.");
         queueAssessment.status = "failed"; queueAssessment.diagnostic = "Verification command failed; local assessment retained.";
-          await expect(page.locator(".project-status")).toContainText("Idle");
+          await expect(page.locator(".project-status")).toHaveCount(0);
         await expect(backgroundAssessment).toContainText("Verification command failed; local assessment retained.");
         queueAssessment.status = "completed"; queueAssessment.diagnostic = "Verified main assessment finished.";
          await expect(backgroundAssessment).toContainText("Verified main assessment finished.");
          await backgroundLogs.getByRole("button", { name: "Back to workspace", exact: true }).click();
-         await expect(page.locator(".project-status")).toContainText("Idle");
+         await expect(page.locator(".project-status")).toHaveCount(0);
         await page.keyboard.press("Escape");
          queueHasWaiting = false;
          queueAssessment.status = "interrupted";
-         await expect(page.locator(".project-status")).toContainText("Idle");
+         await expect(page.locator(".project-status")).toHaveCount(0);
          await expect(page.locator(".project-status").getByRole("progressbar")).toHaveCount(0);
          await page.reload();
-         await expect(page.locator(".project-status")).toContainText("Idle");
+         await expect(page.locator(".project-status")).toHaveCount(0);
         await page.unroute(snapshotRoute);
        await page.unroute(`**/api/projects/${listing.id}/cancel-help`);
         await page.unroute(`**/api/projects/${listing.id}/execution-stop`);
@@ -2472,7 +2469,7 @@ try {
               }
               await expect(reviewPanel.getByRole("button", { name: /^Submitted/ })).toHaveText("Submitted 0");
               await expect(reviewPanel).toContainText("No reviews awaiting follow-up");
-               await expect(page.locator(".project-status")).not.toContainText("needs attention");
+               await expect(page.locator(".project-status")).toHaveCount(0);
                await reviewPanel.getByRole("button", { name: /^History/ }).click();
                await expandReviewEpics();
                await expect(reviewPanel.getByRole("region", { name: "Resolved review attempt" })).toHaveCount(3);
@@ -2635,7 +2632,7 @@ try {
    assert.deepEqual(store.get(gapProject.id).requirements, gapOriginal.requirements);
    assert.deepEqual(store.get(gapProject.id).sources, gapOriginal.sources);
      // Completed reuse is saved diagnostic history, not current queue activity.
-     await expect(page.locator(".project-status")).toContainText("Idle");
+     await expect(page.locator(".project-status")).toHaveCount(0);
     await processingQueue(page);
     const gapQueue = page.getByRole("dialog", { name: "Processing & queue", exact: true });
     await expect(gapQueue.getByRole("region", { name: "Gap exploration backlog", exact: true })).toHaveCount(0);

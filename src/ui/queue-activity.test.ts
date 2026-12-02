@@ -16,22 +16,19 @@ import { ProcessingPreferences as ProcessingSettings, ProcessingSettings as Proj
 import { ProjectReviewPermission, additionalReview, savedResponseReviewRequest } from "./project-review-permission.js";
 import { emptyMaintenance, maintenanceLimits } from "../core/maintenance.js";
 
-test("project status is idle without a start action and swaps saved continuation for pause", () => {
-  const render = (working: boolean, resume?: () => void, pending = false) => renderToStaticMarkup(createElement(ProjectStatus, {
-    working, label: "Planning implementation", pending, disabled: false,
-    pause() { assert.fail("Rendering cannot pause work"); }, resume: resume && { label: "Continue planning", onClick: resume },
+test("project status disappears when idle and offers only Stop while working", () => {
+  const render = (working: boolean, pending = false) => renderToStaticMarkup(createElement(ProjectStatus, {
+    working, label: "Planning implementation", pending,
+    stop() { assert.fail("Rendering cannot stop work"); },
   }));
   const idle = render(false);
-  assert.match(idle, /Idle · Ready when you are/);
-  assert.doesNotMatch(idle, /<button|answering questions|Questions in Design/);
-  const saved = render(false, () => assert.fail("Rendering cannot resume work"));
-  assert.match(saved, />Continue planning<\/button>/);
-  assert.doesNotMatch(saved, />Pause<\/button>/);
-  const working = render(true, () => assert.fail("Rendering cannot resume work"));
+  assert.equal(idle, "");
+  const working = render(true);
   assert.match(working, /Planning implementation/);
-  assert.match(working, />Pause<\/button>/);
-  assert.doesNotMatch(working, />Continue planning<\/button>|>Stop<\/button>|Cancel current work|answering questions/);
-  assert.match(render(true, undefined, true), /disabled=""/);
+  assert.match(working, />Stop<\/button>/);
+  assert.equal((working.match(/<button/g) ?? []).length, 1);
+  assert.doesNotMatch(working, /Continue planning|Pause|Cancel current work|answering questions/);
+  assert.match(render(true, true), /disabled=""/);
 });
 
 test("execution continuation retains the chosen process and does not revive older work", () => {

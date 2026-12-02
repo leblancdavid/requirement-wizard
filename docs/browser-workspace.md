@@ -1,5 +1,52 @@
 # Browser workspace, epics, and estimated completeness
 
+## Compact workspace layout (2026-12-02)
+
+The compact header contains the project identity, connection and workspace tabs.
+Above 1,100 CSS pixels, identity and tabs share one vertically centered row with
+reduced header padding. Equal flexible columns on either side of the tabs center
+navigation over the content, rather than over the space left beside the title.
+Long project/connection labels truncate within their own column instead of
+shifting or overlapping navigation. Smaller windows retain centered, wrapping tabs below the
+identity so navigation remains reachable without horizontal scrolling.
+Design, Specification and Implement action bars now sit directly below the tabs,
+above the independently scrolling content (including on mobile).
+
+Active processing appears in a non-blocking floating panel near the bottom of the
+window, with the current task, a progress bar and only **Stop**. Known evidence-step
+counts use measured progress; unknown duration stays indeterminate. Stop routes to
+the actual work owner even after switching tabs, retaining the existing saved-work
+and cancellation behavior. The panel disappears when no task is active; idle,
+completed and failed tasks do not leave a status card behind. Content has extra
+bottom scroll clearance while the panel is visible.
+
+Start/refine/build controls remain in their tab action bars. Saved continuation and
+advanced queue controls remain available through Activity & logs → Logs → Technical
+processing controls. This is presentation-only: no persisted formats, fingerprints,
+paid attempts, polling cadence or model requests change; no migration is needed.
+
+In Design, unfinished processable answers replace **Questions**, **Discover** and
+**Find more** with **Process answers**. The epic filter stays available, but this
+action processes saved answers across all epics (up to the existing 128-response
+bound), not just the visible epic. It uses the existing revision-checked saved
+response path, without new discovery, research or coding. Conflict resolution and
+exact-job additional-usage rules remain in force; any applicable four-request
+extension is disclosed by the button's accessible guidance and existing review
+permission card. Archived, superseded, resolved and conflicted attempts are not
+selected. While answers are processing the button remains disabled; after all
+eligible answers finish, the question target and Discover return. Viewing/filtering
+or reloading never starts processing. No saved formats or permission budgets change.
+
+Deterministic layout checks cover desktop/mobile placement, completion dismissal,
+one Stop control, task-owner routing after tab changes and unchanged saved state.
+The latest centered-tabs/Process answers follow-up passed type checking, 25 focused
+UI tests, UI build, diff checking and the full `npm run test:browser`
+lifecycle (including posttest runners) passed with deterministic adapters. No live
+model calls were made. The separately invoked legacy
+`definition-continuous-browser-check.ts` stops earlier at its outdated
+“until finished or you pause” copy expectation; that standalone flow is not
+qualified by this change.
+
 New comparison loads tolerate repeated and already-detailed record IDs within
 the same charged attempt. This avoids a fatal redundant-read error and can expose
 supporting originals that were not previously detailed. It never grants another
@@ -1108,6 +1155,11 @@ rejection reasons or prove completeness. Real-project request savings remain
 unverified; see [preservation and limits](migrations.md#exact-dependency-equivalent-completed-discovery-2026-11-12).
 
 ## Task status and explicit footer actions (2026-11-12)
+
+Historical layout below: superseded by the
+[compact workspace layout](#compact-workspace-layout-2026-12-02). Saved task
+semantics remain; status now floats at the bottom, idle status is hidden, and
+continuation shortcuts are in the technical controls rather than the header.
 
 The top status bar now names the current high-level task, or says **Idle · Ready
 when you are** when no worker is running. It no longer suggests that questions

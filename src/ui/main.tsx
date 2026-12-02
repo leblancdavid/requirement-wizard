@@ -522,7 +522,7 @@ function App() {
     if (await submit({ type: "answer", questionID: question.id, questionText: question.text, sourceID: question.sourceID ?? null, answer: { kind, text } }, question.id, previous?.status === "queued" ? previous.id : undefined)) {
       if (drafts.current.get(question.id)?.text === text) drafts.current.delete(question.id);
       setExpandedQuestion(null); setSavedMessage({ id: question.id, text: data?.workflow?.answerBatch?.waiting
-        ? "Answer saved. Keep answering, then choose Continue when you are ready."
+        ? "Answer saved. Keep answering, then choose Process answers when you are ready."
         : previous || question.sourceID ? "Correction saved. Related requirements may need review when it is applied." : "Answer saved." });
     }
   };
@@ -535,14 +535,14 @@ function App() {
     window.requestAnimationFrame(() => { const card = document.getElementById(`saved-conflict-${conflict.submissionID}`); card?.scrollIntoView({ block: "start" }); card?.focus(); });
     return true;
   };
-  const processBlocking = (ids: string[]) => {
+  const processBlocking = (ids: string[], allowResearch = research) => {
     if (focusSavedConflict(ids)) return;
     const blocked = data?.submissions.find(s => ids.includes(s.id) && data.jobs.some(j => j.id === s.jobID && j.answerGroupClarification && !j.answerGroupClarification.savedText));
     if (blocked) { openIssue(blocked.id); return; }
     void act(async () => {
       if (!project || !data) return;
       if (connectionChanged) throw new Error("Save your connection and model selection in Settings before processing.");
-      await api(`projects/${project.id}/process-responses`, savedResponseReviewRequest(project, data.submissions, data.jobs, ids, project.model.connectionID ? false : research));
+      await api(`projects/${project.id}/process-responses`, savedResponseReviewRequest(project, data.submissions, data.jobs, ids, project.model.connectionID ? false : allowResearch));
     });
   };
   const processSavedResponses = () => void act(async () => {
@@ -661,6 +661,11 @@ function App() {
     || !!item.resolutions?.length && ["saved", "processing", "needs-attention"].includes(item.status)) ?? [];
   const issueHistory = data?.submissions.filter((s) => issueRequirementID ? s.input.type === "review" && s.input.requirementID === issueRequirementID : issueQuestion ? s.input.type === "answer" && s.input.questionID === issueQuestion.id : s.id === issueSubmission?.id) ?? [];
   const resolvedAttempts = useMemo(() => project && data ? resolvedReviewAttempts(project, data.submissions) : new Map(), [project, data?.submissions]);
+  const answersToProcess = useMemo(() => data?.submissions.filter(item => item.input.type === "answer"
+    && !item.archivedAt && !item.conflict && !resolvedAttempts.has(item.id)
+    && ["queued", "saved", "processing", "needs-attention"].includes(item.status)) ?? [], [data?.submissions, resolvedAttempts]);
+  const answerIDsToProcess = answersToProcess.filter(item => item.status !== "processing").slice(0, 128).map(item => item.id);
+  const answerAllowance = project && data && answerIDsToProcess.length ? additionalReview(project, data.submissions, data.jobs, answerIDsToProcess) : undefined;
   const reviewPermission = project && data ? additionalReview(project, data.submissions, data.jobs) : undefined;
   const noteReview = data?.submissions.find(item => item.id === noteReviewID && item.input.type === "note") ?? designAttention.find(item => item.input.type === "note");
   const otherSavedNotes = designAttention.filter(item => item.input.type === "note" && item.id !== noteReview?.id);
@@ -733,12 +738,30 @@ function App() {
         selectProject={(projectID) => { setTab("discover"); setID(projectID); setCreating(false); navigate("workspace"); }}
         settings={() => navigate("settings")} logs={() => openLogs()} reportError={setError} />
         <div className="app-header-title"><div className="app-header-title-row"><h1 ref={pageHeading} tabIndex={-1}>{showSettings ? "Settings" : creating ? opening ? "Open Reqwizit project" : "New project" : project?.name ?? "Your next idea starts here."}</h1><HeaderActivity /></div><small>{showSettings ? project && !creating ? `Settings for ${project.name} · Active connection: ${activeConnection}` : "AI connections and workspace preferences" : project && !creating ? `Active connection: ${activeConnection}` : "Local workspace"}</small></div></div>
-        {processingControls()}
         {!showSettings && project && summary && data && !creating && <div className="tabs main-tabs" role="tablist" aria-label="Workspace">{([ ["discover", "Design"], ["review", "Specification"], ["implementation", "Implement"], ["progress", `Progress (${mapProgress!.percent}%)`], ["history", "Activity & logs"] ] as const).map(([key, label]) => {
           const active = logState.open ? key === "history" : tab === key || key === "history" && tab === "research";
           return <button key={key} role="tab" aria-selected={active} className={active ? "active" : ""} onClick={() => setTab(key)}>{label}{key === "discover" && <span title="Questions and reviews needing attention">{designItems.size}</span>}{key === "review" && <span title="Requirements and conflicts needing a decision">{specificationAttention}</span>}{key === "implementation" && <span>{implementationRemaining}</span>}</button>;
         })}</div>}
       </header>
+      {processingControls()}
+      {!showSettings && !logState.open && !creating && project && summary && data && (tab === "discover" || tab === "review") && <footer className="design-footer" role="contentinfo" aria-label={tab === "discover" ? "Discovery controls" : "Refinement controls"}>
+        <div className="design-footer-inner gap-controls">
+          <label className="area-filter">Epic<select aria-label={tab === "discover" ? "Filter by feature" : "Refinement scope"} value={epicID} onChange={event => setEpicID(event.target.value)}><option value="all">All epics</option>{epics.map(epic => <option key={epic.id} value={epic.id}>{areaTitle(epic)}</option>)}</select></label>
+          {tab === "discover" && !answersToProcess.length && <label className="area-filter question-target" title="Soft target for Discover and the next Continue specification action. Discover respects the selected epic. Coordinated collection covers all epics, up to 64 requests/four work windows; Find more grants only one additional window. Selecting a target starts no work. Blockers may yield fewer questions.">Questions<select aria-label="Question batch target" value={questionTarget} disabled={busy} onChange={event => {
+            const value = Number(event.target.value); setQuestionTarget(value); localStorage.setItem(`reqwizit-question-target:${project.id}`, String(value));
+          }}>{[...new Set([1, 5, 10, questionTarget])].sort((a, b) => a - b).map(value => <option key={value} value={value}>{value}</option>)}</select></label>}
+          {tab === "discover" && answersToProcess.length > 0 ? <ActionButton className="primary" reason={discoveryReason}
+            tooltip={`Process saved answers across all epics, up to 128 at a time. Uses your AI plan; no new discovery, web research or coding.${answerAllowance ? " Continuing this saved step includes up to four additional AI requests; previous usage is retained." : ""}`}
+            disabled={busy || connectionChanged || needsInitialization || !answerIDsToProcess.length}
+            onClick={() => processBlocking(answerIDsToProcess, false)}>Process answers</ActionButton>
+            : tab === "discover" ? <ActionButton className="primary" reason={discoveryReason} tooltip={`Find missing decisions for ${selectedEpic ? areaTitle(selectedEpic) : "all epics"}. Uses your AI plan. Soft target: ${questionTarget} pending questions; up to ten work windows or 15 minutes. Blockers can yield fewer questions.`} tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={() => void act(reviewEpic, "Finding questions…")}>Discover</ActionButton>
+            : <ActionButton className="primary" reason={discoveryReason} tooltip="Improve requirements for review in the selected epics: check wording, duplicates and conflicting choices. Uses your AI plan; no coding." tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={refineRequirements}>Refine</ActionButton>}
+          {tab === "discover" && !answersToProcess.length && epicID === "all" && data.workflow?.canCollectMore && <ActionButton className="secondary" disabled={busy || connectionChanged || needsInitialization}
+            tooltip="Find more independent questions across project areas in one additional work window, using your AI plan. Existing questions remain; no answers or assessments are processed."
+            onClick={() => configureWorkflow("collect-more")}>Find more before processing answers</ActionButton>}
+        </div>
+      </footer>}
+      {!showSettings && !logState.open && !creating && project && summary && data && tab === "implementation" && <footer className="design-footer" role="contentinfo" aria-label="Planning and implementation controls"><div className="design-footer-inner gap-controls" ref={setImplementationFooter} /></footer>}
       <div className="tab-content">
       <div className="workspace-content">
       {!showSettings && (tab === "history" || tab === "research" || logState.open) && <div className="activity-workspace">
@@ -869,7 +892,7 @@ function App() {
               <div className="filter-row" aria-label="Question filters">{([ ["open", "To answer"], ["answered", "Previous answers"], ["later", "Deferred / delegated"], ["submitted", "Submitted"] ] as const).map(([key, label]) => <button key={key} aria-pressed={questionFilter === key} className={questionFilter === key ? "active" : ""} onClick={() => { setQuestionFilter(key); setExpandedQuestion(null); }}>{label} <span>{scopedQuestions.filter((q) => key === "submitted" ? queuedQuestionIDs.has(q.id) : !queuedQuestionIDs.has(q.id) && (key === "open" ? q.status === "pending" : key === "answered" ? q.status === "answered" : ["deferred", "delegated"].includes(q.status))).length}</span></button>)}{(attentionQuestions.length > 0 || questionFilter === "attention") && <button aria-pressed={questionFilter === "attention"} className={questionFilter === "attention" ? "active" : ""} onClick={() => { setQuestionFilter("attention"); setExpandedQuestion(null); }}>Needs attention <span>{attentionQuestions.length}</span></button>}</div>
               {questionFilter === "attention" && <p>Saved answers needing review across all epics. Open a question below to review its saved response.</p>}
               {savedMessage && <div className="save-notice" role="status">{savedMessage.text} <button className="quiet" onClick={() => { const q = project.questions.find((q) => q.id === savedMessage.id); setQuestionFilter(queuedQuestionIDs.has(savedMessage.id) ? "submitted" : q?.status === "answered" ? "answered" : "later"); setExpandedQuestion(savedMessage.id); }}>Edit answer</button><button className="quiet" aria-label="Dismiss saved message" onClick={() => setSavedMessage(null)}>×</button></div>}
-              {visibleQuestions.length === 0 && <div className="empty-card"><h3>{questionFilter !== "open" ? "No responses in this view yet." : attentionQuestions.length ? "A saved answer needs your attention." : queuedQuestionIDs.size ? "Your responses are in the queue." : "Ready for the next questions?"}</h3><p>{questionFilter === "open" ? attentionQuestions.length ? "Choose Needs attention above to review your saved answers. You do not need to enter them again." : "Choose an epic below and Discover to find more questions. No open questions does not mean the specification is complete." : "Use the filters above to answer questions or revisit a saved response."}</p></div>}
+              {visibleQuestions.length === 0 && <div className="empty-card"><h3>{questionFilter !== "open" ? "No responses in this view yet." : attentionQuestions.length ? "A saved answer needs your attention." : queuedQuestionIDs.size ? "Your responses are in the queue." : "Ready for the next questions?"}</h3><p>{questionFilter === "open" ? attentionQuestions.length ? "Choose Needs attention above to review your saved answers. You do not need to enter them again." : "Choose an epic above and Discover to find more questions. No open questions does not mean the specification is complete." : "Use the filters above to answer questions or revisit a saved response."}</p></div>}
               {project.questions.filter((question) => question.status === "retired" && drafts.current.get(question.id)?.text.trim()).map((question) => <article className="question-card" key={question.id}><h3>Draft retained: {question.text}</h3><p>This question was retired during discovery. Your draft is still here; you can save it as a project note.</p><p className="source-excerpt">{drafts.current.get(question.id)!.text}</p><button className="secondary" disabled={sending.includes(question.id)} onClick={() => void submit({ type: "note", text: drafts.current.get(question.id)!.text, epicID: "project" }, question.id).then((saved) => { if (saved) { drafts.current.delete(question.id); void load(); } })}>Save draft as note</button></article>)}
               <Pagination paging={questionPaging} label="Design" onNavigate={() => setExpandedQuestion(null)} />
               {pagedQuestions.some((q) => captureAnswerScope(project, q.id)) && <aside className="save-notice" aria-label="Targeted answer scope"><p>Some questions here explicitly link to requirements. Their queued follow-up is limited to those linked records; broader feature/shared constraints belong in Add information.</p><details><summary>Which answers are targeted?</summary>{pagedQuestions.filter((q) => captureAnswerScope(project, q.id)).map((q) => <p key={q.id}>{q.text} · {captureAnswerScope(project, q.id)!.requirementIDs.length} linked requirements</p>)}</details></aside>}
@@ -925,20 +948,6 @@ function App() {
       </div>
       </div>
       </div>
-      {!showSettings && !logState.open && !creating && project && summary && data && (tab === "discover" || tab === "review") && <footer className="design-footer" role="contentinfo" aria-label={tab === "discover" ? "Discovery controls" : "Refinement controls"}>
-        <div className="design-footer-inner gap-controls">
-          <label className="area-filter">Epic<select aria-label={tab === "discover" ? "Filter by feature" : "Refinement scope"} value={epicID} onChange={event => setEpicID(event.target.value)}><option value="all">All epics</option>{epics.map(epic => <option key={epic.id} value={epic.id}>{areaTitle(epic)}</option>)}</select></label>
-          {tab === "discover" && <label className="area-filter question-target" title="Soft target for Discover and the next Continue specification action. Discover respects the selected epic. Coordinated collection covers all epics, up to 64 requests/four work windows; Find more grants only one additional window. Selecting a target starts no work. Blockers may yield fewer questions.">Questions<select aria-label="Question batch target" value={questionTarget} disabled={busy} onChange={event => {
-            const value = Number(event.target.value); setQuestionTarget(value); localStorage.setItem(`reqwizit-question-target:${project.id}`, String(value));
-          }}>{[...new Set([1, 5, 10, questionTarget])].sort((a, b) => a - b).map(value => <option key={value} value={value}>{value}</option>)}</select></label>}
-          {tab === "discover" ? <ActionButton className="primary" reason={discoveryReason} tooltip={`Find missing decisions for ${selectedEpic ? areaTitle(selectedEpic) : "all epics"}. Uses your AI plan. Soft target: ${questionTarget} pending questions; up to ten work windows or 15 minutes. Blockers can yield fewer questions.`} tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={() => void act(reviewEpic, "Finding questions…")}>Discover</ActionButton>
-            : <ActionButton className="primary" reason={discoveryReason} tooltip="Improve requirements for review in the selected epics: check wording, duplicates and conflicting choices. Uses your AI plan; no coding." tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={refineRequirements}>Refine</ActionButton>}
-          {tab === "discover" && epicID === "all" && data.workflow?.canCollectMore && <ActionButton className="secondary" disabled={busy || connectionChanged || needsInitialization}
-            tooltip="Find more independent questions across project areas in one additional work window, using your AI plan. Existing questions remain; no answers or assessments are processed."
-            onClick={() => configureWorkflow("collect-more")}>Find more before processing answers</ActionButton>}
-        </div>
-      </footer>}
-      {!showSettings && !logState.open && !creating && project && summary && data && tab === "implementation" && <footer className="design-footer" role="contentinfo" aria-label="Planning and implementation controls"><div className="design-footer-inner gap-controls" ref={setImplementationFooter} /></footer>}
     </main>
   </div></ActionScope></LogProject.Provider>;
 }

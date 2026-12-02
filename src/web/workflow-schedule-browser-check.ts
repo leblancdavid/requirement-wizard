@@ -72,7 +72,8 @@ try {
    await page.reload(); await openQueue(); await expect(progress).toContainText("0 saved reviews current");
    assert.equal(calls, 0); assert.deepEqual(store.workflow(p.id).grant, grant);
   await app.close(); app = await startApp(options);
-  await page.goto(app.origin); await expect(page.locator(".project-status")).toBeVisible();
+  await page.goto(app.origin); await expect(page.getByRole("tablist", { name: "Workspace", exact: true })).toBeVisible();
+  await expect(page.locator(".project-status")).toHaveCount(0);
   await openQueue(); await expect(queue.getByRole("button", { name: "Continue specification", exact: true })).toBeVisible();
    assert.equal(calls, 0); assert.deepEqual(store.workflow(p.id).grant, grant); assert.deepEqual(store.get(p.id), before);
   await page.setViewportSize({ width: 390, height: 844 });
