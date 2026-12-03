@@ -1,5 +1,18 @@
 # Data migrations and upgrade compatibility
 
+## Conflict guidance comparison context (2026-12-03)
+
+No schema migration is required. Fresh advisory conflict-guide requests now load
+current competing requirements named by exact ID in the blocker, with their direct
+original sources and enclosing questions, within the existing 96,000-character
+limit. These are read-only comparisons: decision targets, conflict keys, saved
+resolutions, paid discovery layouts/receipts and attempts are unchanged. The
+prompt explicitly lists allowed citation IDs; publication still rejects citations
+outside detailed context. Existing completed guidance remains reusable and is not
+invalidated or regenerated. Failed guidance is not automatically retried or
+recovered from missing response wires. No project data reset or paid reassessment
+is needed solely for this request-packing correction.
+
 ## Idempotent scoped loads (2026-12-02)
 
 SQLite **113 → 114** is an ordered transactional reader fence for fresh

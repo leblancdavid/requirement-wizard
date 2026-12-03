@@ -109,6 +109,28 @@ merely to work around an omitted comparison.
 See [qualification and bounds](discovery-performance.md#connected-comparison-windows-2026-12-01)
 and [SQLite/portable compatibility](migrations.md#connected-comparison-windows-2026-12-01).
 
+## Conflict option citation failures (2026-12-03)
+
+Two supplied packaged-app help failures reported “Decision guidance cites evidence
+outside its detailed context.” Their exported details are truncated and do not
+contain rejected response wires, so the exact rejected citations are unknown.
+The blocker names a competing requirement absent from the help packet's
+`includedIDs`; previously guidance loaded only decision targets and their support.
+Fresh guidance now also loads requirements named by exact ID in the blocker,
+with their direct original sources and enclosing questions. These are read-only
+comparisons, not additional authorized decision targets. The prompt lists exact
+allowed citation IDs; validation remains strict. Missing support or an oversized
+packet stops before inference rather than silently dropping evidence. No automatic
+retry or extra model calls are added; completed guidance and paid blocked work
+remain unchanged. Deterministic regression coverage checks comparisons, scope,
+missing support, budget failure and unchanged packet bodies with 1,000 unrelated
+requirements. Live option quality and recovery of the two failed replies remain
+unqualified.
+
+Verification: `npm run check`, all **146** tests across
+`src/service/submission-stages.test.ts` and `src/service/question-help.test.ts`,
+and `git diff --check` passed. No live model requests or installer build were run.
+
 ## Guided saved-response decisions (2026-11-30)
 
 Design and Specification now lead with **One decision to finish this review**,

@@ -791,6 +791,47 @@ test("guided decision help is one bounded advisory call, reuses exact saved guid
   } finally { f.store.close(); }
 });
 
+test("conflict guidance loads exact blocker comparisons with original support without expanding decision targets", async () => {
+  const f = await inlineConflict();
+  try {
+    const project = structuredClone(f.project), view = structuredClone(f.view);
+    const comparisonID = randomUUID(), sourceID = randomUUID(), questionID = randomUUID(), proseOnlyID = randomUUID();
+    const target = project.requirements.find(r => r.id === view.requirements[0]!.id)!;
+    project.questions.push({ ...structuredClone(project.questions[0]!), id: questionID, text: "Original comparison question" });
+    project.sources.push({ id: sourceID, kind: "answer", epicID: target.epicID, questionID, text: "Original comparison answer" });
+    project.requirements.push({ ...structuredClone(target), id: comparisonID, sourceIDs: [sourceID], statement: "A competing rule" });
+    // Navigation can mention an exact competing rule even when it is outside
+    // the current decision's allowed targets or optional related candidates.
+    view.reason += ` Competing rule ${comparisonID}; unavailable citation ${proseOnlyID}.`;
+    view.relatedRequirements = [];
+    const before = JSON.stringify({ project, view, item: f.item });
+    const context = conflictGuideContext(project, f.item, view);
+    for (const id of [comparisonID, sourceID, questionID]) assert.ok(context.manifest.includedIDs.includes(id));
+    assert.ok(!context.manifest.includedIDs.includes(proseOnlyID));
+    assert.deepEqual(context.manifest.taskRecordIDs, view.requirements.map(r => r.id));
+    const data = context.data as { conflict: { requirementIDs: string[]; comparisonRequirementIDs: string[] }; requirements: { id: string }[] };
+    assert.deepEqual(data.conflict.comparisonRequirementIDs, [comparisonID]);
+    assert.deepEqual(data.conflict.requirementIDs, view.requirements.map(r => r.id));
+    assert.ok(data.requirements.some(r => r.id === comparisonID));
+    const request = { questionID: f.item.id, action: "decide" as const,
+      conflictGuide: { format: 1 as const, jobID: f.blocked.id, conflictKey: view.key } };
+    const prompt = questionHelpPrompt(project, request, context);
+    assert.ok(prompt.includes(`The ONLY allowed evidenceIDs are ${JSON.stringify(context.manifest.includedIDs)}`));
+    assert.match(prompt, /not permission to change additional rules/);
+    const growing = structuredClone(project);
+    for (let i = 0; i < 1000; i++) growing.requirements.push({ ...structuredClone(target), id: randomUUID(), statement: `Unrelated ${i}` });
+    assert.deepEqual(conflictGuideContext(growing, f.item, view).data, context.data,
+      "Unmentioned growing inventory does not enlarge the advisory request");
+    const missing = structuredClone(project);
+    missing.sources = missing.sources.filter(s => s.id !== sourceID);
+    assert.throws(() => conflictGuideContext(missing, f.item, view), /missing source/);
+    const oversized = structuredClone(project);
+    oversized.sources.find(s => s.id === sourceID)!.text += "x".repeat(100000);
+    assert.throws(() => conflictGuideContext(oversized, f.item, view), /too large/);
+    assert.equal(JSON.stringify({ project, view, item: f.item }), before);
+  } finally { f.store.close(); }
+});
+
 for (const mode of ["unknown-evidence", "malformed", "cancelled", "stale"] as const)
 test(`guided decision help preserves the blocked work after ${mode}`, async () => {
   const f = await inlineConflict();
