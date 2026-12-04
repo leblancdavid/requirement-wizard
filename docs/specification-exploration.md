@@ -110,6 +110,64 @@ Replaying the old packet is rejected as stale. No model call or attempt reset oc
 
 ## Bounded scenario passes and continuation
 
+### Explicit concrete targets
+
+Broad categories do not pin a concrete transition: a `recovery` pass can choose
+beacon return instead of reconnection/sharing. Use `--target-scenario <request.json>`
+when that distinction matters. A request is navigation focus, **not** a new product
+decision, permission grant, or game implementation test:
+
+```json
+{
+  "format": 1,
+  "projectID": "<project-id>",
+  "featureID": "<active-feature-id>",
+  "scenario": "recovery",
+  "instruction": "Compare this exact actor, trigger and transition against the recorded decisions.",
+  "requiredOriginalIDs": ["<active-requirement-id>", "<question-id>", "<answer-id>"]
+}
+```
+
+The instruction is limited to 2,000 characters and at most ten distinct required
+original IDs; include an active requirement from the selected feature. The feature
+original is also required automatically. Unknown projects/features/originals and
+unsupported formats reject before dispatch. Required pages are serialized with the
+same pure read-result projection as real tool calls; admission reserves 100,000
+of the unchanged output characters and ten of the unchanged tool calls for further
+navigation. This local sizing grants **no actual model read/citation credit**.
+
+```powershell
+# Preview/export only, preserving an existing same-snapshot checkpoint.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --target-scenario "<request.json>" --continue-from "<completed-report.json>"
+
+# ONE explicitly authorized model request.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --target-scenario "<request.json>" --continue-from "<completed-report.json>" --allow-inference
+```
+
+Use the usual `--data-dir` when needed. `--scenario-pass` is unnecessary for an
+explicit target. A target can be reviewed even if its broad category was previously
+sampled. Its result must echo the exact current target key/feature/category and
+cite **every completely read required original** for a non-blocked outcome.
+Wrong keys, missing/partial evidence and ordinary scenario responses reject while
+preserving raw output. A response still can be semantically wrong despite satisfying
+this structural gate; focus quality remains unqualified.
+
+Target outcomes live in a separate bounded `pass.targetReviews` inventory (100
+references maximum) and never add, remove or replay broad reviewed/blocked pairs.
+Existing format-1 checkpoints without this optional field retain their original
+credit. The key binds the current fingerprint, exact instruction and required-ID
+set (ID ordering does not create a new target). Continuing from a completed target
+report and requesting the same target stops before another paid request, including
+after a valid `blocked` outcome; inspect the retained original report instead.
+There is no implicit retry or recovery of failed, cancelled or stale calls.
+
+The report saves the exact prepared target and `targetReview`, with a separate
+`target.json` receipt. Keep the original input request for future commands.
+Same-root export reuse and all global budgets remain unchanged. Direct reads by
+original ID are suggested before catalog browsing to avoid choosing another topic;
+the agent can still follow other originals. This is not automatic semantic
+checkpoint reuse across specification revisions.
+
 ```powershell
 # Preview the assigned pair of scenarios and export; ZERO model calls.
 npm run experiment:discovery -- --project "<id>" --expected-revision <n> --scenario-pass

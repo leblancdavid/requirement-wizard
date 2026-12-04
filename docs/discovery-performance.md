@@ -1,5 +1,42 @@
 # Discovery and answer-processing performance
 
+## Explicit concrete targets (2026-12-03)
+
+New `--target-scenario` requests pin a concrete actor/trigger/transition and up to
+ten required original IDs. Responses must echo the current target key and include
+every completely read original before a non-blocked outcome. The prompt starts
+with direct ID reads rather than choosing another catalog scenario. Target results
+are saved separately from broad category credit and carry forward as at most 100
+short references. Repeating a saved current target with its checkpoint stops
+before another call, including when the original valid outcome was blocked.
+No semantic focus correctness or game implementation behavior is established.
+
+An actual revision-4374 **export-only** CLI preview retains all four broad reviews,
+shares the prior export with **zero new export bytes**, and preserves the original
+project payload and paid report. A constructed offline direct-read path visits
+the seven required originals in **seven calls / 54,838 returned characters**.
+This is a known-case access measurement, not a live targeted model run or a
+controlled comparison with the earlier 25-call/118,323-character broad pass.
+Minimum-output admission uses the exact escaped read projection with a
+100,000-character/ten-call reserve, without giving the model read credit.
+All existing tool/output/time/model-step limits remain.
+
+The committed pilot baseline was independently checked from the staged index in
+an isolated temporary checkout: main TypeScript check and **101 exploration/
+specification tests pass**, without relying on unrelated working-tree optimizations.
+The concrete-target follow-up passes **85 exploration tests**, including legacy
+protocol preservation, target replay, wrong-key/missing/paged evidence, escaped
+output admission, stale/cancelled/malformed replies and zero-call CLI preview.
+The subsequent user-run targeted review completed in **17.97 seconds / 13 tools /
+89,165 returned characters**, completely reading all seven required originals and
+two related requirements. Its explanation stayed on living-partner reconnection,
+waiting, safe appearance and collection eligibility, with no proposed question or
+repair. It preserved four broad reviews and wrote zero export bytes. Compared
+with the earlier 26.10-second/25-tool broad pass this is encouraging, not a
+controlled latency/token benchmark or completeness proof. The audit still includes
+an overview read and a list call before reading the required feature: avoidable
+navigation is the next optimization. No specification changes were applied.
+
 ## Applied repair regression and concrete-scenario drift
 
 The user explicitly approved and applied the two-rule sharing repair, advancing

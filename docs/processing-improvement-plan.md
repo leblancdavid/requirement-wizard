@@ -1,5 +1,16 @@
 # Processing improvement plan — 2026-11-28
 
+## Concrete target routing — 2026-12-03
+
+After the approved sharing repair, the next broad recovery pass selected dead-player
+beacon return, not the exact repaired transition. Add explicit bounded target
+requests with required originals and key-bound responses, independent of category
+credit. Same-snapshot completed target references prevent another call for the
+same target on continuation; old category checkpoints remain unchanged. This is
+structural routing/evidence admission, not semantic or implementation proof.
+The actual-case zero-call preview retains four reviewed categories and shares the
+existing export. See [commands and limits](specification-exploration.md#explicit-concrete-targets).
+
 ## Reviewed repairs and scenario continuation — 2026-12-03
 
 Implemented opt-in terminal review packets/digest-approved atomic human repairs,

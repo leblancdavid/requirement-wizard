@@ -2,6 +2,16 @@
 
 ## Efficiency design checklist
 
+Explicit exploration targets enumerate at most ten required originals plus the
+feature, using the existing bounded current projection. The pure real-read wire
+projection estimates each required page's escaped output once, stopping before
+the unchanged global budget minus a 100,000-character/ten-call reserve. This adds
+bounded local serialization work, not another evidence-body cache or citation
+grant. Checkpoints retain at most 100 short target-result references; original
+instructions/results stay in their reports. Repeated saved current targets stop
+before model dispatch. Direct-by-ID routing can avoid irrelevant navigation, but
+live request/token savings and semantic focus are not yet qualified.
+
 Cross-report memory reads at most five explicitly supplied artifacts (16 MiB each),
 never a growing experiment directory. Only bounded navigation references (200 total)
 enter checkpoints and ten keys/labels enter the prompt; complete original findings

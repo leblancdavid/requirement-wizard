@@ -13,6 +13,7 @@ Exploration is read-only. Separate repair approval can write reviewed requiremen
 npm run experiment:discovery -- --project <id> --expected-revision <n> [--data-dir <directory>]
   [--allow-inference] [--scenario-pass [--continue-from <completed-report.json> [--fresh-export]]]
   [--include-report <earlier-completed-report.json>] (repeat up to five, scenario mode)
+  [--target-scenario <target.json>] (concrete request; no broad category credit)
   OR --review-report <completed-report.json> --finding <one-based-conflict-number>
   OR --repair <edited-repair.json> [--approve-repair <preview-digest>]
 
@@ -25,6 +26,9 @@ Fresh runs use compact feature/status catalogs and classify recorded-decision mi
 as proposed specification repairs, not another request to answer the same choice.
 --scenario-pass assigns two feature/scenario pairs; --continue-from advances a completed
 same-snapshot checkpoint without replaying its model call. No-finding is not completeness.
+--target-scenario reads a bounded explicit request and pins its required originals.
+It can continue the same checkpoint without reassigning or completing broad categories.
+Repeated saved targets stop before another model call; no automatic retries.
 Continuation reuses/validates its original export. --fresh-export explicitly creates a
 new copy instead, preserving checkpoint progress and leaving old evidence unchanged.
 --review-report saves current originals and an editable repair template, without inference.
@@ -44,6 +48,7 @@ async function main() {
     "scenario-pass": { type: "boolean" }, "continue-from": { type: "string" },
     "fresh-export": { type: "boolean" },
     "include-report": { type: "string", multiple: true },
+    "target-scenario": { type: "string" },
     "review-report": { type: "string" }, finding: { type: "string" },
     repair: { type: "string" }, "approve-repair": { type: "string" },
   }, allowPositionals: true });
@@ -52,11 +57,11 @@ async function main() {
   if (positionals.length || !values.project || !Number.isSafeInteger(revision) || revision < 1) throw new Error("Supply --project and a positive --expected-revision. See --help.");
   const data = resolve(values["data-dir"] ?? defaultDataDirectory());
   if (values["approve-repair"] && !values.repair || values.finding && !values["review-report"]
-    || values["continue-from"] && !values["scenario-pass"] || values["fresh-export"] && !values["continue-from"]) throw new Error("Invalid mode options. See --help.");
+    || values["continue-from"] && !values["scenario-pass"] && !values["target-scenario"] || values["fresh-export"] && !values["continue-from"]) throw new Error("Invalid mode options. See --help.");
   const reviewMode = !!values["review-report"], repairMode = !!values.repair;
-  if (reviewMode && repairMode || (reviewMode || repairMode) && (values["allow-inference"] || values["scenario-pass"] || values["continue-from"]))
+  if (reviewMode && repairMode || (reviewMode || repairMode) && (values["allow-inference"] || values["scenario-pass"] || values["continue-from"] || values["target-scenario"]))
     throw new Error("Review, repair and inference modes are separate. See --help.");
-  if (values["include-report"]?.length && (!values["scenario-pass"] || values["include-report"].length > 5))
+  if (values["include-report"]?.length && (!values["scenario-pass"] && !values["target-scenario"] || values["include-report"].length > 5))
     throw new Error("Include at most five explicit reports in scenario-pass mode.");
   const snapshot = openExplorationSnapshot(join(data, "projects.sqlite"), values.project, revision);
   const controller = new AbortController(), cancel = () => controller.abort();
@@ -94,11 +99,12 @@ async function main() {
     for (const path of values["include-report"] ?? []) includedReports.push({
       name: basename(dirname(resolve(path))), report: await readExplorationArtifact(resolve(path)),
     });
+    const target = values["target-scenario"] ? await readExplorationArtifact(resolve(values["target-scenario"])) : undefined;
     if (values["allow-inference"]) console.error("This experiment sends the specification to the saved OpenCode model and consumes allowance. Ctrl+C cancels.");
     const result = await runSpecificationExploration({ project: snapshot.project, currentRevision: snapshot.revision,
       outputRoot: join(data, "experiments"), allowInference: !!values["allow-inference"],
       signal: controller.signal, onProgress: message => console.error(message),
-      scenarioPass: !!values["scenario-pass"], previousPass, previousExport, includedReports });
+      scenarioPass: !!values["scenario-pass"], previousPass, previousExport, includedReports, target });
     console.log(JSON.stringify({ directory: result.directory, ...result.report }, null, 2));
     if (!["exported", "completed"].includes(String(result.report.status))) process.exitCode = 1;
   } finally { process.removeListener("SIGINT", cancel); snapshot.close(); }

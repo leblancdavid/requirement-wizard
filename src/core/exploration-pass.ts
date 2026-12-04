@@ -29,6 +29,10 @@ export const passStateSchema = z.object({
     label: z.string().min(1).max(240), evidenceIDs: z.array(id).min(1).max(12),
     report: z.string().regex(/^spec-exploration-[a-zA-Z0-9_-]+$/),
   }).strict()).max(200),
+  targetReviews: z.array(z.object({
+    key: z.string().length(64), report: z.string().regex(/^spec-exploration-[a-zA-Z0-9_-]+$/),
+    outcome: z.enum(["no-finding", "finding", "blocked"]),
+  }).strict()).max(100).refine(items => new Set(items.map(item => item.key)).size === items.length).optional(),
 }).strict();
 export type ExplorationPass = z.infer<typeof passStateSchema>;
 export type FindingReference = ExplorationPass["findings"][number];
@@ -67,6 +71,7 @@ export function planExplorationPass(project: Project, workspace: ExplorationWork
   const waiting = new Set(blocked.map(key));
   return { format: 1, policy: "feature-scenarios-v1", projectID: project.id, revision: project.revision,
     fingerprint: workspace.fingerprint, reviewed, blocked, findings: prior?.findings ?? [],
+    ...(prior?.targetReviews ? { targetReviews: prior.targetReviews } : {}),
     assigned: [...tasks.filter(t => !done.has(key(t)) && !waiting.has(key(t))), ...blocked].slice(0, 2) };
 }
 

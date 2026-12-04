@@ -1,5 +1,32 @@
 # Data migrations and upgrade compatibility
 
+## Concrete exploration targets (2026-12-03)
+
+No SQLite, portable, original Markdown/read-result format or specification
+fingerprint changes. Explicit target requests use independent **format 1**, with
+project, feature, category, bounded instruction and required original IDs.
+Unknown request formats reject without modifying the original file. Non-targeted
+calls retain their existing response schema; new target calls select a separate
+strict `targetReview` response bound to the exact current target key.
+
+Existing `feature-scenarios-v1` checkpoints remain format 1. A new optional
+`targetReviews` inventory records at most 100 current target keys, outcomes and
+originating reports. Older checkpoints retain all broad reviewed/blocked pairs
+and finding references without backfill, reset, reclassification or repeat calls.
+Targeted review does not award another broad category completion. The key
+normalizes required-ID ordering only; the exact instruction and current export
+fingerprint remain bound. Completed target reports retain valid blocked outcomes
+as well as findings/no-findings; resubmission with that checkpoint refuses another
+paid request. Failed/cancelled/stale raw results remain saved but unadvanced.
+
+The unchanged read payload projection is shared with local minimum-output sizing,
+without mutating tool audits or granting citation authority. Actual complete model
+reads are still required. No old paid result is revalidated under a new response
+contract or automatically replayed. Same-root export references retain exact bytes;
+neither startup nor ordinary browser refresh performs target work. Tests cover
+older checkpoints, repeated current targets, required paging/escaping, wrong keys,
+malformed/missing evidence, cancellation/staleness and zero-call CLI previews.
+
 ## Cross-report discovery memory and coordinated repair scope (2026-12-03)
 
 No SQLite/portable schema or original export fingerprint changes. Scenario

@@ -39,6 +39,8 @@ can apply it. Opt-in `--scenario-pass`/`--continue-from` tracks bounded reviewed
 blocked scenarios across explicit runs without treating empty results as completeness.
 `--include-report` carries earlier independent findings into scenario memory. New
 repair packets require explicit review of related statements and acceptance examples.
+`--target-scenario` pins a concrete review and its required originals, separately
+from broad category credit, so a recovery pass need not choose an unrelated flow.
 It is terminal-only: exploration never publishes questions or changes the database;
 the separate repair command writes only after explicit digest approval. Model work
 needs `--allow-inference`. Useful yield and live permission enforcement

@@ -19,6 +19,7 @@ import { findingReference, mergeFindingReferences, planExplorationPass, scenario
 import { applyExplorationRepair, repairDigest, validateExplorationRepair, type ExplorationRepair } from "../core/exploration-repair.js";
 import { continuationFromReport, findingsFromReport, prepareExplorationReview, readExplorationArtifact } from "../storage/exploration-artifacts.js";
 import { repairScopeCandidates } from "../core/exploration-repair-scope.js";
+import { admitExplorationTarget, prepareExplorationTarget, validateTargetedExploration } from "../core/exploration-target.js";
 import { ProjectStore } from "../storage/store.js";
 
 function fixture(): Project {
@@ -1118,3 +1119,141 @@ test("format-2 coordinated repair gates pending scope, stores exact scope once, 
     finally { store.close(); }
   }
 }));
+
+function targetFixture() {
+  const { project, workspace, pass, result, readIDs } = passFixture();
+  const request = { format: 1, projectID: project.id, featureID: "missions", scenario: "recovery",
+    instruction: "Check retained-material display when a waiting partner returns, preserving the exact recorded answer.",
+    requiredOriginalIDs: ["requirement", "question", "answer"] };
+  const target = prepareExplorationTarget(project, workspace, request);
+  const review = { ...result.scenarioReviews[0]!, featureID: target.featureID, scenario: target.scenario, targetKey: target.key };
+  return { project, workspace, pass, request, target, readIDs,
+    response: { summary: "The exact requested scenario was reviewed.", questions: [], conflicts: [], limitations: [], targetReview: review } };
+}
+
+test("concrete target keys bind exact focus/current snapshot and normalize only required-ID ordering", () => {
+  const { project, workspace, request, target } = targetFixture();
+  assert.equal(prepareExplorationTarget(project, workspace, { ...request, requiredOriginalIDs: [...request.requiredOriginalIDs].reverse() }).key, target.key);
+  assert.notEqual(prepareExplorationTarget(project, workspace, { ...request, instruction: "Check a different transition." }).key, target.key);
+  assert.notEqual(prepareExplorationTarget(project, { ...workspace, fingerprint: "a".repeat(64) }, request).key, target.key);
+  for (const patch of [{ format: 2 }, { projectID: "other" }, { featureID: "missing" },
+    { requiredOriginalIDs: ["unknown"] }, { requiredOriginalIDs: ["question"] },
+    { requiredOriginalIDs: ["requirement", "requirement"] }, { instruction: "x".repeat(2001) }])
+    assert.throws(() => prepareExplorationTarget(project, workspace, { ...request, ...patch }));
+});
+
+test("target review requires exact routing and all fully read originals without inventing broad category credit", () => {
+  const { project, pass, target, readIDs, response } = targetFixture();
+  const old = { ...pass, assigned: [], reviewed: [{ featureID: "missions", scenario: "normal" as const }],
+    blocked: [{ featureID: "missions", scenario: "failure" as const }] };
+  const before = structuredClone(old);
+  const next = validateTargetedExploration(project, old, target, readIDs, response, "spec-exploration-targeted");
+  assert.deepEqual(next.reviewed, old.reviewed); assert.deepEqual(next.blocked, old.blocked);
+  assert.deepEqual(old, before); assert.equal(next.targetReviews!.length, 1);
+  assert.equal(next.targetReviews![0]!.key, target.key);
+  assert.throws(() => admitExplorationTarget(next, target), /saved no-finding.*no model call/);
+  for (const patch of [{ targetKey: "0".repeat(64) }, { scenario: "failure" }, { featureID: "other" }, { evidenceIDs: ["missions", "requirement"] }])
+    assert.throws(() => validateTargetedExploration(project, old, target, readIDs,
+      { ...response, targetReview: { ...response.targetReview, ...patch } }, "spec-exploration-invalid"));
+  const unread = new Set(readIDs); unread.delete("answer");
+  assert.throws(() => validateTargetedExploration(project, old, target, unread, response, "spec-exploration-unread"), /completely read/);
+});
+
+test("blocked concrete targets preserve paid attempts rather than granting a silent retry or broad review", () => {
+  const { project, pass, target } = targetFixture();
+  const next = validateTargetedExploration(project, pass, target, new Set(), {
+    summary: "Required evidence could not be fully read.", questions: [], conflicts: [], limitations: [],
+    targetReview: { targetKey: target.key, featureID: target.featureID, scenario: target.scenario, outcome: "blocked",
+      explanation: "The original remains partly unread within this budget.", evidenceIDs: [], questionIndexes: [], conflictIndexes: [] },
+  }, "spec-exploration-blocked-target");
+  assert.equal(next.reviewed.length, 0); assert.equal(next.targetReviews![0]!.outcome, "blocked");
+  assert.throws(() => admitExplorationTarget(next, target), /saved blocked/);
+});
+
+for (const mode of ["completed", "missing-required", "wrong-target", "stale", "cancelled", "malformed"] as const)
+  test(`targeted service saves original reply and advances only its exact target: ${mode}`, async () => temp(async directory => {
+    const { project, request, response } = targetFixture();
+    let revision = project.revision, calls = 0;
+    const controller = new AbortController();
+    let text = JSON.stringify(response);
+    const adapter: ExplorationAdapter = { async explore(input) {
+      calls++; assert.ok(input.target); assert.deepEqual(input.pass!.assigned, []);
+      const prompt = explorationPrompt(input.workspace, input.pass, input.target);
+      assert.ok(prompt.includes(input.target.key)); assert.ok(prompt.includes(request.instruction));
+      assert.ok(!prompt.includes("SCENARIO PASS (")); assert.ok(prompt.includes("start by reading its required original IDs directly"));
+      input.onSession(`synthetic-target-${mode}`);
+      for (const recordID of ["missions", "requirement", "question", ...(mode === "missing-required" ? [] : ["answer"])]) {
+        const http = await fetch(input.endpoint.url, { method: "POST",
+          headers: { Authorization: `Bearer ${input.endpoint.token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: recordID, method: "tools/call", params: { name: "read", arguments: { recordID } } }) });
+        const wire = await http.json() as { result: { isError?: boolean } }; assert.notEqual(wire.result.isError, true);
+      }
+      if (mode === "wrong-target") text = JSON.stringify({ ...response, targetReview: { ...response.targetReview, targetKey: "0".repeat(64) } });
+      if (mode === "malformed") text = "not JSON";
+      if (mode === "stale") revision++;
+      if (mode === "cancelled") controller.abort();
+      return { text, usage: [], assistantSteps: 1 };
+    } };
+    const options = { project, currentRevision: () => revision, outputRoot: directory, target: request, allowInference: true,
+      signal: controller.signal, onProgress: () => {} };
+    const run = await runSpecificationExploration(options, adapter);
+    assert.equal(calls, 1); assert.equal(await readFile(join(run.directory, "response.txt"), "utf8"), text);
+    const saved = JSON.parse(await readFile(join(run.directory, "report.json"), "utf8"));
+    assert.equal(saved.status, ["completed", "stale", "cancelled"].includes(mode) ? mode : "failed");
+    assert.equal(saved.pass.reviewed.length, 0);
+    assert.equal(saved.pass.targetReviews?.length ?? 0, mode === "completed" ? 1 : 0);
+    assert.equal(saved.proposalsApplied, 0);
+    assert.deepEqual(JSON.parse(await readFile(join(run.directory, "target.json"), "utf8")).requiredOriginalIDs, request.requiredOriginalIDs);
+    if (mode === "completed") await assert.rejects(runSpecificationExploration({
+      ...options, previousPass: continuationFromReport(saved),
+    }, adapter), /saved no-finding/);
+    assert.equal(calls, 1, "Repeating a completed target cannot dispatch another model call");
+  }));
+
+test("terminal targets can preview with no inference while preserving an older completed category checkpoint", async () => temp(async directory => {
+  const { project, workspace, pass, request } = targetFixture();
+  const db = new Database(join(directory, "projects.sqlite"));
+  db.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER, payload TEXT); PRAGMA user_version=${databaseSchemaVersion};`);
+  db.prepare("INSERT INTO projects VALUES (?, ?, ?)").run(project.id, project.revision, JSON.stringify(project)); db.close();
+  const original = { ...pass, assigned: [], reviewed: [{ featureID: "missions", scenario: "recovery" }] };
+  const previous = join(directory, "checkpoint.json"), targetPath = join(directory, "target.json");
+  await writeFile(previous, JSON.stringify({ format: 3, kind: "reqwizit-specification-exploration", status: "completed",
+    projectID: project.id, revision: project.revision, fingerprint: workspace.fingerprint, pass: original }));
+  await writeFile(targetPath, JSON.stringify(request)); const bytes = await readFile(previous);
+  const args = ["--import", "tsx", "src/terminal/exploration.ts", "--project", project.id, "--expected-revision", String(project.revision),
+    "--data-dir", directory, "--target-scenario", targetPath, "--continue-from", previous];
+  const run = JSON.parse((await promisify(execFile)(process.execPath, args)).stdout);
+  assert.equal(run.status, "exported"); assert.equal(run.promptDispatches, 0); assert.ok(run.target.key);
+  assert.deepEqual(run.pass.reviewed, original.reviewed); assert.deepEqual(run.pass.assigned, []);
+  assert.deepEqual(await readFile(previous), bytes);
+}));
+
+test("target admission counts exact escaped page output and never grants model read authority", () => {
+  const { project, request } = targetFixture();
+  project.sources.find(s => s.id === "observation")!.text = "\\".repeat(180000);
+  const workspace = explorationWorkspace(project, "feature-status-catalog-v3");
+  assert.ok(workspace.documents.find(d => d.recordID === "observation")!.text.length < 650000);
+  assert.throws(() => prepareExplorationTarget(project, workspace, { ...request, requiredOriginalIDs: ["requirement", "observation"] }), /insufficient/);
+  const tools = new ExplorationTools(workspace, new AbortController().signal);
+  prepareExplorationTarget(project, workspace, request);
+  assert.equal(tools.readIDs.size, 0); assert.equal(tools.audit.calls, 0);
+});
+
+test("required paged target evidence must be completely read and target receipts survive later broad planning", () => {
+  const project = largeRefinementFixture(), workspace = explorationWorkspace(project, "feature-status-catalog-v3");
+  const pass = planExplorationPass(project, workspace);
+  const target = prepareExplorationTarget(project, workspace, { format: 1, projectID: project.id, featureID: "missions", scenario: "recovery",
+    instruction: "Compare the exact large refinement with the existing requirement.", requiredOriginalIDs: ["requirement", "large-refinement"] });
+  const tools = new ExplorationTools(workspace, new AbortController().signal);
+  for (const recordID of ["missions", "requirement", "large-refinement"]) tools.call("read", { recordID });
+  const result = { summary: "Compared the target originals.", questions: [], conflicts: [], limitations: [],
+    targetReview: { targetKey: target.key, featureID: "missions", scenario: "recovery", outcome: "no-finding",
+      explanation: "Compared the requested refinement behavior.", evidenceIDs: ["missions", "requirement", "large-refinement"],
+      questionIndexes: [], conflictIndexes: [] } };
+  assert.throws(() => validateTargetedExploration(project, pass, target, tools.readIDs, result, "spec-exploration-partial"), /completely read/);
+  tools.call("read", { recordID: "large-refinement", page: 1 });
+  const next = validateTargetedExploration(project, pass, target, tools.readIDs, result, "spec-exploration-complete");
+  const planned = planExplorationPass(project, workspace, next);
+  assert.deepEqual(planned.targetReviews, next.targetReviews); assert.deepEqual(planned.reviewed, pass.reviewed);
+  assert.equal(planned.assigned.length, 2);
+});

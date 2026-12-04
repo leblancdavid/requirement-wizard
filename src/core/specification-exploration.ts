@@ -41,6 +41,19 @@ export function explorationPage(document: ExplorationDocument, page: number) {
     totalCharacters: document.text.length };
 }
 
+/** Pure wire projection shared by real tool reads and target admission estimates.
+ * Calling this does not mutate a tool audit or confer read/citation authority. */
+export function explorationReadResult(document: ExplorationDocument, format: ExplorationWorkspace["format"], page: number, pages: ReadonlySet<number>) {
+  const slice = explorationPage(document, page), documentComplete = pages.size === slice.pageCount;
+  return slice.pageCount === 1
+    ? { path: document.path, recordID: document.recordID ?? null, text: slice.text, complete: true,
+      ...(format >= 2 ? { recordComplete: document.recordID !== undefined } : {}) }
+    : { path: document.path, recordID: document.recordID ?? null, ...slice, complete: false, documentComplete,
+      recordComplete: document.recordID !== undefined && documentComplete,
+      remainingPages: Array.from({ length: slice.pageCount }, (_, index) => index).filter(index => !pages.has(index)),
+      limitation: "One exact page, NOT the complete original. Cite its recordID only after every page is read and recordComplete is true. Repeat/overlapping reads never complete missing pages." };
+}
+
 /** One frozen current snapshot, never jobs/revision archives or machine-local settings.
  * Exact original records are stored once, with bidirectional navigation links. */
 export function explorationWorkspace(project: Project, navigationPolicy?: "feature-status-catalog-v3"): ExplorationWorkspace {

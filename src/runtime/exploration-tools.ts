@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { explorationLimits, explorationPage, explorationPageCount, type ExplorationWorkspace } from "../core/specification-exploration.js";
+import { explorationLimits, explorationReadResult, explorationPageCount, type ExplorationWorkspace } from "../core/specification-exploration.js";
 import { ExplorationCatalog } from "./exploration-catalog.js";
 import { explorationKinds } from "../core/exploration-navigation.js";
 
@@ -61,18 +61,12 @@ export class ExplorationTools {
         const path = document.path;
         original = document.recordID !== undefined;
         event.path = path; event.page = page;
-        const slice = explorationPage(document, page);
+        const pageCount = explorationPageCount(document);
         const pages = new Set(this.readPages.get(path)); pages.add(page);
-        const documentComplete = pages.size === slice.pageCount;
+        const documentComplete = pages.size === pageCount;
         if (documentComplete) readID = document.recordID;
-        pageRead = { path, pages, pageCount: slice.pageCount, recordID: document.recordID };
-        result = slice.pageCount === 1
-          ? { path, recordID: document.recordID ?? null, text: slice.text, complete: true,
-            ...(this.workspace.format >= 2 ? { recordComplete: document.recordID !== undefined } : {}) }
-          : { path, recordID: document.recordID ?? null, ...slice, complete: false, documentComplete,
-            recordComplete: document.recordID !== undefined && documentComplete,
-            remainingPages: Array.from({ length: slice.pageCount }, (_, index) => index).filter(index => !pages.has(index)),
-            limitation: "One exact page, NOT the complete original. Cite its recordID only after every page is read and recordComplete is true. Repeat/overlapping reads never complete missing pages." };
+        pageRead = { path, pages, pageCount, recordID: document.recordID };
+        result = explorationReadResult(document, this.workspace.format, page, pages);
       } else if (name === "list") {
         if (this.catalog) result = this.catalog.list(args);
         else {
