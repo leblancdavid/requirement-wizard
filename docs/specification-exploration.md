@@ -1,9 +1,10 @@
 # Whole-specification discovery experiment
 
-Status: opt-in **terminal-only experiment**, not default browser/desktop discovery.
+Status: opt-in experiment available from the terminal and the browser Specification
+tab; not the default discovery workflow.
 Fresh runs use format 3 (compact feature/status navigation and classified findings).
 SQLite remains authoritative. Exploration never applies edits or earns verification
-credit. A separate explicit human repair-approval command can write reviewed wording;
+credit. A separate explicit human repair-approval action can write reviewed wording;
 there is no automatic publication, paid-job replay or recovery.
 
 ## Why
@@ -20,6 +21,62 @@ details cannot reconstruct exact historical prompts.
 The hypothesis: letting the agent navigate the whole current specification will
 find useful unresolved scenarios with less repeated settled ground. Markdown
 alone is not the hypothesis.
+
+## Browser integration
+
+Open **Specification → Experimental specification exploration** after starting
+the updated app (`npm run app`, with the usual `--data-dir` if needed). Opening the
+panel or loading a report starts no model work. Check the allowance-consent box,
+then **Start specification review** to request two feature/scenario pairs. The
+saved model must be an OpenCode selection; direct accounts are never switched.
+The panel has progress and **Stop specification review**; switching tabs exposes
+a separate active-review stop card. Backend shutdown cancels its owned review.
+
+Paste an existing `spec-exploration-…` directory name into **Saved report ID** and
+load it to inspect earlier terminal or browser work in the same data directory.
+No arbitrary filesystem path is accepted. Use **Use this report for next review**
+to populate continuation; starting the next call still needs separate consent.
+Optional concrete-target JSON uses the same format and validation as the terminal.
+Current completed targets cannot be replayed using their continuation checkpoint.
+Old revision reports remain viewable, but cannot authorize current continuation
+or repair. Unverified questions are displayed, not automatically queued.
+
+For a conflict, choose **Review repair**. Inspect original evidence and related
+rules, edit statements/rationales/acceptance, fill your review note, and review
+every scope candidate. Selecting unchanged removes that rule from proposed edits;
+selecting changed adds its current exact wording for editing if needed. The
+advanced JSON editor supports coordinated changes, but cannot change the saved
+finding or evidence-provenance inventories. **Preview exact repair** validates
+everything and displays original/new wording plus digest without writing project
+state. Any edit invalidates the displayed preview. Only a separate checked human
+approval and **Apply approved repair** use the normal atomic store write.
+
+The browser writes independent **format-1 request receipts** below
+`experiments/browser-requests/<request-uuid>.json`. Browser local storage keeps
+the current request ID only; original paid work stays in the existing artifact
+directories. The receipt is created exclusively before work and linked to its
+report before inference. A duplicate request UUID is inspected, not dispatched
+again, even after restart. Unknown future receipt versions reject without rewrite.
+After interruption an accepted receipt is explicitly unresolved; there is no
+automatic retry or claim that the paid request did not happen. Retain these
+receipts alongside reports; they are not project-portable state.
+If a status read fails, **Refresh saved review status** retries only the local
+read, never the model request.
+
+There is no directory-wide report scan, automatic cleanup or new work on routine
+project refresh. The backend permits one review per project/two across that
+backend. Only an open panel with an active request polls its bounded report every
+two seconds; closed/finished panels do not poll. The regular project snapshot adds
+only in-memory active-review metadata. Existing 16 MiB artifact and 128,000-byte
+HTTP request bounds apply; oversized originals/repair payloads fail explicitly,
+not by truncation. Existing reports, fingerprints, SQLite and portable formats
+are unchanged. Multi-backend/terminal coordination remains outside this pilot;
+do not run independent concurrent reviews against the same paid checkpoint.
+
+The deterministic browser check covers consent, zero-call opening/reload,
+saved-result recovery, repair preview invalidation and approval, cancellation,
+dated reports and mobile layout. It does not establish live provider permission
+enforcement, semantic question quality, or desktop installer qualification.
 
 ## Commands
 
@@ -71,8 +128,8 @@ human source on approval. Existing format-1 repair packets retain their original
 approval contract and can still be previewed/applied without a new model call;
 recreate a format-2 packet to get the stronger related-wording checklist.
 
-Review is terminal-only; no browser repair cards are implemented. No extra model
-call is needed to review an existing report. Supply the current displayed revision:
+Review is available in the browser panel described below or with these terminal
+commands. No extra model call is needed to review an existing report. Supply the current displayed revision:
 
 ```powershell
 # Save exact cited originals, instructions and an editable repair.json.
@@ -111,6 +168,16 @@ Replaying the old packet is rejected as stale. No model call or attempt reset oc
 ## Bounded scenario passes and continuation
 
 ### Explicit concrete targets
+
+Targeted prompts now include a bounded required-read plan: at most eleven
+original IDs (feature included) and their page counts, derived from the current
+frozen inventory. Read the feature directly by `recordID`, not by listing catalogs
+to resolve it. The general “list features first/select a scenario” instruction is
+omitted for targets. Original bodies are not added to the prompt and no read or
+citation credit is granted until the actual tools succeed. Follow related rules
+as needed; the plan is not a cap on necessary evidence. Existing target keys and
+receipts remain valid: this prompt-only optimization never reopens a saved review
+or authorizes another paid call for it.
 
 Broad categories do not pin a concrete transition: a `recovery` pass can choose
 beacon return instead of reconnection/sharing. Use `--target-scenario <request.json>`
@@ -230,7 +297,7 @@ owned export rather than following arbitrary directory references.
 scenario does not exhaust a feature/category. Empty results, even after the inventory
 is traversed, do not establish readiness. Specification changes require a new
 checkpoint: prior reviews/findings remain dated evidence, not silently current.
-There is not yet cross-revision semantic checkpoint reuse, browser integration or
+There is not yet cross-revision semantic checkpoint reuse or
 live qualification of systematic-pass yield.
 
 ### Remember findings from earlier independent reports

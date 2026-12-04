@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { extname, resolve, sep, join } from "node:path";
+import { extname, resolve, sep, join, dirname } from "node:path";
+import { tmpdir } from "node:os";
 import { defaultDataDirectory } from "../storage/paths.js";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -58,11 +59,14 @@ import { definitionMixedDiscoveryAdapter } from "../service/definition-mixed-ada
 import { definitionMixedReviewRequestSchema, definitionMixedReviewStartSchema, definitionMixedReviewInspectSchema } from "../core/definition-mixed-review.js";
 import { definitionMixedCatalogQuerySchema, definitionMixedStatusQuerySchema } from "../core/definition-mixed-view.js";
 import { definitionMixedPublicationPreviewQuerySchema, definitionMixedSaveReviewSchema, definitionMixedHistoryQuerySchema, definitionMixedApplyQuerySchema, definitionMixedApplySchema } from "../core/definition-mixed-publication.js";
+import { BrowserSpecificationExploration } from "../service/browser-specification-exploration.js";
+import type { ExplorationAdapter } from "../runtime/specification-exploration.js";
+import { explorationSourceSchema } from "../storage/exploration-artifacts.js";
 
 const revision = z.number().int().positive();
 const text = z.string().min(1).max(12000);
 
-export async function startApp(options: { store: ProjectStore; adapter: DiscoveryAdapter; executionAdapter?: ExecutionAdapter; connections?: Connections; helper?: AppHelper; catalog?: CatalogSource; port?: number; staticDir?: string }) {
+export async function startApp(options: { store: ProjectStore; adapter: DiscoveryAdapter; executionAdapter?: ExecutionAdapter; connections?: Connections; helper?: AppHelper; catalog?: CatalogSource; port?: number; staticDir?: string; explorationAdapter?: ExplorationAdapter; explorationRoot?: string }) {
   options.store.enableBackgroundWorkspacePublication();
   const token = randomBytes(32).toString("hex");
   const service = new DiscoveryService(options.store, options.adapter);
@@ -71,6 +75,9 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
   const mixed = new DefinitionMixedReviewService(options.store, definitionMixedDiscoveryAdapter(options.adapter));
   const workflow = new ProjectWorkflow(options.store, options.adapter);
   const implementation = new ImplementationService(options.store, options.executionAdapter);
+  const exploration = new BrowserSpecificationExploration(options.store, options.explorationRoot
+    ?? (options.store.databaseFile === ":memory:" ? join(tmpdir(), `reqwizit-exploration-${randomUUID()}`)
+      : join(dirname(resolve(options.store.databaseFile)), "experiments")), options.explorationAdapter);
   const snapshotEncoder = new SnapshotEncoder();
   // Portable adoption can replace equal-numbered local history. Reuse computed
   // coverage only when the actual projected project payload still matches.
@@ -331,12 +338,35 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         if (queue.isActive(id) || implementation.isActive(id) || workflow.active(id)) throw new OperationConflictError("Stop active work before applying reviewed definition findings.");
         json(res, 200, options.store.applyDefinitionCombination(id, input)); return;
       }
+      if (action === "specification-exploration") {
+        options.store.projectRevision(id);
+        if (req.method === "GET") {
+          const input = z.object({ requestID: z.string().uuid().optional(), reportID: explorationSourceSchema.optional() })
+            .strict().refine(v => !!v.requestID !== !!v.reportID).parse(Object.fromEntries(url.searchParams));
+          json(res, 200, input.requestID ? await exploration.status(id, input.requestID) : await exploration.report(id, input.reportID!)); return;
+        }
+        if (req.method !== "POST") { json(res, 405, { error: "Method not allowed." }); return; }
+        const raw = z.object({ operation: z.enum(["start", "stop", "prepare", "preview", "apply"]), input: z.unknown() }).strict().parse(await body(req));
+        if (raw.operation === "start" || raw.operation === "apply") {
+          if (queue.isActive(id) || implementation.isActive(id) || workflow.active(id))
+            throw new OperationConflictError("Stop active project work before starting a specification review or applying a repair.");
+        }
+        if (raw.operation === "start") { json(res, 202, await exploration.start(id, raw.input)); return; }
+        if (raw.operation === "stop") { z.object({}).strict().parse(raw.input); json(res, 200, exploration.stop(id)); return; }
+        if (raw.operation === "prepare") {
+          const input = z.object({ reportID: explorationSourceSchema, finding: z.number().int().min(0).max(4) }).strict().parse(raw.input);
+          json(res, 200, await exploration.prepare(id, input.reportID, input.finding)); return;
+        }
+        const input = z.object({ packetID: z.string().min(1).max(100), packet: z.unknown(), digest: z.string().optional() }).strict().parse(raw.input);
+        json(res, 200, raw.operation === "preview" ? await exploration.preview(id, input.packetID, input.packet)
+          : await exploration.apply(id, input.packetID, input.packet, z.string().parse(input.digest))); return;
+      }
       const project = options.store.get(id);
       if (req.method === "GET" && !action) {
         const rawTokens = req.headers["x-reqwizit-snapshot"];
         if (rawTokens !== undefined && typeof rawTokens !== "string") throw new Error("Invalid snapshot tokens.");
         const known = rawTokens === undefined ? undefined : parseSnapshotTokens(rawTokens);
-        const current = revisionSnapshot(project);
+        const current = { ...revisionSnapshot(project), specificationExploration: exploration.view(id) };
         const recent = options.store.workspaceJobs(id);
         const jobs = recent.jobs.map(({ result: _, researchEvidence: __, scan, scanWork, retrievalWork, readinessWork, submissionWork, answerGroupWork, refinementWork, organizationCheck, ...job }) => ({ ...job,
           ...(organizationCheck ? { diagnostic: job.diagnostic ?? organizationCheck.checks.find(c => !c.valid)?.reason ?? organizationCheck.decision?.reason } : {}),
@@ -696,6 +726,7 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
     for (const work of helpWork.values()) work.controller.abort();
     closePromise = (async () => {
       const cleanup = await Promise.allSettled([
+        exploration.close(),
         temporaryCleanupClosed,
         ...[...helpWork.values()].map((work) => work.promise),
           implementation.close(), workflow.close(), queue.close(), options.connections?.close(), options.catalog?.close(), options.helper?.close(),

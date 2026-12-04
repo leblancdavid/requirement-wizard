@@ -1,5 +1,16 @@
 # Processing improvement plan — 2026-11-28
 
+## Opt-in browser integration — 2026-12-03
+
+Implemented the approved integration in the Specification tab: separate allowance
+consent, bounded review, progress/owned cancellation, saved-report loading and
+continuation, editable coordinated repairs and exact preview/digest approval.
+Request receipts retain interruption/idempotency evidence without scanning
+history; polling reads indexed revision metadata rather than project payloads.
+Normal discovery remains unchanged and unverified questions are not published.
+Focused service/API/browser checks pass without live model calls; see
+[verification and remaining limits](discovery-performance.md#opt-in-browser-specification-exploration-2026-12-03).
+
 ## Concrete target routing — 2026-12-03
 
 After the approved sharing repair, the next broad recovery pass selected dead-player

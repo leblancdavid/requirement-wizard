@@ -1,5 +1,62 @@
 # Discovery and answer-processing performance
 
+## Opt-in browser specification exploration (2026-12-03)
+
+The Specification tab now exposes the bounded exploration pilot with separate
+allowance consent, progress/owned Stop (including after switching tabs), exact
+saved-report loading, explicit continuation, and human repair review/preview/
+digest approval. Normal discovery and coverage/readiness semantics are unchanged.
+Questions remain unverified report findings rather than automatic project cards.
+No new provider request or actual user-project write was made during integration.
+
+The backend retains one owner per project/two per backend. Small format-1 request
+receipts prevent same-request redispatch across reload/restart, with interrupted
+ownership explicit rather than automatically retried. Routine snapshots add only
+in-memory owner metadata. Open active panels read one exact bounded receipt/report
+every two seconds; closing or completion stops polling. Repeated status reads use
+indexed revision metadata: a deterministic twenty-refresh assertion makes **zero
+full project reads**. There is no experiment-directory scan, original-body cache,
+history copy, startup inference or paid retry. Receipt growth is linear in
+explicit requests and has no automatic retention policy.
+
+**154 focused exploration/specification/service/API tests pass** (including ten
+new browser-owner/receipt tests), as do main/desktop TypeScript checks, the UI
+build and dedicated browser interaction check. The full existing `npm run
+test:browser` lifecycle passed on standalone rerun. Its initial concurrent run
+failed on a root-page 404 while assets were also being rebuilt; it is not counted
+as a pass. A later targeted check timed out in preparing during concurrent checks;
+the final standalone build/check and three repeated targeted checks passed.
+Parallel-run reliability is not established. The final small metadata/legacy/
+status-refresh/render-memoization follow-up was checked with the focused suite and targeted browser
+runner, not another full lifecycle. The existing Vite chunk warning remains.
+
+Tests cover older standalone checkpoints/export reuse without rewriting paid
+artifacts, legacy report viewing without inventing checkpoints, unknown future
+formats, interrupted startup, admission/shutdown races, explicit cancellation,
+malformed/stale replies, path/project/auth/origin rejection, immutable repair
+provenance and exact digest/atomic approval. No SQLite/portable migration or
+user reassessment is needed. Cross-backend/terminal coordination, live semantic
+quality, in-flight model resumption and a rebuilt desktop installer remain
+unqualified. See [browser commands and limits](specification-exploration.md#browser-integration).
+
+## Required-read navigation follow-up (2026-12-03)
+
+The user-run targeted review stayed on the requested transition but still read
+overview.md and listed catalogs before reading the already-required feature.
+Fresh targeted prompts now supply an explicit ID/page-count read plan including
+the feature, and omit the conflicting generic “list features first/select a
+scenario” advice. They do not embed originals, restrict related evidence access,
+or grant citation authority. Saved target keys/results remain unchanged; the
+completed user run must not be repeated merely to test a new prompt.
+
+Deterministic direct-plan fixtures resolve four required originals in four reads,
+and a separate three-original fixture with a two-page Unicode refinement also
+uses four reads. Adding 10,000 unrelated documents leaves the plan unchanged and
+under 300 serialized characters in that fixture. This is a structural access
+measurement, not a measured reduction in real model calls, tokens or latency.
+Main TypeScript and **115 exploration/specification tests pass** (87 exploration,
+28 specification). No new provider call or actual project write was made.
+
 ## Explicit concrete targets (2026-12-03)
 
 New `--target-scenario` requests pin a concrete actor/trigger/transition and up to

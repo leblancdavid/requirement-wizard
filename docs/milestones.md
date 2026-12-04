@@ -1,6 +1,8 @@
 # Milestone backlog
 
-The 2026-12-03 opt-in terminal discovery pilot adds reviewed, digest-approved
+The 2026-12-03 opt-in discovery pilot is now exposed in the browser Specification
+tab with consent, cancellation, saved-report loading, continuation and
+human repair preview/approval. It adds reviewed, digest-approved
 atomic specification repairs and checkpointed two-scenario passes. Ordinary
 browser discovery is unchanged; no milestone exit is implied. Offline tests/
 actual-case artifact checks do not qualify semantic repair correctness or live

@@ -2,6 +2,34 @@
 
 ## Efficiency design checklist
 
+Browser specification exploration is a separate opt-in service/owner, not a
+change to ordinary discovery queue semantics. It retains at most two active runs
+per backend (one per project), small per-request receipts and existing bounded
+reports/exports. No accumulated-history scan or report body enters project
+snapshots; only in-memory active metadata does. Active open panels poll one exact
+receipt/report at two-second intervals and stop on close/completion. Evidence and
+exports are not copied to receipts; continuation reuses existing verified exports.
+Status/freshness checks use indexed `projectRevision` reads rather than decoding
+the full growing project payload; a repeated-status fixture asserts zero full
+project reads over twenty refreshes.
+Receipt growth is linear in explicit browser requests, without automatic deletion;
+there is not yet a history browser/retention manager. Explicit repair preparation
+reads bounded originals and may render a large review; the unchanged artifact/HTTP
+caps reject overflow rather than silently dropping evidence.
+Repair JSON parsing and large original/preview serialization are memoized by
+their exact UI value, not repeated on every project-status render. Explicit
+repair loading still holds parsed originals and their rendered string in memory;
+peak memory/large-review usability have not been benchmarked.
+
+Target read-plan construction makes one current-document inventory scan with
+membership checks for at most eleven IDs; prompt output contains only required
+IDs/page counts, never original bodies or a project-sized catalog. It removes
+conflicting broad-navigation instructions for targeted runs only. No cache,
+startup work, tool permission changes or automatic inference is introduced.
+Deterministic tests exercise 10,000 unrelated document entries and multipage
+Unicode originals, preserving complete-read validation. Live savings from this
+prompt follow-up have not been measured.
+
 Explicit exploration targets enumerate at most ten required originals plus the
 feature, using the existing bounded current projection. The pure real-read wire
 projection estimates each required page's escaped output once, stopping before

@@ -268,6 +268,8 @@ export class ProjectStore {
   private readonly definitionCheckpointOwners = new Map<string, Set<string>>();
   private readonly workflowCheckpointViews = new Map<string, { stamp: string; rows: Map<string, { jobID: string; inputRevision: number; inputKey: string; acceptedStages: number }> }>();
 
+  get databaseFile(): string { return this.path; }
+
   constructor(private readonly path: string, private readonly startupProgress?: StartupProgress,
     private readonly options: { publication?: "background" | "manual"; publicationOwner?: string; publicationHeapMb?: number;
       publicationProgress?: (progress: PublicationProgress) => void } = {}) {

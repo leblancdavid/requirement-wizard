@@ -41,9 +41,12 @@ blocked scenarios across explicit runs without treating empty results as complet
 repair packets require explicit review of related statements and acceptance examples.
 `--target-scenario` pins a concrete review and its required originals, separately
 from broad category credit, so a recovery pass need not choose an unrelated flow.
-It is terminal-only: exploration never publishes questions or changes the database;
-the separate repair command writes only after explicit digest approval. Model work
-needs `--allow-inference`. Useful yield and live permission enforcement
+The browser **Specification → Experimental specification exploration** panel
+now exposes opt-in review, cancellation, saved reports, continuation and exact
+repair preview/approval. Exploration never publishes questions or changes the
+database; the separate repair action writes only after explicit digest approval.
+Terminal model work needs `--allow-inference`; browser model work needs the
+explicit allowance-consent checkbox. Useful yield and live permission enforcement
 remain unqualified; normal discovery is unchanged.
 
 New comparison loads now tolerate redundant or already-detailed IDs without

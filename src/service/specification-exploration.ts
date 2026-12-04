@@ -19,6 +19,7 @@ export type ExplorationOptions = {
   previousExport?: string;
   includedReports?: Array<{ name: string; report: unknown }>;
   target?: unknown;
+  onArtifact?: (reportID: string) => Promise<void>;
 };
 
 /** Standalone experiment only. No store mutations, ordinary jobs, attempt resets,
@@ -67,6 +68,7 @@ export async function runSpecificationExploration(options: ExplorationOptions, a
       "Reports and originals can contain private project information. No automatic retention cleanup."],
   };
   await write("report.json", report);
+  await options.onArtifact?.(basename(directory));
   const stop = new AbortController();
   const signal = AbortSignal.any([options.signal, stop.signal, AbortSignal.timeout(explorationLimits.durationMs)]);
   const tools = new ExplorationTools(workspace, signal, audit => {

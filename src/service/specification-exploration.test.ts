@@ -9,7 +9,7 @@ import { ExplorationTools, explorationPermissions, explorationPermissionsCurrent
 import { runSpecificationExploration } from "./specification-exploration.js";
 import { openExplorationSnapshot, writeExplorationWorkspace } from "../storage/specification-exploration.js";
 import { databaseSchemaVersion } from "../storage/schema-version.js";
-import { OpenCodeExploration, explorationPrompt, type ExplorationAdapter } from "../runtime/specification-exploration.js";
+import { OpenCodeExploration, explorationPrompt, explorationTargetReadPlan, type ExplorationAdapter } from "../runtime/specification-exploration.js";
 import type { startRuntime } from "../runtime/server.js";
 import { admitExplorationRuntime } from "../runtime/exploration-location.js";
 import type { OwnedRuntime } from "../runtime/server.js";
@@ -1130,6 +1130,47 @@ function targetFixture() {
   return { project, workspace, pass, request, target, readIDs,
     response: { summary: "The exact requested scenario was reviewed.", questions: [], conflicts: [], limitations: [], targetReview: review } };
 }
+
+test("target read plan resolves the feature directly without catalogs, original bodies or read credit", () => {
+  const { workspace, pass, target } = targetFixture();
+  const before = structuredClone(pass);
+  const plan = explorationTargetReadPlan(workspace, target);
+  assert.deepEqual(plan.map(p => p.recordID), ["missions", "requirement", "question", "answer"]);
+  const prompt = explorationPrompt(workspace, pass, target);
+  assert.ok(prompt.includes(JSON.stringify(plan)));
+  assert.ok(!prompt.includes("list kind features first"));
+  assert.ok(!prompt.includes("Select a concrete scenario, search"));
+  assert.ok(prompt.includes("including the feature itself"));
+  assert.ok(explorationPrompt(workspace, pass).includes("list kind features first"));
+  const tools = new ExplorationTools(workspace, new AbortController().signal);
+  assert.equal(tools.readIDs.size, 0);
+  for (const { recordID, pageCount } of plan)
+    for (let page = 0; page < pageCount; page++) tools.call("read", { recordID, page });
+  assert.equal(tools.audit.calls, 4);
+  assert.deepEqual(new Set(tools.readIDs), new Set(plan.map(p => p.recordID)));
+  assert.deepEqual(pass, before);
+  assert.throws(() => explorationTargetReadPlan({ ...workspace, documents: workspace.documents.filter(d => d.recordID !== "missions") }, target),
+    /missing from frozen read plan/);
+});
+
+test("target read plans remain small across large inventories and enumerate all required Unicode pages", () => {
+  const project = largeRefinementFixture(), workspace = explorationWorkspace(project, "feature-status-catalog-v3");
+  const target = prepareExplorationTarget(project, workspace, { format: 1, projectID: project.id, featureID: "missions", scenario: "recovery",
+    instruction: "Review this exact refinement.", requiredOriginalIDs: ["requirement", "large-refinement", "missions"] });
+  const plan = explorationTargetReadPlan(workspace, target);
+  assert.equal(plan.length, 3);
+  assert.equal(plan.find(p => p.recordID === "large-refinement")!.pageCount, 2);
+  const expanded = { ...workspace, documents: [...workspace.documents,
+    ...Array.from({ length: 10000 }, (_, i) => ({ ...workspace.documents[0]!, recordID: `unrelated-${i}` }))] };
+  assert.deepEqual(explorationTargetReadPlan(expanded, target), plan);
+  assert.ok(JSON.stringify(plan).length < 300, "plan size depends on required IDs, not total project size");
+  const tools = new ExplorationTools(workspace, new AbortController().signal);
+  for (const { recordID, pageCount } of plan)
+    for (let page = 0; page < pageCount; page++) tools.call("read", { recordID, page });
+  assert.equal(tools.audit.calls, 4);
+  assert.equal(tools.readIDs.size, 3);
+  assert.equal(tools.audit.events.filter(e => e.tool !== "read").length, 0);
+});
 
 test("concrete target keys bind exact focus/current snapshot and normalize only required-ID ordering", () => {
   const { project, workspace, request, target } = targetFixture();

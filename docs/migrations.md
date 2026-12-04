@@ -1,6 +1,49 @@
 # Data migrations and upgrade compatibility
 
+## Browser specification exploration receipts (2026-12-03)
+
+No SQLite schema, project payload, original export/report fingerprint or portable
+format changes. The opt-in browser adapter reuses existing format-3 reports and
+format-2 repair packets. Exact finding and scope provenance are loaded from the
+server-owned packet rather than accepted as editable client authority.
+Edits are validated against the current project and require the exact approved
+digest; the existing transactional revision/history store remains authoritative.
+
+New auxiliary format-1 request receipts live under
+`experiments/browser-requests/<uuid>.json`. They retain request/project/revision,
+optional report ID and accepted/finished/failed status. Exclusive initial create
+precedes work; atomic same-directory rename saves later status. Report linkage
+is saved before inference. Partial initial receipts or unknown future formats
+reject without overwrite; accepted receipts without a live owner are interrupted,
+not automatically repeated. Retrying the same request UUID only reads its receipt.
+If linkage fails, inference is not dispatched. If final receipt save fails, the
+already-written original report remains inspectable by ID. No missing paid output
+is reconstructed or treated as free to repeat. Receipts are machine-local
+operational evidence, not SQLite/portable project state.
+
+Older terminal reports can be explicitly loaded/continued without migration,
+reclassification, archival scans or new model work. Existing project revisions,
+human originals, stable IDs and completed target references remain unchanged.
+Tests cover repeated receipt startup, future versions, interrupted ownership,
+same-request dispatch prevention, malformed/cancelled replies, bounded authenticated
+routes, provenance/digest rejection, atomic repair and stale replay. Cross-backend
+review coordination and in-flight model resumption are not qualified.
+Legacy format-1/2 report bodies remain viewable without rewrite but cannot be
+promoted to format-3 checkpoint/repair authority. UI display fields are parsed
+before returning saved reports; malformed artifacts fail explicitly without
+rewriting the original. Full report/fingerprint and exact scope validation still
+run before continuation or applying edits. Status polling uses only indexed
+revision metadata and does not retroactively revalidate historical paid work.
+
 ## Concrete exploration targets (2026-12-03)
+
+Read-plan follow-up: new targeted prompts resolve the required feature/original
+IDs and page counts from the same frozen inventory, without embedding bodies or
+awarding read credit. This is dispatch-only guidance; target request/response
+formats, fingerprints, keys, saved outcomes and citation validation are unchanged.
+Existing completed and blocked target receipts remain reusable and duplicate
+requests remain refused. No backfill, paid reassessment or migration is required.
+Ordinary non-targeted prompts retain their existing navigation instructions.
 
 No SQLite, portable, original Markdown/read-result format or specification
 fingerprint changes. Explicit target requests use independent **format 1**, with

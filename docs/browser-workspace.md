@@ -1,15 +1,27 @@
 # Browser workspace, epics, and estimated completeness
 
-The separate [terminal exploration pilot](specification-exploration.md) now has
+The opt-in [specification exploration pilot](specification-exploration.md#browser-integration) now has a
+**Specification → Experimental specification exploration** browser panel with
+allowance consent, progress/stop, existing report loading, continuation and
+human repair preview/approval. Normal discovery is unchanged. Findings are
+unverified and questions are not queued automatically. Existing terminal reports
+can be loaded by their directory ID without repeating model work.
+
+The pilot has
 compact feature/status navigation and distinguishes recorded-decision wording
 mismatches from unresolved choices. It does not edit the browser project's rules
-or add question/repair cards automatically. Normal explicit-answer read prompts
+automatically. Normal explicit-answer read prompts
 include bounded linked-rule reconciliation guidance; current scoped authority,
 original-support and publication guards remain unchanged. Older completed input
 is not replayed automatically to repair historical inconsistencies.
-The pilot now has a terminal-only, digest-approved repair workflow and resumable
+The pilot has a digest-approved repair workflow and resumable
 scenario inventory; see [commands and safeguards](specification-exploration.md).
-Neither adds browser cards or automatic application.
+Neither authorizes automatic application. New UI/API checks use a deterministic
+adapter and no provider calls. The focused 154-test set, both TypeScript checks,
+the dedicated desktop/mobile browser interaction check and full existing browser
+lifecycle rerun pass. The final metadata/status follow-up was checked with the
+focused suite and dedicated browser runner; see
+[verification caveats](discovery-performance.md#opt-in-browser-specification-exploration-2026-12-03).
 
 ## Compact workspace layout (2026-12-02)
 

@@ -11,6 +11,11 @@ paid jobs. The terminal slice exports a frozen current Markdown projection and
 exposes app-owned read/search/list tools; proposals remain separate for human
 comparison. Live semantic yield, cost and adversarial runtime permissions remain
 unqualified. See [commands, scope and verification](specification-exploration.md).
+The user subsequently approved opt-in browser integration. The Specification panel
+reuses that engine and its original evidence/checkpoints, adds explicit allowance
+consent and owned cancellation, and keeps exact human repair preview/approval
+separate from exploration. This does not approve replacing ordinary discovery or
+automatically publishing model findings.
 
 **Efficiency by design (2026-11-24).** The user requested a standing agent rule to
 consider processing and storage efficiency when adding features. New features and

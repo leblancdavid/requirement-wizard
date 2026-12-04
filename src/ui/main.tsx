@@ -49,6 +49,7 @@ import { SnapshotRefresh } from "./snapshot.js";
 import type { SnapshotTokens } from "../web/snapshot.js";
 import { questionReviewFingerprint } from "../core/model.js";
 import { ReviewUpdateNotice, SpecificationChanges } from "./review-update.js";
+import { SpecificationExploration } from "./specification-exploration.js";
 import { AppearanceSettings } from "./appearance-settings.js";
 import { AnnotatedText, QuestionHelp, type HelpControls } from "./question-help.js";
 import { AIConnections } from "./connections.js";
@@ -70,7 +71,7 @@ import { automaticInputPermission, type ProcessingPolicy } from "../core/process
 import { closeLogs, LogLink, LogProject, openLogs, recordLog, useLogs } from "./log-access.js";
 import { additionalReview, ProjectReviewPermission, savedResponseReviewRequest } from "./project-review-permission.js";
 
-type Snapshot = { project: Project; workspace: Workspace | null; coverage: ReturnType<typeof coverage>; exploration?: ExplorationProgress; previousCoverage: number | null; jobs: (Job & { gapContinuationAvailable?: boolean })[]; helpJobs: Job[]; active: boolean; progress: string[]; refinementProgress?: import("../core/refinement.js").RefinementProgress | null; processingPolicy?: ProcessingPolicy; maintenance: MaintenanceView; workflow?: WorkflowView; submissions: Submission[]; queuePaused: boolean; execution: ExecutionState; implementationActive: boolean; implementationOperation?: string };
+type Snapshot = { specificationExploration?: { requestID: string; progress: string } | null; project: Project; workspace: Workspace | null; coverage: ReturnType<typeof coverage>; exploration?: ExplorationProgress; previousCoverage: number | null; jobs: (Job & { gapContinuationAvailable?: boolean })[]; helpJobs: Job[]; active: boolean; progress: string[]; refinementProgress?: import("../core/refinement.js").RefinementProgress | null; processingPolicy?: ProcessingPolicy; maintenance: MaintenanceView; workflow?: WorkflowView; submissions: Submission[]; queuePaused: boolean; execution: ExecutionState; implementationActive: boolean; implementationOperation?: string };
 type Item = { id: string; name: string; revision: number };
 type Draft = { kind: "answer" | "delegation" | "deferral"; text: string; fingerprint?: string };
 // Carry pre-rename browser preferences forward once, without replacing newer values.
@@ -710,6 +711,12 @@ function App() {
       </> : undefined} />;
   return <LogProject.Provider value={creating ? undefined : project?.id}><ActionScope reason={discoveryReason || "Wait for the current save to finish."}><div className="app">
     <DesktopTitleBar />
+    {project && data?.specificationExploration && tab !== "review" && <aside className="specification-review-running" aria-label="Active specification review">
+      <strong>Specification review running</strong><p>{data.specificationExploration.progress}</p>
+      <button disabled={pending} onClick={() => void act(async () => {
+        await api(`projects/${project.id}/specification-exploration`, { operation: "stop", input: {} });
+      }, "Stopping specification review…")}>Stop specification review</button>
+    </aside>}
     {issue && issue.projectID === project?.id && data && <IssueDialog key={project.id} close={() => setIssue(undefined)}>
       <p>{issue.historyOnly ? "Saved history and recovery only. Archiving retains original notes; it does not approve requirements or resolve product choices." : "Current saved information · Actions use the same checks as Review. Closing returns you to your previous view."}</p>
       {error && <DiagnosticNotice detail={error} alert />}
@@ -913,7 +920,9 @@ function App() {
                <ItemProcessingNotice error={itemErrors.note} />
               <details className="add-information"><summary>Add information</summary><form className="note-card" onSubmit={(event) => { event.preventDefault(); const submitted = note; void submit({ type: "note", text: submitted, epicID: epicID === "all" ? "project" : epicID }, "note").then((saved) => { if (saved) setNote((current) => current === submitted ? "" : current); }); }}><label>Add an idea, correction, or constraint<textarea rows={3} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Something else the project should consider…" maxLength={12000} required /></label><button className="secondary" title={sending.includes("note") ? "Your note is being saved." : !note.trim() ? "Write an idea, correction or constraint first." : undefined} disabled={sending.includes("note") || !note.trim()}>{sending.includes("note") ? "Saving…" : "Add to project →"}</button></form></details>
             </>}
-              <div hidden={tab !== "review"}><SpecificationChanges project={project} inspect={() => setTab("review")} />{renderReview()}</div>
+              <div hidden={tab !== "review"}><SpecificationChanges project={project} inspect={() => setTab("review")} />
+                <SpecificationExploration key={project.id} project={project} request={api} changed={async () => { await load(); await list(); }} />
+                {renderReview()}</div>
              {tab === "review" && <details className="project-overview"><summary>Organize features</summary>
               <p>Manage feature names, purposes and requirement placement. Read and review requirements in the specification above; progress estimates are in Progress.</p>
               <details className="project-overview"><summary>Project overview</summary><p>{project.summary || "Your answers will help clarify the project scope."}</p>{project.analysisRevision !== project.revision && <small>New information has been saved since this overview was generated.</small>}</details>
