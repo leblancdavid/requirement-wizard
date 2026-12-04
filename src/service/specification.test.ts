@@ -20,6 +20,7 @@ import { prepareScanAnalysis } from "../core/scan.js";
 import { DiscoveryService } from "./discovery.js";
 import { DiscoveryQueue } from "./queue.js";
 import { discoveryPrompt } from "../runtime/discovery.js";
+import { answerReconciliationAdvice } from "../core/answer-reconciliation.js";
 
 const empty = (): Analysis => ({ summary: "Answer processed", goals: [], actors: [], assumptions: [], questions: [], requirements: [], retireQuestions: [] });
 const options = [{ label: "Offline", consequence: "Work without connectivity" }, { label: "Online", consequence: "Connectivity required" }];
@@ -31,6 +32,91 @@ function seed(store: ProjectStore) {
   return store.get(p.id);
 }
 const wording = { statement: "Save reports offline", rationale: "The user chose offline operation", acceptance: ["A report can be saved without a network connection"] };
+
+test("one explicit answer reconciles accepted and proposed rules in place without another approval or new question", async () => {
+  const store = new ProjectStore(":memory:"); let queue: DiscoveryQueue | undefined;
+  try {
+    let project = store.create("Synthetic reconnection rules", "Returning partners retain their earlier gains.", { providerID: "openai", modelID: "fixture" });
+    const initial = store.beginJob(project.id, project.revision).job; store.claimJob(initial.id, Date.now() + 60000);
+    store.finishJob(initial.id, { ...empty(), requirements: [
+      { statement: "Resume sharing when both partners reconnect.", rationale: "Original sharing rule.",
+        acceptance: ["A returning connected partner receives subsequent collections."], sourceIDs: [project.sources[0]!.id], epicID: "project" },
+      { statement: "Place an arriving partner in a safe location.", rationale: "Safe mission entry.",
+        acceptance: ["Entry waits until a safe location is available."], sourceIDs: [project.sources[0]!.id], epicID: "project" },
+    ] });
+    project = store.get(project.id);
+    const [sharing, arrival] = project.requirements;
+    project = store.review(project.id, project.revision, sharing!.id, "accepted", "Original connection-based rule.");
+    const questionJob = store.beginJob(project.id, project.revision).job; store.claimJob(questionJob.id, Date.now() + 60000);
+    const choices = [{ label: "Share on reconnect", consequence: "Collections are shared while waiting." },
+      { label: "Share only on safe appearance", consequence: "Revise the connection-based rule; collections during the wait are not shared." }];
+    store.finishJob(questionJob.id, { ...empty(), questions: [{
+      text: "Should a returning partner share collections while waiting for a safe appearance?",
+      whyItMatters: "Reconcile the connection-based sharing rule with safe arrival.",
+      options: choices, epicID: "project", evidenceIDs: [sharing!.id, arrival!.id],
+    }] });
+    project = store.get(project.id);
+    const before = structuredClone(project), question = project.questions[0]!;
+    const revisedSharing = { statement: "Resume sharing only when the returning partner safely appears.",
+      rationale: "The explicit answer replaces reconnection with safe appearance.", acceptance: ["Collections during the wait are not shared; earlier gains are retained."] };
+    const revisedArrival = { statement: "Place a returning partner safely before sharing resumes.",
+      rationale: "The explicit answer preserves safe entry and retained gains.", acceptance: ["Entry waits for safety; sharing begins on appearance."] };
+    queue = new DiscoveryQueue(new DiscoveryService(store, { async analyze(snapshot, options) {
+      if (options.context.manifest.refinementPair) return { ...empty(), resolutionCheck: { format: 1, outcome: "distinct", explanation: "Retain separate sharing and placement obligations." } };
+      const source = snapshot.sources.find(s => s.questionID === question.id && s.kind === "answer")!;
+      const prompt = discoveryPrompt(snapshot, options.context);
+      assert.match(prompt, /ANSWER RECONCILIATION CHECK/);
+      assert.ok(options.context.manifest.includedIDs.includes(sharing!.id));
+      assert.ok(options.context.manifest.includedIDs.includes(arrival!.id));
+      return { ...empty(),
+        pendingChanges: { format: 1, changes: [{ type: "revise-requirement", requirementID: arrival!.id,
+          ...revisedArrival, sourceIDs: [source.id], reason: "Preserve safe entry under the explicit sharing decision." }] },
+        specificationUpdates: { format: 1, changes: [
+          { type: "revise", requirementID: sharing!.id, ...revisedSharing, sourceIDs: [source.id], reason: "Explicit replacement of the named connection boundary." },
+          { type: "activate", requirementID: arrival!.id, sourceIDs: [source.id], reason: "Record the fully specified arrival behavior from the same answer." },
+        ] },
+      };
+    } }));
+    queue.submit(project.id, { id: randomUUID(), auto: true, research: false,
+      input: { type: "answer", questionID: question.id, questionText: question.text, sourceID: null,
+        answer: { kind: "answer", text: choices[1]!.label } } });
+    await idle(queue, project.id);
+    const current = store.get(project.id), submission = store.submissions(project.id)[0]!;
+    assert.equal(submission.status, "completed", submission.diagnostic);
+    assert.equal(current.requirements.length, 2); assert.equal(current.questions.length, 1); assert.equal(current.refinements.length, 0);
+    for (const [id, statement] of [[sharing!.id, revisedSharing.statement], [arrival!.id, revisedArrival.statement]]) {
+      const requirement = current.requirements.find(r => r.id === id)!;
+      assert.equal(requirement.status, "accepted"); assert.equal(requirement.statement, statement);
+      assert.deepEqual(requirement.authority?.sourceIDs, [submission.appliedSourceID]);
+    }
+    assert.deepEqual(current.sources.filter(s => s.kind === "confirmation"), before.sources.filter(s => s.kind === "confirmation"));
+    assert.deepEqual(store.get(project.id, before.revision), before);
+    assert.deepEqual(store.execution(project.id).history, []);
+  } finally { await queue?.close(); store.close(); }
+});
+
+test("reconciliation hints never widen scoped writes or treat missing support/delegation as a new human choice", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const project = seed(store), target = project.requirements[0]!, question = project.questions[0]!;
+    const other = { ...structuredClone(target), id: "other-target", status: "accepted" as const, sourceIDs: ["missing-support"] };
+    project.requirements.push(other);
+    question.evidenceIDs = [target.id, other.id]; question.status = "answered"; question.sourceID = "current-answer";
+    project.sources.push({ id: "current-answer", kind: "answer", text: "Save reports offline", questionID: question.id, epicID: "inbox",
+      answerScope: { format: 1, questionID: question.id, requirementIDs: [target.id] } });
+    const included = [question.id, "current-answer", target.id, ...target.sourceIDs];
+    const advice = answerReconciliationAdvice(project, included, [...included, other.id], ["current-answer"], [target.id, other.id]);
+    assert.match(advice, /"completeSupportDetailed":false/);
+    assert.match(advice, /"eligibleForAutomaticUpdate":false/);
+    assert.match(advice, /NOT write grants/);
+    assert.match(advice, /Do not ask the user to reconfirm/);
+    project.sources.at(-1)!.kind = "delegation";
+    assert.equal(answerReconciliationAdvice(project, included, [...included, other.id], ["current-answer"], [target.id]), "");
+    project.sources.at(-1)!.kind = "answer";
+    project.sources.push({ id: "replacement", kind: "answer", questionID: question.id, supersedes: "current-answer", text: "Changed answer", epicID: "inbox" });
+    assert.equal(answerReconciliationAdvice(project, included, [...included, other.id], ["current-answer"], [target.id]), "");
+  } finally { store.close(); }
+});
 
 for (const stale of [true, false]) test(`${stale ? "outdated" : "current"} replacement ${stale ? "does not manufacture another hold" : "still requires review"} for an explicit update`, () => {
   const store = new ProjectStore(":memory:");

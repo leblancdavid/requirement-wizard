@@ -1,5 +1,16 @@
 # Browser workspace, epics, and estimated completeness
 
+The separate [terminal exploration pilot](specification-exploration.md) now has
+compact feature/status navigation and distinguishes recorded-decision wording
+mismatches from unresolved choices. It does not edit the browser project's rules
+or add question/repair cards automatically. Normal explicit-answer read prompts
+include bounded linked-rule reconciliation guidance; current scoped authority,
+original-support and publication guards remain unchanged. Older completed input
+is not replayed automatically to repair historical inconsistencies.
+The pilot now has a terminal-only, digest-approved repair workflow and resumable
+scenario inventory; see [commands and safeguards](specification-exploration.md).
+Neither adds browser cards or automatic application.
+
 ## Compact workspace layout (2026-12-02)
 
 The compact header contains the project identity, connection and workspace tabs.

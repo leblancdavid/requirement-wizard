@@ -2,6 +2,16 @@
 
 ## Confirmed product direction
 
+**Agent-led specification exploration experiment (2026-12-03).** The user approved
+testing whether OpenCode can discover useful gaps/conflicts by navigating a
+readable whole-specification workspace instead of receiving app-selected evidence
+packets. This authorizes an isolated, explicitly bounded experiment, not replacing
+SQLite, changing normal discovery, publishing unverified questions or resetting
+paid jobs. The terminal slice exports a frozen current Markdown projection and
+exposes app-owned read/search/list tools; proposals remain separate for human
+comparison. Live semantic yield, cost and adversarial runtime permissions remain
+unqualified. See [commands, scope and verification](specification-exploration.md).
+
 **Efficiency by design (2026-11-24).** The user requested a standing agent rule to
 consider processing and storage efficiency when adding features. New features and
 substantial changes must assess applicable runtime/memory, startup/polling, AI usage

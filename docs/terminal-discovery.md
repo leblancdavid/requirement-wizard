@@ -51,6 +51,12 @@ re-analysis after a project mutation.
 
 ## Command-driven use
 
+For isolated agent-led Markdown exploration, use
+`npm run experiment:discovery -- --help`. Export is read-only with no model calls;
+`--allow-inference` explicitly permits the saved OpenCode model to explore the
+complete bounded current specification. Results stay outside project state and
+never enter the question queue. See [scope, commands and limits](specification-exploration.md).
+
 The CLI also connects local workspace folders and records manual implementation
 progress using the `workspace` and `implementation` commands. `new` accepts `--path`
 and `--create-directory`. Files update through the shared store for browser and

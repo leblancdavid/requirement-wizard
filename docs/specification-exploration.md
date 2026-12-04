@@ -1,0 +1,362 @@
+# Whole-specification discovery experiment
+
+Status: opt-in **terminal-only experiment**, not default browser/desktop discovery.
+Fresh runs use format 3 (compact feature/status navigation and classified findings).
+SQLite remains authoritative. Exploration never applies edits or earns verification
+credit. A separate explicit human repair-approval command can write reviewed wording;
+there is no automatic publication, paid-job replay or recovery.
+
+## Why
+
+The supplied 2026-12-03 capture contains 20 runs at revision 4373: 19 completed
+empty screens and one evidence-blocked run, totalling 1,143.7 seconds and 157
+adapter requests (46 searches, 41 loads). Planning takes 204.1 seconds, adapter
+requests 835.5 seconds, other local work 104.1 seconds. Fifteen empty runs never
+reach question verification; four lose their drafts during verification. Several
+log explanations report an already-answered retained-materials decision. Those
+are model judgments, not independent proof of correct rejection. Truncated log
+details cannot reconstruct exact historical prompts.
+
+The hypothesis: letting the agent navigate the whole current specification will
+find useful unresolved scenarios with less repeated settled ground. Markdown
+alone is not the hypothesis.
+
+## Commands
+
+Use the same data directory as the app and the revision you actually inspected:
+
+```powershell
+# Export only: ZERO model calls.
+npm run experiment:discovery -- --project "<id>" --expected-revision 4373 --data-dir "<app-data-directory>"
+
+# A NEW independent run, explicitly permitting provider allowance usage.
+npm run experiment:discovery -- --project "<id>" --expected-revision 4373 --data-dir "<app-data-directory>" --allow-inference
+
+# Installed-runtime metadata check; no project access or model inference.
+npm run experiment:discovery:check
+```
+
+The example revision is illustrative. `npm run reqwizit -- list`/`show` can display
+IDs/revisions; that normal CLI can initialize/migrate stores. The experiment itself
+opens an existing database read-only, without migration, history inspection or
+workspace publication. Omitted `--data-dir` uses the app's legacy-aware selector.
+Direct-provider projects can export but cannot infer here: routes/accounts are
+never silently switched.
+
+Ctrl+C cancels the owned session/runtime. There is no automatic retry or resume.
+Running the command again starts a new experiment, not recovery of old spend.
+Nothing is added to the question queue.
+
+## Review and repair saved conflicts
+
+New review packets use **repair format 2**. In addition to the cited originals,
+`related-originals.json` contains every active requirement read by the original
+run and direct requirements linked to its recorded decision/question evidence,
+with exact supporting sources/questions/current answers. `report-limitations.json`
+keeps the original warnings visible. Optional model `scopeReview` metadata can
+name remaining active candidates without claiming they were completely read.
+
+Every `scope.reviews` entry starts **pending**. Review each candidate's statement
+**and acceptance examples**, then mark it `changed` (with matching complete wording
+in `changes`) or `unchanged` (with an explicit explanation). Remove unchanged
+entries from `changes`. Any pending/missing/duplicate disposition blocks approval;
+up to eight coordinated changes can include related scope candidates beyond the
+original conflict pair. Scope is capped at 100 candidates and related originals
+at 32 MiB; overflow/missing evidence rejects rather than truncating.
+
+This checklist is human-attested, not a semantic completeness certificate or an
+automatic whole-project search. It catches encountered/linked wording, not every
+paraphrase in the specification. Exact scope notes are stored once as a linked
+human source on approval. Existing format-1 repair packets retain their original
+approval contract and can still be previewed/applied without a new model call;
+recreate a format-2 packet to get the stronger related-wording checklist.
+
+Review is terminal-only; no browser repair cards are implemented. No extra model
+call is needed to review an existing report. Supply the current displayed revision:
+
+```powershell
+# Save exact cited originals, instructions and an editable repair.json.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --data-dir "<app-data-directory>" --review-report "<report.json>" --finding 2
+
+# After reviewing originals.json and editing repair.json, preview exact wording.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --data-dir "<app-data-directory>" --repair "<repair.json>"
+
+# Explicit approval of the digest printed by the preview; no inference.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --data-dir "<app-data-directory>" --repair "<repair.json>" --approve-repair "<digest>"
+```
+
+Conflicts are numbered from one in `proposals.conflicts`. A recorded-decision
+mismatch can supply optional `proposedChanges` with coordinated complete statements,
+rationales and acceptance scenarios. These are **unverified drafts**, never applied
+by exploration. Earlier reports without drafts start from unchanged current wording:
+the reviewer must edit it rather than repeat a paid call. Unresolved human intent
+cannot supply a model-selected repair; the reviewer must explicitly choose wording.
+
+Every packet requires a nonempty human `reviewNote`. Preview/apply reject unchanged
+packets, duplicate/out-of-reviewed-scope targets, inactive requirements, stale revisions,
+wrong project/content identity and invalid current decision references. Approval
+uses the exact parsed packet digest; editing it after preview changes the digest.
+The packet describes all affected rules, even when only some need edits. A human
+must ensure the resulting wording resolves the contradiction and preserves exceptions;
+structural checks do not prove this.
+
+**Only `--approve-repair` opens the normal writable store** (including its standard
+forward migrations/workspace publication). Live discovery/execution or relevant
+pending decisions block approval. All named changes commit in one revision, retain
+requirement IDs and old revisions, preserve original sources, and add explicit human
+confirmations containing the previous wording, finding, approval digest and note.
+This is a **new human review**, not fabricated historical answer provenance.
+Replaying the old packet is rejected as stale. No model call or attempt reset occurs.
+
+## Bounded scenario passes and continuation
+
+```powershell
+# Preview the assigned pair of scenarios and export; ZERO model calls.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --scenario-pass
+
+# Explicitly permit ONE new scenario pass with the saved model.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --scenario-pass --allow-inference
+
+# Next pass on the SAME specification; not a replay/recovery of the old model call.
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --scenario-pass --continue-from "<completed-report.json>" --allow-inference
+```
+
+Use `--data-dir` consistently when needed. Scenario passes are opt-in; omitting
+`--scenario-pass` retains independent free exploration. The fixed inventory is five
+scenario categories per active feature: normal, cancellation, failure, recovery and
+cross-feature. At most **two pairs** are assigned per run. The agent chooses concrete
+actions/state transitions within them and can follow any current original.
+
+Responses separately account for each assigned pair: `finding`, `no-finding` or
+`blocked`, with explanations, complete-read evidence and zero-based finding links.
+Non-blocked outcomes require a completely read feature and at least one of its
+active requirements. All proposed questions/conflicts must be linked to a reviewed
+pair; claims without this minimum evidence reject the result, preserving paid output.
+Blocked pairs stay pending but rotate behind unattempted work rather than starving
+the rest of the inventory. Completed pairs are not reassigned by continuation.
+
+Reports save an independent `pass` format-1/`feature-scenarios-v1` checkpoint and
+exact `scenarioReviews`. Only **completed**, same-project/revision/fingerprint
+reports can continue. Failed, stale, cancelled or export-only runs never advance
+the checkpoint or authorize repeating their call. Their output remains inspectable.
+An ordinary older report has no scenario checkpoint: it stays useful review evidence,
+but cannot be relabelled as a completed scenario pass.
+
+The checkpoint stores at most 20,000 pairs and 200 finding-navigation references
+(shortened labels, evidence IDs, exact-duplicate keys and originating report names).
+Exact original findings remain in their original reports, not copied into each
+checkpoint. Do not delete those reports. The prompt includes only ten latest finding
+labels, explicitly noting omissions; these labels are not citation authority.
+Exact repeated findings reuse their original navigation reference while retaining
+the new paid result/review; semantic repetition remains possible.
+At more than 190 saved references, further paid passes stop before dispatch rather
+than dropping findings. Input artifact reads are capped at 16 MiB. No archive scan,
+startup worker, polling loop or automatic model call is added.
+
+Same-data-directory continuation also **reuses the first exact frozen export**:
+the new report's `specificationSource` and `specification-reference.json` point to
+the originating experiment directory instead of copying all Markdown again.
+Every expected file and the manifest are stream-verified against the current
+in-memory projection before dispatch. Missing/changed originals stop the pass;
+they are never overwritten or silently repaired. Retain the source directory.
+If the projection is missing/damaged, explicitly add `--fresh-export` to continuation
+to create a new owned copy from the same authoritative snapshot. It retains reviewed
+pairs/findings without repeating the earlier model call or altering damaged evidence.
+`export.bytes`/`totalBytes` describe the logical shared export, while `writtenBytes`
+is zero for reuse (excluding the new report/prompt/audit). Verification still reads
+the whole bounded export; this saves duplicate storage/writes, not all local I/O.
+Continuation from a report outside the current experiments root creates a new
+owned export rather than following arbitrary directory references.
+
+**This is an exploration inventory, not completeness coverage.** One concrete
+scenario does not exhaust a feature/category. Empty results, even after the inventory
+is traversed, do not establish readiness. Specification changes require a new
+checkpoint: prior reviews/findings remain dated evidence, not silently current.
+There is not yet cross-revision semantic checkpoint reuse, browser integration or
+live qualification of systematic-pass yield.
+
+### Remember findings from earlier independent reports
+
+Explicitly include earlier reports when starting or continuing a scenario pass:
+
+```powershell
+npm run experiment:discovery -- --project "<id>" --expected-revision <n> --scenario-pass --continue-from "<latest-report.json>" --include-report "<earlier-report.json>"
+```
+
+Omitting `--allow-inference` remains export/preview only. Repeat `--include-report`
+at most five times; all imported navigation references carry forward in subsequent
+completed checkpoints, so do not re-add them every time. No directory/history
+scan or automatic inference occurs. Import validates completion, project/revision,
+original format-specific fingerprint and complete-read citations. Same-snapshot
+format-1/2/3 reports are supported; missing old conflict classifications remain
+`legacy-conflict`, not inferred new human decisions. Import adds **no scenario
+review credit** and never rewrites original paid results/checkpoints.
+
+The prompt exposes ten saved finding keys/labels, explicitly noting omissions.
+When a reviewed scenario encounters an already known issue, the model can link
+`knownFindingKeys` instead of proposing it as new. Such a scenario remains `finding`,
+not `no-finding`; unknown keys reject. These references do not grant original-read
+or citation credit. `findingSummary` distinguishes new, exact-reused and known-key
+references. Exact duplicate references are coalesced without discarding raw output
+or failing otherwise valid paid review; semantic deduplication remains unverified.
+
+## Export and agent access
+
+Each new owned `<data-dir>/experiments/spec-exploration-*/specification/` export has
+the following files; same-root scenario continuations reference their source export:
+
+- `overview.md`: authority/scope guidance, AI interpretation and navigation.
+- `index/`: paginated feature/requirement/question/source/research/refinement links.
+- One Markdown file per exact schema-decoded original, retaining complete fields,
+  options, answers, statuses, original IDs and supersession references.
+- Bidirectional links between referenced originals; popular records' reverse-link
+  lists are paginated under `links/`.
+- `manifest.json`: format 3, revision, content fingerprint, complete-page read
+  policy, compact navigation metadata and file inventory/page counts. Older
+  single-page format 1/paged format 2 directories are preserved unchanged.
+
+Current record bodies are stored once rather than copied into every feature.
+Paths hash stable IDs instead of using user-supplied names or paths. Historical
+sources still present in the current snapshot remain, with supersession links.
+The export excludes the full revision/job archive, live codebase, assessments,
+implementation sessions, credentials and saved provider/account configuration.
+Private text a user placed inside a record remains private original input.
+
+OpenCode selects its reading sequence through `reqwizit_spec_list`,
+`reqwizit_spec_search`, and `reqwizit_spec_read`. These operate over the same
+**immutable in-memory documents** written to Markdown, not arbitrary disk files.
+It can read any exported original and follow cross-feature links, without the old
+three-turn proposal frontier.
+
+Current `list` defaults to features and returns at most 20 compact entries with
+export-local refs, shortened labels, statuses and feature question-status counts.
+Filter by `kind`, `feature` (ref or original feature ID) and/or `status`; follow
+`nextOffset` when needed. Exact zero pending counts do not require reading every
+historical question index, and do not prove completeness.
+
+Current `search` visits only the requested kind/feature/status bodies and ranks
+literal **ANY-term** matches by distinct terms, then original record order.
+`mode: "all"` is available for exact multi-term navigation. It returns at most
+eight shortened excerpts, with explicit continuation offsets. Filters and rank
+are navigation, not semantic findings. Legacy formats retain their old ALL-term
+search/read behavior. Search/index labels are not citation authority: only
+successful complete original reads are. Final validation rejects unknown/unread
+citations, malformed output and normalized-exact duplicates of saved or draft
+questions. Semantic novelty, independence and conflict correctness still need
+human judgment. Empty results do not prove completeness.
+
+Read by **exactly one** of `ref`, original `recordID`, or Markdown `path`. Short refs
+avoid repeatedly copying UUIDs/hash filenames during navigation; complete originals
+still expose stable original IDs for citations. A source ID in a requirement can
+be read directly without another search. Refs are never accepted as evidence IDs.
+
+Large originals remain **one exact Markdown file** on disk; they no longer block
+export merely for exceeding 128,000 characters. `read` accepts a zero-based `page`
+(default 0), returning `nextPage`, `remainingPages` and character ranges for a
+multi-page file. Read **all distinct pages** before citing that original:
+`recordComplete:true` means its complete text has been returned, not that it is
+semantically correct. Search, repeated pages and reading only the last page do
+not establish completeness. An original too large for the total run allowance
+must remain explicitly partial/unread; the overall budgets are not increased.
+
+## Isolation, costs and limits
+
+The runtime Location is a disposable Git repository under the OS temporary
+`opencode/` directory, not the user's source repository or database directory.
+Git is required for host-owned initialization; no commit is created.
+Its agent denies everything except the three MCP actions:
+no native filesystem, shell, edit, research, skill, Code Mode or subagent grants.
+Tool implementations have no filesystem access and accept only inventory paths.
+This is app isolation, **not an OS sandbox against a compromised runtime/plugin**.
+
+The loopback tool endpoint requires a per-run bearer token, checks Host, rejects
+Origin headers and bounds request bodies to 16 KiB. No endpoint token is written
+to experiment reports. It is not a provider credential. The runtime stages a
+credential-free agent definition in its owned Location, explicitly activates that
+disposable canonical project's live catalogs, connects the endpoint, resolves the
+exact agent and checks permissions/step limits before dispatch. It refuses to
+refresh a different canonical project. Temporary runtime files are removed after
+the owned process closes; paid evidence stays in the experiment directory.
+Additional built-in denials are accepted, not later grants.
+
+| Resource | Limit |
+| --- | --- |
+| Original records | 20,000 |
+| Source snapshot/export bytes | 32 MiB each; format-3 export includes its manifest |
+| One read page | At most 128,000 characters, with Unicode-safe boundaries |
+| Read/search/list calls, including malformed arguments | 60 |
+| Successful returned tool data | 750,000 characters, plus bounded fixed error envelopes |
+| Configured maximum model steps | 32 |
+| Run deadline | Five minutes, including runtime startup |
+| Accepted final response | 32,000 characters; five questions/five conflicts |
+
+One submitted prompt can involve multiple provider/model steps and allowance.
+It is **not a one-inference cost guarantee**. Usage/cost comes from observed
+runtime assistant messages, not subscription billing; characters are not tokens.
+Evidence exceeding the overall export limit fails explicitly; individual large
+records are paged, never silently truncated or replaced by summaries.
+
+Export traverses the current records/explicit links only. Navigation pages have
+100 entries for manual Markdown browsing; compact tool lists return at most 20.
+Catalog metadata is bounded by current originals, never history; filtered searches
+normalize each selected body once, then perform up to eight literal term searches,
+keeping at most one match descriptor per current
+record before ranking/slicing. Repeated searches repeat that work. Snapshot,
+catalog metadata, Markdown strings and serialized responses coexist in
+memory; byte caps are not measured peak-heap limits. Runtime tool-output limits
+are set above a complete read page's worst-case encoded size, rather than
+relying on defaults which could shorten a tool reply. There is no startup watcher,
+polling loop, background inference, history packing or paid-result cache.
+Each explicit run retains a new export: storage grows linearly with runs. There
+is no automatic cleanup of paid evidence; delete only selected experiment folders
+when no longer needed. Nothing enters portable continuation or project snapshots.
+
+## Reports and comparison
+
+Each fresh run retains `report.json` (format 3; older formats remain unchanged;
+status, revision/fingerprint, limits, paged-document counts, timings, available
+usage and unverified proposals), exact `prompt.txt`,
+`session.json` checkpointed before dispatch, and bounded `tool-audit.json`
+checkpointed after every call. Returned paid text is saved as `response.txt`
+**before** structural validation, cancellation/freshness checks. The audit records
+page numbers and partial reads; `readIDs` contains only completely read originals.
+Navigation/original-output counters are separate. The selected model is recorded
+without account credentials; absent older model identity remains unknown.
+Prior directories, paid output and fingerprints are not rewritten.
+`export.bytes` retains its Markdown-byte meaning; `manifestBytes` and `totalBytes`
+show the additional manifest cost and actual combined artifact size.
+
+Format-3 conflicts include `kind`, `affectedRequirementIDs` and
+`recordedDecisionIDs`. If exact current human evidence already settles the choice,
+`recorded-decision-mismatch` describes a proposed **specification repair**, not
+another request to decide/confirm. It must cite the exact current human source
+and complete original question for an answer. `unresolved-human-intent` is reserved
+for a genuinely missing choice, and has no recorded-decision IDs. Structural
+validation cannot prove either semantic judgment; neither kind applies an edit.
+
+Revision changes before inference stop dispatch. Changes during exploration
+retain valid proposals as **stale**, never current. Errors/cancellation preserve
+session/audit/returned output; an interrupted `running` report never authorizes
+replay. Dispatch count can remain unknown after transport failure rather than
+falsely claiming zero spend.
+
+Compare against normal-discovery diagnostics from the same revision/model; do
+not replay old paid jobs just to establish a baseline. Human review should count:
+useful new decisions, semantic duplicates/reopened choices, incorrect conflicts,
+elapsed/export time, tool/model steps, reported usage and scenarios explored.
+No automatic semantic quality scorer or A/B runner is implemented. More questions
+alone is not success. Yield, cost and runtime permission enforcement must be
+qualified before replacing ordinary discovery.
+
+## Verification
+
+Tests cover original preservation/links, fingerprints, read-only database and
+future-version refusal, traversal rejection, read-only citation authority,
+duplicates, budgets, malformed responses, stale/cancelled work, preserved paid
+output, no retry and direct-route refusal. A 5,103-additional-source fixture
+checks index/reverse-link paging and repeated 60-call accounting.
+Oversized refinement fixtures cover exact Unicode-safe reconstruction,
+out-of-order/repeated/missing pages, budget/cancellation rejection, format-1
+preservation, format-2 CLI exports and MCP page checkpoints.
+Synthetic adapters are not live semantic qualification. See the latest
+[check results](discovery-performance.md#whole-specification-exploration-experiment-2026-12-03).

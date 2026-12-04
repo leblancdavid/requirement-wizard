@@ -1,5 +1,247 @@
 # Discovery and answer-processing performance
 
+## Applied repair regression and concrete-scenario drift
+
+The user explicitly approved and applied the two-rule sharing repair, advancing
+their project from revision 4373 to 4374 with zero model calls. A subsequent
+targeted read-only comparison passes **11 checks**: exact approved packet/digest
+and both saved edits; original/new frozen identities; all **531 other requirements**
+and **1,396 original sources** preserved; two new confirmations and one shared scope
+note; original answer/question retained; documented waiting/appearance balances;
+delayed confirmation preserved; shutdown example corrected without changing its
+statement or first three scenarios; and source/report bytes stable during checking.
+The documented balances are 20/10 after a collection during the wait, then 23/13
+after a new eligible collection following safe appearance. This is specification/
+persistence evidence, not executed game behavior or whole-project completeness.
+
+The supplied revision-4374 runs take **23.35 seconds / 24 tools** and **26.10
+seconds / 25 tools**, returning no findings. Continuation retains four category
+pairs and reuses the export with zero duplicate export bytes. However, its recovery
+sample moves to dead-player beacon return instead of checking the repaired
+reconnection/sharing scenario. Category-pair progress must not be represented as
+review of every concrete scenario or targeted repair regression. Routing explicit
+concrete scenarios without resetting earlier paid work is the next pilot optimization;
+more broad passes alone do not establish useful yield.
+
+## Independent findings and related acceptance wording (2026-12-03)
+
+The user's scenario continuation (`spec-exploration-yE7CrK`) completes in
+**32.10 seconds**, eight assistant steps and 36 tools, preserving four reviewed
+pairs and reusing the original export with zero duplicate export bytes. It finds
+the original sharing-boundary mismatch again, now with a draft, not a genuinely
+new product question. The older independent reports were outside that checkpoint's
+memory. Its draft revises one rule while its own limitation flags other wording.
+
+Read-only review confirms an additional affected acceptance example:
+`95132fac-5128-4f51-ae29-a7738da2aa9a` (shutdown recovery) still awards sharing once
+both participants are connected. The approved answer selects safe appearance.
+The default new format-2 review packet includes this exact original among **11
+scope candidates**, all initially pending, alongside original report limitations.
+It does not silently apply the partial draft or invent a human scope disposition.
+
+The pilot now accepts at most five explicit `--include-report` inputs, including
+same-snapshot legacy format-1/2 results. A read-only actual-case merge keeps all
+**four reviewed pairs**, retains **four finding navigation references** across the
+current and two independent reports, and produces a **2,940-byte checkpoint**.
+Original reports are unchanged. This count is references, not four unique semantic
+issues: the legacy sharing finding remains unclassified rather than being silently
+merged/relabelled. Known-finding keys let subsequent model responses acknowledge
+old issues without proposing them again or labelling the scenario `no-finding`.
+Exact repeats preserve their original reference and the new paid output, instead
+of discarding otherwise valid review progress.
+
+Checks: **73 exploration tests plus 87 store/decision/specification regressions
+pass** (160), with main/desktop type checks, CLI help and UI build. The existing
+UI chunk warning remains. Prior full-suite results below predate this follow-up;
+the full lifecycle was not repeated here. The actual-case packets were temporary
+and removed; no real requirement edit, paid call or semantic/live qualification
+was performed. The checklist is bounded structural/human review, not proof that
+all paraphrases or exceptions have been reconciled.
+
+## Reviewed repairs and systematic scenario passes (2026-12-03)
+
+The user's next **format-3 live report** (`spec-exploration-IAcR5s`) completes
+in **30.94 seconds**, ten assistant steps and 46 tool calls, reading 32 originals
+and returning **152,515 tool characters** (42,481 navigation; 110,034 originals).
+That is 47.5% fewer returned characters than the earlier run, but with more calls/
+steps; it is not a controlled billing or latency comparison. The selected model
+is recorded as `openai/gpt-6.1-terra-fast`. It proposes no new questions and two
+conflicts: visit preparation versus gameplay-entry counting (competing human
+decisions), and full non-part material retention versus the old half-materials
+rule (a recorded-decision wording mismatch, preserving the half-parts exception).
+The cited originals support those descriptions; complete project correctness and
+novel-question yield remain unqualified.
+
+The follow-on implementation adds two opt-in terminal paths, not a new default:
+
+- Review packets display exact cited originals with editable coordinated wording.
+  New recorded-decision findings may supply optional unverified drafts; earlier
+  reports remain reviewable without repeating inference. Required human notes,
+  exact packet-digest approval, revision/content checks, current evidence checks
+  and existing pending-input/live-worker gates precede one atomic store revision.
+  The resulting confirmations are new human decisions, never invented old answers.
+- Explicit scenario passes assign two feature/category pairs and checkpoint
+  `finding`/`no-finding`/`blocked` results. Reviewed pairs are not reassigned;
+  blocked pairs rotate behind untouched work. Findings stay in their original
+  reports with bounded navigation references in the checkpoint. No empty screen,
+  count or completed inventory establishes completeness. Same-root continuation
+  stream-verifies and shares the original export rather than copying it again.
+
+Read-only actual-case checks prepare **both** report findings in temporary review
+packets: five/six cited originals, 7,632/10,591 original JSON bytes and 4,975/6,217
+repair-template bytes. The 26 active features yield **130 category pairs**, with
+two assigned and a **340-byte initial checkpoint**. No work is relabelled as
+reviewed from the opportunistic live trace. All temporary packets are removed;
+source payload/revision and paid report bytes remain unchanged, with zero calls.
+
+Shared-export verification also checks **2,890 files / 19,873,601 bytes** against
+the actual frozen report without new export writes, in one 1.98-second run.
+This is a concurrent local observation, not a controlled speed guarantee.
+Subsequent passes still rebuild the bounded current projection and read/hash
+the whole export; this removes duplicate export storage/writes, not all local I/O.
+The paid prompt contains at most ten shortened previous-finding labels; semantic
+deduplication, cross-revision checkpoint reuse and live systematic-pass yield
+remain unqualified. See [commands and limits](specification-exploration.md).
+
+Focused tests cover atomic repair, exact digest gating, older report/store reopen,
+stale replay, malformed/partial/stale/cancelled paid output, current scenario
+evidence, blocked-pair rotation, duplicate findings and altered/missing shared
+exports. No model call or actual-project repair was made in this implementation.
+
+Verification: full `npm test` lifecycle passes **2,731 tests** (1,173 pretest,
+950 main, 608 posttest); the latest focused exploration run passes **65 tests**,
+including three subsequently added bounds/CLI-continuation checks. Main and desktop
+TypeScript checks, UI build, CLI help, installed-runtime metadata preflight and
+`git diff --check` pass. The UI's existing large-chunk warning remains. An initial
+full-suite invocation hit its 120-second harness timeout; the rerun completed under
+an explicitly longer limit. No UI behavior changed, so browser automation was not
+run for this terminal-only slice. Live scenario-pass semantic yield remains untested.
+
+## Recorded decisions and compact exploration navigation (2026-12-03)
+
+The first user-run Markdown exploration completes in **31.9 seconds**, with
+one submitted prompt, **eight assistant/model steps**, **38 tool calls** and
+**26 completely read originals**. It proposes no questions and one conflict.
+The reported zero cost is not subscription billing. This is a live user-supplied
+execution result, not proof of better question discovery or a controlled latency
+comparison. Of 290,741 returned tool characters, **165,923 (57%)** are index pages.
+
+Read-only inspection confirms the competing accepted requirement wording but also
+the exact original answer already selecting the safe-appearance sharing boundary.
+The historical October 22 answer-processing job at **revision 1895** contains both
+requirements, the complete original question/answer, and all four/two respective
+original support sources. Its saved result revises **only the unapproved proposal**,
+explicitly leaving the accepted rule unchanged. The proposal is later accepted at
+**revision 1914**, leaving incompatible accepted wording. This is a historical
+incomplete reconciliation, **not evidence retrieval failure or a newly unanswered
+product preference**. Original jobs/answers/reviews and the actual project are
+unchanged; the old completed response is not automatically replayed.
+
+Current explicit-answer updates already support revising accepted requirements.
+New dispatch-only read guidance lists bounded linked comparisons, including
+accepted status, detailed-support availability and existing write eligibility.
+It instructs reconciling all actually incompatible named behavior under explicit
+replacement intent, not just editing a proposal or asking the same decision again.
+This is guidance, **not a new semantic publication proof or a broader write grant**.
+A deterministic current-service regression updates the accepted sharing rule and
+proposed arrival rule atomically, retaining IDs/history/original confirmations,
+with no duplicate requirement, new question, fake approval or coding.
+
+Fresh experiment exports/reports now use **format 3**:
+
+- Compact catalog refs, at most 20 list results, kind/feature/status filters and
+  exact question-status counts. Full historical question-index scans are discouraged.
+- Ranked literal ANY-term search (optional ALL), filtered before reading bodies;
+  eight result labels/excerpts maximum. Read by short ref, exact original ID or
+  path; refs/counts/excerpts do not authorize citations.
+- Conflict classifications distinguish `recorded-decision-mismatch` (proposed
+  specification repair, not another question) from `unresolved-human-intent`.
+  Named active requirements and current completely read human sources/original
+  questions are structurally checked; semantic correctness remains unverified.
+- Separate navigation/original-character counters and the selected provider/model,
+  never account credentials. Aggregate inference/tool/output/time limits stay fixed.
+
+An offline constructed access path on the same saved revision uses **6,249
+navigation characters across three tool calls**, versus the paid trace's 165,923
+index characters. It lists the first 20 of 26 active features, confirms zero pending
+questions, then finds the known answered question among two topic-search matches.
+The filtered search visits **1,465,508 exact question-body characters** once.
+This is a **known-case retrieval measurement, not a new live discovery result,
+token/cost saving, or latency guarantee**. The prior format-2 fingerprint/result
+remain valid and the paid report's bytes remain unchanged.
+
+A temporary format-3 export of the actual project also passes: all **2,840
+originals** are preserved across 2,889 Markdown documents, with **18,499,509 Markdown
+bytes + 1,374,092 manifest bytes = 19,873,601 bytes** under the unchanged cap.
+One concurrent-check export takes 3.67 seconds; it is not a controlled export-speed
+comparison with the earlier run. The temporary copy is removed after verification;
+the source payload/revision hashes are unchanged, with zero prompt dispatches.
+
+Checks: **31 experiment tests, 28 specification tests, and 192 staged-input/review/
+runtime/discovery regressions pass** (251 total), including a 5,103-additional-source
+filtered-search work-count fixture, legacy evidence preservation, source-type and
+classification rejection, scope and cancellation/stale guards. No new live model
+calls or real-project edits were made. Main/desktop type checks, UI build and the
+installed-runtime metadata preflight pass (zero sessions/prompts/inference).
+The existing UI chunk-size warning remains. The full `npm test` lifecycle was not
+repeated for this slice; earlier full-suite results below are historical. See
+[compatibility](migrations.md#compact-exploration-navigation-and-recorded-decisions-2026-12-03).
+
+## Oversized exploration originals (2026-12-03)
+
+The first user export stopped before inference because the pilot treated its
+128,000-character read limit as a maximum original-record size. Read-only
+inspection of the supplied diagnostic project's current revision 4373 reproduces
+the cause: **34 refinement records** render above that limit, up to **222,687
+characters**. The corrected in-memory projection produces **2,889 documents /
+18,498,941 UTF-8 bytes**, within the unchanged 32 MiB cap. Each oversized record
+needs two read pages. No real-store write or model request was made for inspection.
+An additional read-only preservation check verifies all **2,840 original records**
+against their exact schema-decoded JSON bodies, reconstructs all **68 large-file
+pages** byte-for-byte, and confirms the project's revision/payload hash unchanged.
+
+Fresh paged exports now use conditional format 2 and preserve complete original
+Markdown files. Tools expose bounded Unicode-safe pages and authorize an original
+only after every distinct page has been returned successfully. Repeated/partial
+pages never earn complete-read credit; partial progress remains in the audit.
+The original aggregate tool/output/time/step limits remain. Large originals add
+paid reads if explored, not extra allowance or guaranteed useful questions.
+Old single-page Markdown/fingerprints and paid experiment files are not rewritten.
+See [compatibility](migrations.md#paged-originals-in-the-exploration-experiment-2026-12-03).
+
+The paging follow-up passes **27 focused experiment tests**, including large
+refinement CLI export, Unicode/character bounds, out-of-order/repeated/missing
+pages, partial citation rejection, budget/cancellation preservation, format-1
+artifact preservation and MCP page checkpoints. Main/desktop TypeScript checks,
+diff checking and the installed OpenCode metadata preflight pass, with zero
+sessions/prompts/inference. The full test lifecycle below predates this follow-up and
+was not repeated for it; live model-led paging/yield remain unqualified.
+
+## Whole-specification exploration experiment (2026-12-03)
+
+The new [terminal-only experiment](specification-exploration.md) reads an existing
+current snapshot through a read-only SQLite connection, exports exact linked
+Markdown originals, and lets OpenCode select reads/searches across the entire
+bounded export. It never applies proposals or changes normal discovery policies,
+paid jobs, schema versions or portable state. Export defaults to zero model calls;
+inference needs explicit `--allow-inference`.
+
+Initial deterministic checks pass 19 new tests plus 42 existing runtime/client/
+execution/discovery regressions. The new tests cover terminal export and a 5,103-additional-source
+projection, link/index paging, original preservation, strict read citations,
+exact duplicates, bounds, stale/future-store refusal and interrupted/failed paid
+output preservation. Main/desktop type checking and the UI build pass (the existing
+large-chunk warning remains). The full `npm test` lifecycle passes **2,686 tests**
+(1,171 pretest, 950 main, 565 posttest), with zero failures. Installed OpenCode metadata preflight
+has passed with zero sessions/prompts/inference: the MCP endpoint connects and the
+custom agent's permission profile matches. Earlier preflights exposed catalogs
+that remained unactivated despite resolved configuration and occasional successful
+lookups. Explicit canonical refresh in a disposable temporary Git project now
+precedes MCP connection and exact agent admission; inventory alone is not used
+as proof of activation. This is **not** adversarial runtime
+permission qualification or useful-question/production latency evidence. No real
+project inference was run and no source-store mutation was made.
+
 ## Redundant comparison loads (2026-12-02)
 
 The latest exports identify the expected installed build

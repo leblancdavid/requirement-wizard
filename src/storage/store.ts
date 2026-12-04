@@ -84,6 +84,7 @@ import { definitionPublicationKey as jointKey } from "../core/definition-publica
 import { completedDefinitionAssessment, definitionWorkSchema, definitionBlockedSchema, type DefinitionWork } from "../core/definition-stages.js";
 import { definitionInterruptionSchema, definitionInterruptionMessage, type DefinitionInterruption } from "../core/definition-interruption.js";
 import { applySpecificationUpdates } from "../core/specification.js";
+import { applyExplorationRepair, explorationRepairSchema, type ExplorationRepair } from "../core/exploration-repair.js";
 import { resolveRequirementPair, type RequirementResolution } from "../core/requirement-resolution.js";
 import { specificationUpdatesSchema, stagedDefinitionAnalysisSchema } from "../core/model.js";
 import { wordingKey } from "../core/similarity.js";
@@ -3458,6 +3459,22 @@ export class ProjectStore {
       const availability = decisionAvailability(project, [input.requirementID, input.otherRequirementID], this.submissions(id), this.jobs(id));
       if (availability.state !== "ready") throw new OperationConflictError(availability.reason);
       resolveRequirementPair(project, input, randomUUID);
+    });
+  }
+
+  reviewExplorationRepair(id: string, revision: number, raw: ExplorationRepair) {
+    const input = explorationRepairSchema.parse(raw);
+    return this.mutate(id, revision, "Human approved an exploration specification repair", project => {
+      if (this.discoveryActive(id)) throw new OperationConflictError(discoveryBlockReason);
+      // Completed paid jobs/submissions are not decision blockers. Do not decode
+      // their growing response archives merely to approve a small human repair.
+      const pending = (this.db.prepare(`SELECT payload FROM submissions WHERE project_id = ?
+        AND json_extract(payload, '$.status') IN ('queued', 'saved', 'processing', 'needs-attention') ORDER BY rowid`)
+        .all(id) as Array<{ payload: string }>).map(row => readStoredSubmission(row.payload));
+      const availability = decisionAvailability(project, [...new Set([...input.finding.affectedRequirementIDs,
+        ...input.changes.map(c => c.requirementID)])], pending, []);
+      if (availability.state !== "ready") throw new OperationConflictError(availability.reason);
+      applyExplorationRepair(project, input, randomUUID);
     });
   }
 

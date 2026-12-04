@@ -1,5 +1,11 @@
 # Milestone backlog
 
+The 2026-12-03 opt-in terminal discovery pilot adds reviewed, digest-approved
+atomic specification repairs and checkpointed two-scenario passes. Ordinary
+browser discovery is unchanged; no milestone exit is implied. Offline tests/
+actual-case artifact checks do not qualify semantic repair correctness or live
+systematic discovery yield. See [pilot commands](specification-exploration.md).
+
 The 2026-11-24 requirement-decomposition slice adds local size signals, automatic
 checks under new explicit Continue consent, exact staged preservation verification,
 and atomic reviewed child creation under RW-012/DEC-022. Original evidence/lineage

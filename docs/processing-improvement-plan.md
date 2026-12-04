@@ -1,5 +1,57 @@
 # Processing improvement plan — 2026-11-28
 
+## Reviewed repairs and scenario continuation — 2026-12-03
+
+Implemented opt-in terminal review packets/digest-approved atomic human repairs,
+plus two-pair scenario passes with explicit same-snapshot continuation. Current
+default discovery remains unchanged. Existing paid reports without drafts are
+reviewable without another call. Reviewed scenarios advance; blocked scenarios
+stay pending and rotate behind unattempted work. Findings are separated from new
+questions, and empty results never establish completeness.
+
+Same-root continuation stream-verifies/shares its frozen export rather than
+writing the whole specification again. The actual-case offline check preserves
+both saved findings and original project/report bytes, with no inference or edits.
+Browser integration, cross-revision semantic reuse and useful systematic-pass
+question yield are not yet qualified. See [implementation, measurements and
+remaining limits](discovery-performance.md#reviewed-repairs-and-systematic-scenario-passes-2026-12-03).
+
+## Historical reconciliation and compact navigation — 2026-12-03
+
+The first live user experiment finds one wording inconsistency, no new questions,
+in 31.9 seconds/eight model steps. Read-only historical evidence proves both rules
+and their complete support were present: the older response deliberately changed
+only the proposal; later approval left the accepted rule incompatible. This is
+not missing context or a new human preference. Current explicit-answer updates
+already support accepted-rule revisions; add dispatch guidance/regression coverage,
+not automatic replay or a claim that the old project is now repaired.
+
+Format-3 pilot catalogs use feature/status filters, exact status counts, short
+navigation refs and ranked literal searches; findings distinguish recorded-decision
+repairs from unresolved choices. A constructed known-case path uses 6,249 navigation
+characters versus 165,923 paid index characters, without inference. This is retrieval
+access evidence, not new live yield/cost qualification. See
+[findings, checks and remaining limits](discovery-performance.md#recorded-decisions-and-compact-exploration-navigation-2026-12-03).
+
+## Agent-led specification exploration experiment — 2026-12-03
+
+Follow-up: the first user export exposed 34 refinement originals larger than the
+pilot's single-read limit. They now retain exact full Markdown files but use
+bounded read pages, with citation authority only after every distinct page.
+Read-only actual-project checks preserve 2,840 originals/reassemble 68 pages
+within an 18,498,941-byte export. No project writes or model calls were made.
+The aggregate allowance remains unchanged; this fixes export/read admission,
+not useful-question yield. See [checks and limits](discovery-performance.md#oversized-exploration-originals-2026-12-03).
+
+The user approved an isolated Markdown navigation experiment, not a database
+replacement or automatic discovery-route switch. The terminal pilot exports one
+frozen current snapshot, gives OpenCode app-owned read/search/list access to every
+exported original, and retains proposals/references/timing/usage separately.
+No questions enter project state; no old paid work is reset or repeated.
+Export-only and deterministic tests make no model calls. Next qualification is
+same-revision useful-question/duplicate/conflict review, not question-count growth.
+See [commands, bounds and acceptance comparison](specification-exploration.md).
+
 ## Implemented comparison-access/shared-pool slice — 2026-12-01
 
 Fresh explicit dense collections now select `candidate-pool-v3`, with a focused

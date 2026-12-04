@@ -1,5 +1,180 @@
 # Data migrations and upgrade compatibility
 
+## Cross-report discovery memory and coordinated repair scope (2026-12-03)
+
+No SQLite/portable schema or original export fingerprint changes. Scenario
+checkpoints stay format 1 / `feature-scenarios-v1`; old keys, completed/blocked
+pairs, originating report names and paid results remain intact. Optional
+`knownFindingKeys` in new scenario responses links saved navigation rather than
+inventing new questions or awarding citation authority. Exact repeated findings
+reuse the original reference instead of failing the whole otherwise-valid paid
+review; raw output and original proposals remain stored. No previous failure is
+automatically replayed or retroactively advanced.
+
+Explicit `--include-report` (maximum five bounded artifacts) imports only navigation
+from completed same-snapshot reports, checking each original format's fingerprint
+and cited-read IDs. Format-1/2 conflicts keep unknown classification as
+`legacy-conflict`. No old report is rewritten/reclassified, and opportunistic reads
+are never backfilled into scenario-review credit. References carry forward only
+in new reports. The feature does not scan archives or dispatch model requests.
+
+Fresh review packets use **repair format 2** with policy
+`read-and-linked-requirements-v1`. They include a bounded, explicit checklist of
+active read requirements, direct decision-linked requirements and any declared
+remaining candidates; missing/unreviewed candidates block approval. Current complete
+originals and original limitations are saved separately. Human-reviewed coordinated
+edits may include these candidates, not arbitrary project targets. Standard worker,
+pending-input, revision and exact-digest guards remain. Scope notes are stored once
+as an ordinary human note source referenced by each edited requirement's new
+confirmation; no machine-only provenance or new persisted source kind is added.
+
+Existing valid **repair format 1** packets retain their original narrower approval
+semantics and require no reset/re-inference. They are not silently relabelled as
+scope-reviewed format 2. Recreating a new packet adds the checklist without modifying
+old evidence or replaying paid work. Unknown future packet/checkpoint versions reject.
+Optional format-3 `scopeReview` output distinguishes checked originals from
+remaining active candidates and is not a completeness certificate. Human checklist
+attestations are not cryptographic proof of semantic reconciliation.
+
+Tests cover old report/checkpoint/repair compatibility, independent-report import,
+known-issue references, acceptance-only related wording, pending/missing checklist
+gates, atomic three-rule updates and exact scope preservation through repeated
+store reopen. No actual user requirement edit or paid model call was performed.
+
+## Reviewed exploration repairs and scenario checkpoints (2026-12-03)
+
+No SQLite, portable or authoritative project schema version changes. Earlier
+format-1/2/3 exports/reports, original Markdown bodies and paid results are preserved
+unchanged. Format-3 conflicts add **optional** `proposedChanges`; old schema-valid
+responses without drafts remain valid and reviewable without another model call.
+Drafts must name unique affected requirements of a recorded-decision mismatch;
+unresolved-human-intent findings cannot manufacture a chosen repair.
+
+New private repair packets use format 1, `kind: reqwizit-reviewed-repair`. They
+bind project, revision, original format-3 fingerprint and exact conflict to
+human-edited wording and a required review note. Only an explicit digest approval
+uses the normal store's transactional mutation/migration/publication path; preview
+and packet preparation remain read-only. Existing confirmation-source fields
+represent the new human approval, preserve old sources/wording and do not invent
+historical provenance. All changes commit together; stale replay and live-worker/
+pending-decision conflicts reject. Store history/freshness mechanisms retain dated
+assessments rather than resetting attempts or replaying model calls.
+
+Scenario mode adds a separate checkpoint format 1, policy `feature-scenarios-v1`,
+inside otherwise format-3 reports; optimistic revision and schema versions remain
+separate. The new response schema is selected only for explicitly requested passes.
+There is no backfill of earlier opportunistic reads into scenario review credit.
+Only completed reports with matching checkpoint and current snapshot identities
+can continue. Changed snapshots reject continuation without changing the original;
+cross-revision semantic reuse is not implemented. Unknown checkpoint/repair formats
+reject without overwriting them. Cancellation/failure/staleness retains raw output
+but does not advance reviewed pairs. Every new call still requires explicit consent.
+
+Bounded navigation references point to original report names; original paid findings
+are not copied into every checkpoint. Preserve referenced reports. Saturation stops
+before a new paid pass rather than deleting references. No authoritative artifact
+is automatically rewritten and no user reset or paid reassessment is required merely
+to upgrade. Tests cover older reports without drafts, unchanged original files,
+wrong/future identities, stale/cancelled/malformed/unread outputs, atomic approvals,
+stale replay and completed-pair/blocked-pair continuation.
+
+Same-root scenario continuation stores `specificationSource` plus a format-1
+`specification-reference.json` instead of copying the immutable original export.
+All expected bytes, including the original manifest, are verified before reuse;
+paths come from the current projection, not saved filenames. Tampered/missing
+sources fail without replacement or inference. Old report directories are never
+relinked or rewritten. Relocated/external checkpoints create a new owned export;
+there is no dependency on an untrusted external directory reference. Keep source
+directories with their dependent reports. Logical export byte fields retain their
+meaning; additive `reused`/`writtenBytes` distinguish new storage from reuse.
+Explicit `--fresh-export` reconstructs a new owned same-snapshot projection when
+needed without resetting the checkpoint, overwriting old files or repeating the
+original paid request. Default verification failure never spends inference.
+
+Verification includes repeated reopen of a pre-repair store, exact original
+source/history preservation, CLI preview/digest rejection/approval/stale replay,
+older format-3 reports without drafts, unknown artifact formats, saturation and
+oversized input rejection. The full test lifecycle passes 2,731 tests; the latest
+focused exploration run passes 65. No actual user-store migration or repair was
+executed, and no model allowance was consumed during this implementation.
+
+## Compact exploration navigation and recorded decisions (2026-12-03)
+
+SQLite/portable schema versions and all authoritative project/job/assessment
+fingerprints remain unchanged. Existing format-1/2 experiment directories are
+never rewritten, relabelled, resumed or replayed automatically. Fresh CLI/service
+experiments use **format 3** with `navigationPolicy: feature-status-catalog-v3`,
+original per-file navigation metadata and the existing complete-page read policy.
+Content identity includes new metadata/census guidance. Original record Markdown
+bodies/IDs stay exact; new export-local refs are navigation only, never provenance
+or legal citations. Legacy workspace construction still reproduces format-1/2
+file identities; unknown workspace formats reject without overwriting saved work.
+
+Only format 3 uses ranked/filterable compact tools and classified conflict output.
+`recorded-decision-mismatch` requires cited active requirement IDs and completely
+read, current eligible human decision sources, with the original question for an
+answer. `unresolved-human-intent` cannot claim recorded-decision IDs. These remain
+unverified findings outside project state, not authorization to apply a repair.
+Old schema-valid paid results remain accepted under their original format.
+The format-3 export cap includes its manifest; output/call/time/step budgets do
+not increase. New reports name the selected provider/model without account handles.
+
+Normal answer-follow-up changes are dispatch-only, bounded comparison hints in
+new read requests. They do not change original context/receipt keys, add calls,
+reset attempts, rewrite checked drafts or impose a new retroactive semantic
+coverage requirement. Scoped authority, exact original support and existing
+publication checks remain mandatory. The historical completed input exposing
+the inconsistency is retained, not treated as unfinished solely to repeat work.
+
+Tests preserve older experiment files and responses, verify current two-rule
+atomic updates/old revision and confirmation preservation, reject unauthorized
+sources/targets and keep cancellation/stale/portable staged-receipt behavior.
+Read-only actual-case checks retain the old fingerprint/paid report bytes with no
+model calls. There is no data backfill or required user reset/reassessment.
+
+## Paged originals in the exploration experiment (2026-12-03)
+
+SQLite/portable versions, project data, historical assessment semantics and paid
+normal-discovery jobs remain unchanged. Fresh experiment manifests/reports use
+conditional **format 2** only when some exact Markdown file exceeds one read
+page; ordinary single-page exports retain format 1 and exact file fingerprints.
+There is no import, migration-in-place, automatic retry or resumption of paid
+experiments. Old files, sessions, replies, spend and read audits remain untouched.
+
+Format 2 declares `readPolicy: complete-original-pages-v2` and per-file page counts.
+`limits.documentCharacters` is the legacy name of the 128,000-character **per-read
+page** cap in this format, not a limit on an individual saved record. Exact bodies
+remain single files, within the unchanged aggregate 32 MiB export cap. Each read
+page is charged to the same 60-call/750,000-character allowance. Only all distinct
+successfully returned pages grant that original's ID for citations. Partial reads
+are checkpointed separately; no historical full-read authority is manufactured.
+Runtime consumers reject unknown formats and oversized format-1 inputs rather
+than silently relabelling them as reviewed. Source/target original IDs and all
+body text are preserved; Unicode boundaries round-trip byte-for-byte.
+
+Tests cover prior format-1 file preservation, new format-2 export/read behavior,
+repeated/out-of-order/missing pages, cancellation/budget exhaustion and partial
+MCP checkpoints. See [paging behavior and remaining limits](specification-exploration.md).
+
+## Isolated Markdown exploration experiment (2026-12-03)
+
+This is an additive terminal-only experiment, not a schema/fingerprint change:
+SQLite and portable versions are unchanged. The source store is opened read-only,
+with no migrations or lazy historical assessment projections. Unsupported future
+database versions are rejected without writes. Existing current snapshot records
+use the normal project schema/defaults; saved evidence, assessments, semantic
+identities, paid schedules/attempts and completed work remain untouched.
+
+New experiment directories contain independent format-1 Markdown manifests,
+reports/session receipts/read audits and optional paid output. Format is separate
+from specification revision; there is no import or auto-resume path. Partial and
+interrupted runs remain evidence, not authorization for another call. Future
+readers must reject unknown formats instead of rewriting them. The files are not
+portable continuation or authoritative project data and do not invalidate saved
+work. Tests assert byte-for-byte source-store preservation, stale/future-version
+refusal and original/session/returned-response preservation. See
+[scope, storage growth and recovery limits](specification-exploration.md).
+
 ## Conflict guidance comparison context (2026-12-03)
 
 No schema migration is required. Fresh advisory conflict-guide requests now load

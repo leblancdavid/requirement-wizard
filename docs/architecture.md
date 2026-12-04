@@ -2,6 +2,66 @@
 
 ## Efficiency design checklist
 
+Cross-report memory reads at most five explicitly supplied artifacts (16 MiB each),
+never a growing experiment directory. Only bounded navigation references (200 total)
+enter checkpoints and ten keys/labels enter the prompt; complete original findings
+remain in their original reports. Legacy fingerprint checks can rebuild the bounded
+legacy projection; these are explicit-action CPU/memory costs, not refresh work.
+Related repair scope scans current metadata once, caps candidates at 100 and emits
+at most 32 MiB of exact supporting originals. Scope notes are stored once and linked
+from edited requirements rather than copied per rule. Candidate selection is
+structural, not semantic whole-project coverage; no model call or retry is added.
+
+The opt-in scenario scheduler enumerates five categories per current active feature
+(maximum 20,000 pairs), assigns two per explicit call, and reads only the supplied
+bounded checkpoint, never the experiment archive. Checkpoints retain completed and
+blocked pair metadata plus at most 200 short finding references; full originals stay
+in the original paid reports. Ten finding labels enter each prompt; omissions are
+explicit. At saturation dispatch stops rather than discarding evidence. Artifact
+input is capped at 16 MiB. Exact duplicate keys do not prove semantic novelty.
+Repair previews recompute the bounded current specification fingerprint (time/memory
+proportional to current snapshot), never revision/job history. Approval rechecks it
+inside the existing transaction. The new store operation queries only unfinished
+submission payloads and live-job existence instead of decoding completed paid
+archives; JSON status filtering still visits project rows and is not a new indexed
+history optimization. Original wording is stored in new human confirmation evidence;
+there is no model request or automatic retry. These explicit actions add no startup
+or routine refresh work.
+Same-root scenario continuation shares the original frozen export through an
+explicit report-name reference. Each expected file/manifest is stream-hashed against
+current exact bytes before dispatch, retaining no second full file-body copy.
+This avoids repeated whole-export storage/writes but still incurs whole-export
+read/verification and current projection costs. Missing/changed evidence fails,
+never self-heals; no history/cleanup scan or automatic retention policy is added.
+
+Format-3 exploration navigation builds metadata only for bounded current originals,
+not jobs/history. Lists cap at 20 short labels; filtered literal search normalizes
+each selected body once and performs at most eight distinct literal searches on
+that normalized string, retaining one lightweight descriptor per matching record
+before ranking and returning eight excerpts. Explicit pagination does not grant
+read/citation credit. All page/call/output/time limits remain; the manifest now
+counts toward the export cap. Catalogs consume additional bounded metadata memory,
+and repeated searches still repeat body scanning. Runtime startup imports only
+lightweight experiment limits/permissions, not the catalog/HTTP/schema machinery.
+Answer reconciliation hints index current sources/questions/requirements, cover
+at most five current inputs, and omit the optional inventory above 12,000 characters
+without altering original evidence, authority, saved keys or paid work. No extra
+model request or historical scan is added.
+
+The opt-in [specification exploration experiment](specification-exploration.md)
+exports one bounded current snapshot and explicit links, not revision/job archives.
+Oversized originals remain single exact files, served as fixed-size Unicode-safe
+read pages without another page-body cache. Partial-read sets are bounded by the
+same 60 calls; all distinct pages are required for citation authority. List/search
+page counts are navigation, never complete-read credit. Aggregate export/output
+limits and old single-page file identities are unchanged.
+App-owned tools let OpenCode navigate any exported original without arbitrary disk
+reads or growing-history packing. Originals/bytes/document size and calls/output/time
+are capped; navigation/reverse links are paginated. Searches can rescan the bounded
+export and snapshot/export strings coexist in memory. Independent runs retain a
+new export; explicit same-root continuations can share the verified original.
+These are documented costs, not verified speed/yield gains.
+
 Idempotent comparison loads retain at most eight raw requested IDs, deduplicate
 only local unit work, and derive bounded duplicate/already-detailed metadata from
 the authenticated current context. Exact original requests remain authoritative

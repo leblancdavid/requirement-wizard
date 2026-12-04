@@ -29,6 +29,21 @@ helper diagnostics remain collapsed unless you open them.
 
 ## Project status
 
+An opt-in [whole-specification discovery experiment](docs/specification-exploration.md)
+lets OpenCode navigate a frozen Markdown specification with bounded read-only
+tools instead of preselected evidence packets. Run `npm run experiment:discovery -- --help`.
+Fresh format-3 runs use compact feature/status catalogs and distinguish a recorded
+decision needing specification repair from a genuinely unanswered choice.
+`--review-report` prepares a human repair packet; only digest-approved `--repair`
+can apply it. Opt-in `--scenario-pass`/`--continue-from` tracks bounded reviewed and
+blocked scenarios across explicit runs without treating empty results as completeness.
+`--include-report` carries earlier independent findings into scenario memory. New
+repair packets require explicit review of related statements and acceptance examples.
+It is terminal-only: exploration never publishes questions or changes the database;
+the separate repair command writes only after explicit digest approval. Model work
+needs `--allow-inference`. Useful yield and live permission enforcement
+remain unqualified; normal discovery is unchanged.
+
 New comparison loads now tolerate redundant or already-detailed IDs without
 failing the job, while retaining the exact paid request and original attempt
 ceiling. An already-detailed requirement may still need unread supporting
