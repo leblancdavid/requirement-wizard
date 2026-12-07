@@ -41,18 +41,36 @@ function explorationManifest(workspace: ExplorationWorkspace) {
   }, null, 2);
 }
 
+/** Eight owned file operations maximum. Await every worker even after failure,
+ * so a rejected export never leaves unobserved writers racing later recovery. */
+export async function explorationFiles<T>(items: readonly T[], operation: (item: T) => Promise<void>) {
+  let next = 0, failed = false;
+  const results = await Promise.allSettled(Array.from({ length: Math.min(8, items.length) }, async () => {
+    while (!failed) {
+      const index = next++;
+      if (index >= items.length) return;
+      try { await operation(items[index]!); } catch (error) { failed = true; throw error; }
+    }
+  }));
+  const failure = results.find(result => result.status === "rejected");
+  if (failure?.status === "rejected") throw failure.reason;
+}
+
 /** Caller supplies a new owned run directory. Exclusive files never overwrite user work. */
-export async function writeExplorationWorkspace(directory: string, workspace: ExplorationWorkspace) {
+export async function writeExplorationWorkspace(directory: string, workspace: ExplorationWorkspace, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const manifest = explorationManifest(workspace);
   const manifestBytes = Buffer.byteLength(manifest), totalBytes = workspace.bytes + manifestBytes;
   if (workspace.format === 3 && totalBytes > explorationLimits.bytes)
     throw new Error("Specification and compact navigation exceed the experiment's export limit; nothing was truncated.");
-  for (const document of workspace.documents) {
+  const directories = [...new Set(workspace.documents.map(document => dirname(join(directory, document.path))))];
+  await explorationFiles(directories, async path => { signal?.throwIfAborted(); await mkdir(path, { recursive: true }); });
+  await explorationFiles(workspace.documents, async document => {
+    signal?.throwIfAborted();
     const path = join(directory, document.path);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, document.text, { encoding: "utf8", flag: "wx" });
-  }
-  await writeFile(join(directory, "manifest.json"), manifest, { encoding: "utf8", flag: "wx" });
+    await writeFile(path, document.text, { encoding: "utf8", flag: "wx", signal });
+  });
+  await writeFile(join(directory, "manifest.json"), manifest, { encoding: "utf8", flag: "wx", signal });
   return { manifestBytes, totalBytes };
 }
 
@@ -76,7 +94,7 @@ export async function verifyExplorationWorkspace(directory: string, workspace: E
       throw new Error("Previous frozen export was changed; no model call made.");
   };
   await verify("manifest.json", manifest);
-  for (const document of workspace.documents) await verify(document.path, document.text);
+  await explorationFiles(workspace.documents, document => verify(document.path, document.text));
   const manifestBytes = Buffer.byteLength(manifest);
   return { manifestBytes, totalBytes: workspace.bytes + manifestBytes };
 }

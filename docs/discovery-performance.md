@@ -1,5 +1,351 @@
 # Discovery and answer-processing performance
 
+## Bounded selection reuse and linked-original preloading (2026-12-07)
+
+Verification: the complete `npm test` lifecycle passed (1,197 pretest, 957 main
+and 694 posttest checks; zero failures). Both TypeScript configurations, the
+targeted fresh-seed safety/upgrade regressions, continuation benchmark, saved-response
+conflict and portable browser checks, and `git diff --check` also passed.
+No live provider call or installer rebuild was performed.
+
+Implemented two targeted improvements from the supplied captures:
+
+- Continuation selection reuses exact definition input hashes across ordinary
+  freshness checks, assessment-expanded scopes and shared-change guards in the
+  same publication. Previously the expanded/guard paths recomputed these keys
+  for each saved job. The cache contains scope IDs and hashes, not duplicated
+  evidence; it is limited to 256 entries/131,072 UTF-16 scope-key characters.
+  Eviction never skips a freshness check or changes a digest.
+- Fresh answer proposals can preload complete originals linked by their question,
+  including their record-owned supporting sources/questions/answers. Admission
+  is all-or-nothing, at most 64 additional records/12,000 additional encoded
+  characters, with the original draft reserve and request bound unchanged.
+  No keyword search, paid planning call, write-target widening or verification
+  removal is introduced. Older paid plans replay without this new seed.
+
+A deterministic 25-record fixture uses **five requests before / four after**,
+with the **same three mandatory checks**, identical final draft and unchanged
+scoped answer targets. Missing, oversized or excessive support keeps the old
+minimal proposal. A 1,000-source repeated-scope test observes one digest computation
+and 799 hits over 800 exact key requests; bounded eviction and changed-project
+invalidation retain direct-key equality. These are work-count improvements, not
+live subscription yield/token or production latency measurements.
+
+The existing `npm run benchmark:continuation` now also measures 400 repeated
+change-guard scopes against direct hashing. Full historical continuation selection,
+delta/staging and artifact publication still run; this is not a persistent
+incremental export system and does not claim to eliminate the captured 22.37-second
+save. See [upgrade behavior](migrations.md#linked-original-proposal-seeds-and-publication-identity-reuse-2026-12-07).
+
+## December 7 supplied diagnostics: remaining bottlenecks
+
+The supplied packaged-app captures show two target-ten Design collections stopping
+at three empty reviews (122.1 and 138.9 seconds). Fresh `target-collection-v2`
+grants now continue beyond empty reviews within the existing 50-review/15-minute
+bound; old grants keep their original semantics. A synthetic regression reaches
+ten cards despite two separate four-empty streaks, reusing one projection and
+publishing one revision. This establishes control flow, not live useful-question yield.
+
+Two other captured collections stopped for different reasons: an unavailable
+model after three cards, and a missing complete owning-feature read after five.
+These remain genuine failure stops, not grounds to retry automatically or weaken
+citation validation.
+
+The latest workspace publication took 22.37 seconds: history 5.15 seconds,
+continuation 14.32 seconds (selection 8.23 seconds), with 944 snapshots,
+1,596 selected jobs and 192.38 MB of continuation data. Incremental exact
+continuation selection/publication is a promising next optimization, not
+implemented or measured here. Captured answer processing commonly used 13–18
+sequential adapter requests; reducing redundant navigation while preserving
+every mandatory evidence check is another opportunity. Request timings include
+runtime/provider work and do not establish pure inference or CPU cost.
+
+
+## Repeated amendment failures and a non-reconfirming correction path (2026-12-04)
+
+The newest packaged run (`27e47d9e…`, revision 4404) confirms the preceding
+named-original policy was present. Three requests produced a draft that removed
+the newly specified cardinality limit but omitted earlier saved blocking and
+post-block behavior. The checker rejected that draft at its first verification
+step. This is not another capacity failure, and adding another human decision for
+each AI drafting omission is not a reliable recovery workflow.
+
+New decision proposals carry an authenticated chronological scope/ancestry view,
+while retaining each exact original body. Superseding a scoped decision is not
+treated as erasing all its compatible conditions. No merged interpretation is
+stored or granted authority. The ancestry walk has at most 64 entries and two
+source traversals; a 1,000-unrelated-source fixture asserts unchanged results and
+traversal counts. Original text stays in the existing source/decision records;
+new packet advice contains only reference metadata.
+
+An explicit **Correct draft using saved decisions · uses AI** action now permits
+one bounded corrective pass without making the user restate settled intent. It
+discloses up to four corrective requests plus checks against every original batch
+(up to four requests per check). Old paid reads, rejections and spent attempts stay
+saved; changed wording must be checked again. This is not an automatic retry,
+reset, new preference, semantic-error classifier or guarantee that the model will
+produce a correct draft. A further genuine conflict can still stop once.
+
+Read-only preparation of the exact failed task produces a **60,249-character**
+corrective body with 15 originals, the complete original draft and references to
+all three exact saved decisions. Its original three receipts remain unchanged and
+both original check-step attempts remain charged. The source database was not
+migrated, granted permission, corrected or otherwise edited.
+
+The dedicated browser correction flow passes explicit policy consent, no-call
+reload, no extra human decision, retained paid prefix and full verification before
+publication. Core/service/storage tests cover rejected, cancelled, stale and
+malformed correction results, ancestry integrity and portable/restart recovery.
+No live provider call or installer rebuild has been performed.
+See [compatibility and limits](migrations.md#scoped-decision-ancestry-and-explicit-draft-correction-2026-12-04).
+
+Verification: **310 focused tests pass**, plus rerun correction/ancestry/upgrade/UI
+regressions after the final safeguards. Both TypeScript checks, both CLI help
+smokes, `git diff --check`, the complete `npm run test:browser` lifecycle and all
+six `npm run test:browser:saved-conflict` variants pass. Browser fixtures verify
+that an old client's generic additional-request consent is rejected without calls,
+and that the separate correction action works on mobile. The UI build retains
+the existing >500 kB chunk warning. These fixtures do not qualify live semantic
+fidelity or a rebuilt desktop installer.
+
+## Follow-up failures: exact read-only reproduction (2026-12-04)
+
+The updated exports show that the prior 104,822-character supplemental blocker
+continued with one request at 86,904 characters and then failed a substantive
+conflict check. Later saved decisions produced distinct semantic rejections,
+not another packet overflow. A clarification separately failed before dispatch
+because its raw layout exceeded 32 batches; an older refinement failed publication
+despite all 30 read/check replies being saved.
+
+Read-only inspection of only this project's exact local failed jobs and historical
+revisions established:
+
+- All 15 refinement reads returned `refinementKeep`, followed by 15 successful
+  checks. The untouched initial empty draft differed from the publication parser's
+  output only in object-key order. Canonical result comparison fixes that validation
+  failure; exact historical publication validation passes with zero model calls.
+  Historical context hashes stay unchanged and implicit keeps still need all checks.
+- Clarification has 957 mandatory originals. Raw-size grouping rejects them before
+  checking lossless capacity. Fresh overflow layouts now measure encoded bodies
+  with complete draft headroom and a schema-backed exact missing-ID inventory.
+  The actual historical task fits 19 batches; its largest indexed-read body is
+  83,853 characters. No original/finding is discarded or silently summarized.
+  This is an exact local packing check, not a completed clarification or measured
+  total prompt/token reduction: runtime schema overhead is outside body counts.
+- The newest decision's competing original source was absent from the one-proposal
+  packet and first became detailed during checking. Fresh decision proposals now
+  include all exact human-named conflicting originals and their direct support
+  before freezing a draft (14 originals rather than 12 for this task). Old paid
+  layouts remain unchanged. Prompt guidance distinguishes an actual existing-ID
+  revision from a separate addition and preserves unrelated conditions. These
+  structural changes do not prove future semantic fidelity or clear the saved
+  rejection; no automatic retry or additional allowance was added.
+
+The source database was opened read-only, never through migration/startup code.
+No project state, decisions, paid receipts, job status or credentials were changed.
+Deterministic regression coverage includes failed all-keep publication recovery
+after repeated reopen without inference, exact raw-overflow packing, reader-fence
+rollback/retry, portable continuation and preservation of historical proposal
+contexts. See [compatibility](migrations.md#clarification-packing-named-decision-evidence-and-refinement-publication-2026-12-04).
+
+Verification: **256 focused service/storage/migration/portable tests pass**, plus
+the additional exact response-schema inventory regression. Main and desktop
+TypeScript checks and `git diff --check` pass. No live inference, source-store
+migration, browser run or installer rebuild was performed for this change.
+
+## Supplemental saved-answer overflow (2026-12-04)
+
+The supplied diagnostics show an accepted verification-step lookup followed by
+an expanded **104,822 / 96,000-character** packet failure, with no dispatch of that
+oversized packet. This is saved-answer processing, not Design discovery. Exports
+do not contain the exact requested originals, receipts and draft needed to replay
+that production packet.
+
+Implemented a boundary-versioned, local fallback that removes only the generated
+navigation-ID list already supplied by the actual response schema. It retains
+every original, joint supplemental comparison and complete draft in one packet,
+without raising the limit, granting attempts or repeating accepted checks.
+If this representation still exceeds the limit, processing stops safely.
+Historical paid contexts replay unchanged.
+
+A deterministic 564-original fixture measures **103,149 → 84,228 characters**,
+retains four accepted receipts and uses **zero model calls** for recovery.
+Its migration/restart/cancellation/malformed-output/portable-adoption flow resumes
+only unfinished checks with all spent attempts preserved. The focused submission,
+migration, portable, snapshot and revision-storage run passes **212 tests**.
+TypeScript checking passes. These checks do not establish live speed or that this
+fallback fits the user's exact packet; no live calls or installer rebuild ran.
+See [compatibility and recovery](migrations.md#supplemental-saved-response-packet-recovery-2026-12-04).
+
+## Owned preparation and target collection (2026-12-04)
+
+The supplied updated Design-2 logs contain a 96.45-second review yielding one
+question, a 57.24-second empty review and a 49.04-second cancelled review.
+Reported export/setup takes 27.38, 8.36 and 7.16 seconds respectively; this
+measurement includes pre-dispatch work and is not pure filesystem CPU attribution.
+They make 49, 56 and 60 tool calls, with 12/17/23 searches scanning 19.05/26.66/
+35.47 million document characters. The cancelled receipt alone cannot distinguish
+manual Stop from the old budget-triggered abort path. Latest workspace publication
+separately takes 20.76 seconds over 1,554 selected jobs/911 snapshots. Neither this
+capture nor local fixture timings establish production speed improvements.
+
+Implemented changes:
+
+- Export/stream verification use at most eight file operations, create each
+  directory once, retain exact bytes/fingerprints and await outstanding operations
+  on failure/cancellation.
+- An owned target collection projects current originals once and writes/verifies
+  its source export once. Following reviews reuse that immutable workspace/catalog
+  without repeated full export writes/verification. New owners still verify.
+- Rebuildable catalog caches cap normalized bodies at 4,000,000 UTF-16 characters,
+  ranked queries at eight and cached record references at 20,000. Repeated pagination
+  can avoid body rescans; cache lifetime/counters are explicit. No cache grants
+  complete-read or citation authority.
+- Design metadata 3 reserves the last four tool calls for finish-required notices
+  without aborting the final reply. Legacy Design-1/2 exhaustion remains unchanged.
+- The updated renderer explicitly requests `target-collection-v1`: successful
+  empty/partial batches can continue toward the desired pending count; failed calls
+  are not replayed. Stop, three consecutive empty batches, 50 batches, 15 minutes,
+  exhausted memory or stale input end the run with a retained reason/shortfall.
+- Completed compatible cards publish together in one revision, avoiding a growing
+  history/workspace save for every small yield. The existing large-history
+  publication cost itself remains unresolved.
+
+Deterministic work checks: four reviews (one empty, then three single-question
+yields) share the same workspace object and frozen fingerprint, write zero export
+bytes after the first review and create exactly one project revision. A separate
+fixture counts an existing pending card, collects another six in `[5, 1]` batches
+and stops at seven. A sparse-yield fixture stops at 50 paid adapter attempts with
+all 50 reservations retained and 25 compatible cards saved once. Cache tests
+assert unchanged ranked results, no repeated pagination scan and bounded retained
+characters; IO tests assert an eight-operation maximum and awaited failure.
+These are work/preservation checks, not live latency or semantic-yield claims.
+
+`npm run check`, the desktop TypeScript check, **143 focused discovery/service tests**
+and **89 storage/migration/API/log/snapshot tests** pass. The dedicated Design
+browser flow passes target progress, Stop, finite empty continuation, shortfall,
+recovery/status, Logs controls and mobile with no model calls. UI builds retain the
+existing >500 kB chunk warning. The full `npm run test:browser` lifecycle, including
+its posttest Design/Specification checks, also passes without live inference.
+Both CLI help smoke checks pass. Production live allowance/permission enforcement,
+useful-question yield and a rebuilt installer are not qualified by these fixtures.
+
+## Plain-language Design follow-up (2026-12-03)
+
+The user's exported build fingerprint **`5743ac00…`** matches the preceding
+Design-routing installer. The exposed engine explanation/checkpoint/report UI
+was therefore a real presentation problem, not evidence of an old installation.
+The supplied 75 loaded logs contain no **Question search** entry and their latest
+ordinary discovery record still dates to the earlier packet runs; they do not
+measure this latest Design search or establish why it returned no questions.
+
+Removed the persistent technical panel and successful-run banner from Design.
+Questions render normally; an empty review updates the existing empty state,
+while interruption/failure/recovery have short product-language notices. The
+running card has Finding questions/Stop. Provider/model detail stays in Settings;
+report/checkpoint/export controls remain only in lazy Logs diagnostics.
+Finished results now enter the existing bounded/redacted loaded-log buffer under
+their original request ID, so the standard loaded-log export can capture them
+without a separate main-screen export workflow. No backend generation, validation,
+receipt, migration, paid allowance or question-publication behavior changed.
+
+Both TypeScript checks, **24 focused UI/log/snapshot tests**, UI build, the full
+`npm run test:browser` lifecycle and targeted normal-Design/browser checks pass.
+The first full attempt stopped at an assertion expecting the intentionally removed
+AI-plan tooltip; copy assertions were updated to check the new accessible,
+account-usage wording and the subsequent full lifecycle passed. The final minor
+error-copy/log-status follow-up was checked against the final built UI with the
+focused Design runner, including a failed status read, no raw engine text,
+local-only recovery, normal answer cards, Logs-only export, project switching,
+reload and mobile. No live model call or actual user-project write was made.
+
+The installer was rebuilt at
+`dist/installers/Reqwizit-0.1.0-x64-setup.exe` (**145,961,586 bytes**), fingerprint
+`02e3e035a611e4e55078995f45d41e5dc92e4c620ceabb2c280b5efea60d0289`.
+Its embedded identity matches current source inputs; the exact renderer entry
+referenced by the ASAR HTML contains the new UI. Native desktop checks pass
+against the actual unpacked packaged executable with isolated fixture data.
+It has not been installed automatically. The build remains dirty on `7bdfbc2…`;
+the Vite chunk-size warning remains. These checks qualify presentation/routing,
+not useful-question yield or a new production performance gain.
+
+## Normal Design routing after the desktop capture (2026-12-03)
+
+The supplied packaged capture identifies **`49d7fb0…` with dirty sources**,
+fingerprint `1c9ff05d3e8a47446fb0b8e486a012e7a21a5ca4037bfc110e526004ad6ef388`.
+That commit label alone cannot prove whether later uncommitted UI integration was
+included. More decisively, these are **old staged packet discovery** runs, not
+whole-specification Design requests: **20 completed empty screens / 144 requests /
+1,048.0 seconds**, including **221.5 seconds planning** and **730.8 seconds adapter
+time**. Seventeen draft no questions; three draft one and lose it in verification.
+The trace reports verifier removals but does not prove those judgments correct.
+The separate latest workspace save costs **22.9 seconds**, with **1,553 selected
+jobs / 909 snapshots / 240,549,488 artifact bytes**. Do not add that cost to every
+model review or infer completeness from repeated emptiness.
+
+The previous browser integration exposed a separate Specification review panel
+but left Design Discover unchanged. The user approved the missing connection:
+fresh manual Discover/Find more now uses whole-specification exploration for
+interpreted OpenCode projects and creates normal evidence-linked pending question
+cards. Desktop/browser production bootstraps explicitly register that capability.
+Legacy embedded test adapters, initial interpretation, direct accounts and saved
+continuous/queued work keep their original routes. One click runs one bounded
+review; empty output does not automatically launch further paid requests.
+
+Compatible Design progress is retained by one small head/reference, without an
+experiment-directory/history scan. Explicit old-checkpoint adoption does not
+rewrite or repeat its paid scenarios. Failed/exhausted requests cannot clear the
+last completed checkpoint. Stable report/content/feature-bound question IDs make
+publication atomic and idempotent, including after later human answers and an
+interrupted final receipt save. Only question proposals are published; recorded
+repairs remain separate human-reviewed findings. No live provider call or actual
+user-project write was made during implementation.
+
+Tests also exposed two status hazards: a reader could open an accepted receipt
+before final replacement, then observe the released owner and falsely declare
+interruption; aggressive file polling could contend with Windows report rename.
+Active polling now reads owner memory only. Once ownership ends, one bounded
+local reread resolves a final receipt replacement, never retries model work.
+A twenty-active-refresh fixture asserts **zero receipt/report/full-project reads**.
+The engine reuses its existing frozen workspace for Design validation; the store
+independently validates current evidence before publishing at most five questions.
+Large-history workspace-save cost and cross-revision semantic reuse remain
+unresolved; no production latency/token/question-yield gain is claimed.
+
+Main/desktop TypeScript checks and **164 focused tests** pass (20 browser-owner/
+Design tests, 87 exploration, 28 specification and 29 API tests). A dedicated
+deterministic normal-Design browser check proves actual Discover routing,
+answerable cards/options, ordinary save-only submissions, reload without inference,
+owned Stop, single-pass empty results and report navigation/mobile. Its final
+standalone run also checks the new private report download, build identity and
+published question IDs, with no extra model call.
+
+The full browser lifecycle passes its main runners and both new Design/
+Specification checks, then hits the older batched-change fixture's five-second
+`waiting` timeout. That fixture passes standalone, as do the remaining shared
+change/answer/question-collection/split runners. Do not count that full lifecycle
+invocation as passing. The late download/tooltip follow-up was checked against the
+final packaged UI by the targeted runner, not a second full lifecycle.
+
+`npm run package:desktop` passes and creates
+`dist/installers/Reqwizit-0.1.0-x64-setup.exe` (**145,691,885 bytes**).
+Its embedded fingerprint is
+`5743ac001050cd9ce83a606c845c6f9d8fd7a6f53cc911b7c533a56045a9e911`,
+verified equal to the current source inputs. Inspection of the actual ASAR checks
+the enabled desktop bootstrap, Design API route, question publisher and the
+renderer bundle referenced by packaged HTML (not an arbitrary older staged asset).
+The build remains dirty on commit `7bdfbc2…`; it has not been installed automatically.
+The native desktop check passes against the actual unpacked packaged executable
+with an isolated fixture store, including advertised Design capability, SQLite
+retention, origin-change restart, renderer/IPC boundaries and owned shutdown.
+Its initial header-geometry assertion was updated to include the already-existing
+action bar, matching the canonical workspace-layout check; no layout fix or
+production data change was made. The existing Vite chunk warning remains.
+
+These are deterministic functional/build checks, not live OpenCode question-yield,
+adversarial permissions or production latency qualification. The complete
+`npm test` lifecycle was not rerun; the focused 164-test set passed.
+
 ## Opt-in browser specification exploration (2026-12-03)
 
 The Specification tab now exposes the bounded exploration pilot with separate
@@ -335,6 +681,145 @@ precedes MCP connection and exact agent admission; inventory alone is not used
 as proof of activation. This is **not** adversarial runtime
 permission qualification or useful-question/production latency evidence. No real
 project inference was run and no source-store mutation was made.
+
+## Updated-build scope and citation failures (2026-12-02)
+
+The next exports identify the installed **`cd0f6045…`** build, not an outdated
+installer. Its latest five diagnostic runs take **260.8 seconds / 24 requests**,
+including **105.7 seconds of planning**; two fail and three finish empty.
+The loaded logs contain additional failures/empty screens and now include two
+reported verifier judgments: a controller-model question was already answered,
+and menu options contradicted a saved mission-entry choice. Those are model
+judgments, not independent semantic qualification.
+
+The failures are distinct:
+
+- Two loaded jobs fail with **“Candidate comparison requested an original outside
+  its mandatory evidence union.”** Their failed response wires were not saved;
+  do not invent the IDs or classify them as definitely unknown versus out-of-scope.
+- The latest job retains a third-attempt proposal with a **nonexistent hybrid
+  UUID** in its evidenceIDs. Read-only saved-project/paid-packet reconstruction
+  reproduces exactly that citation error. The original question ID is detailed;
+  the separate actual answer ID is not detailed in this packet. No ID was
+  substituted, dropped or inferred as authority. The invalid proposal remains
+  rejected with all three original attempts spent.
+
+Fresh **`unavailable-scoped-v6`** loads retain the complete paid request but mark
+unknown/out-of-union originals explicitly unread. They never read those bodies,
+rank by their text, enlarge the frozen union or supply citation authority. Fitting
+complete in-scope units can still load, followed only by the original final
+analysis allowance. Old strict v5/v4/v3 replay is unchanged. Unsupported or
+indispensable missing evidence still blocks; invalid citations still reject.
+
+Fresh searches now mark **`searchPolicy: ranked-literal-v2`**. Previously the
+model repeatedly supplied multi-topic queries to a literal ALL-term matcher.
+The new bounded single scan ranks ANY-term matches by distinct matched terms,
+then original saved order. It retains only eight labels, never evidence or
+semantic results, within the same 5,000-record/1,000,000-prefix-character budget.
+Old unmarked queries retain their original results and keys. The latest actual
+saved six-term query returns **0 old matches versus 8 ranked navigation matches**
+over **534 scoped records**, with no extra model call and no real-store writes.
+This demonstrates retrieval behavior, not that any returned item supports a
+useful new question.
+
+Candidate response schemas offer exact IDs in citation/load/update-target enums
+when the respective inventory has at most 256 entries; larger inventories keep
+the existing string/validator rules rather than copying an unbounded ID list into
+the prompt. Enums distinguish detailed citation bodies from load-only navigation.
+They are guidance, not automatic typo repair or new authority. The reproduced
+actual proposal packet has 85 citation-enum entries and a **101,484-character full
+prompt** versus **86,046 evidence/stage characters**; prompt/schema overhead is
+not counted as evidence or represented as a token/latency saving.
+
+A final citation rejection now keeps its specific field/reference error in the
+job diagnostic instead of replacing it with only “three attempts spent.”
+Its original rejected response and spend remain saved. Already exhausted work
+is not silently retried or given another allowance. See
+[SQLite 116 / portable 82 compatibility](migrations.md#ranked-search-and-explicit-unavailable-comparisons-2026-12-02).
+
+**373 focused regression tests pass**, including old-v5 preservation through
+115→116, failed-upgrade rollback/retry, ranked versus historical replay,
+5,000-record/character bounds, mixed valid/unavailable loads, portable cloning,
+full survivor verification, cancellation/stale cases and specific final-citation
+diagnostics. Both TypeScript checks and Windows packaging pass. The discovery-
+outcomes browser check passes on standalone rerun; its first concurrent run timed
+out at reload, so do not count that initial run as passing. The full `npm test`
+lifecycle was not rerun for this follow-up. The Vite chunk-size warning remains.
+The installer fingerprint is
+`3c728fec6ba49f04a1101218bc8a31a8d3dc554077d6d6cb2fb11700bf2ae395`,
+verified equal to the current runtime source inputs; it is not installed
+automatically. No live provider calls or real project writes were made.
+Useful-question yield, the 20–24-second planner and latest **23.6-second**
+workspace publication remain unqualified/unresolved.
+
+## Seeded comparisons and explained removals (2026-12-02)
+
+The supplied `4fc04b35…` build capture contains 20 completed empty screens:
+16 draft no questions; four draft one each and lose it during verification, whose
+keep-only verdicts supply no semantic reason. The runs total **1,096.9 seconds**
+and **155 requests** (47 searches, 42 loads, 66 analyses), including **227.9 seconds**
+of local planning and **769.1 seconds** in adapter requests. This is not proof that
+the specification has no gaps. The latest separate workspace publication takes
+**22.5 seconds**, with 1,466 selected jobs, 883 snapshots and 227,083,479 artifact
+bytes; do not add it to every discovery run.
+
+Fresh candidate pools now mark **`proposalWindowPolicy: connected-seed-v1`**.
+Before the first paid request of each frontier, a bounded local selector retains
+the target/current draft support, up to two fitting original-frontier anchors and
+complete related comparison units. Shared explicit human-source identities and
+bounded wording overlap order retrieval only, never establish precedence or an
+open decision. Unlike old search windows, this initial selection can look across
+the frozen mandatory union before spending a search/load request. Original bodies
+are exact; omitted originals remain unread and mandatory in survivor verification.
+Out-of-scope workspace observations remain unread; missing human support excludes
+the whole optional unit. If expanded pins cannot fit, the original fitting
+frontier is retained, not truncated.
+
+The selector retains the existing caps: **16 exact render probes**, **64 candidate
+identities**, **5,000 ranked records**, **1,000,000 label characters**, and at most
+eight 2,048-character query labels per frontier. A 5,103-requirement fixture hits
+16 probes/5,000 ranked records and reads 579,924 label characters. This bounds
+expensive ranking/render work, not all project-array indexing or peak memory.
+Selection adds local CPU and may change prompt sizes; fewer real model requests
+or lower production latency are **not yet qualified**.
+
+New pooled checks use **`explained-epic-check-v2`**. Every removed incoming
+proposal needs one bounded reason/explanation. Answered/contradicted judgments
+must cite exact originals detailed in that check. Duplicate/unavailable/kept
+indexes, missing explanations and unread witness citations reject. Missing
+indispensable comparisons still block; survivors still require every mandatory
+check. Explanations are saved model judgments, not human decisions or proof that
+the judgment is correct. Progress and the final empty-screen blocker show the
+reported reasons. Metadata-only diagnostics say `reported-by-verifier` without
+exporting prose or record IDs; old silent verdicts remain explicitly unknown.
+
+The dispatch loop retains only its one active exact packet, invalidating on
+batch/phase, receipt, draft, navigation or support changes. A validated navigation
+result can feed the next turn directly rather than re-rendering its paid prefix.
+Reopen/final replay still independently authenticates the full durable ledger.
+No growing history cache, extra attempts, automatic retry or startup inference is
+introduced. Saved packets/policies are not relabelled. See
+[forward compatibility](migrations.md#seeded-comparisons-and-explained-checks-2026-12-02).
+
+Deterministic qualification includes complete support/union preservation,
+distinct frontier anchors, bounded large-inventory selection, exact prepared
+versus independently replayed navigation, malformed/unread rejection explanations,
+empty-screen privacy and upgrade/portable continuation. A simulated comparison-
+dependent adapter uses **7 requests instead of 9**, with **the same four mandatory
+verification checks**, avoiding two navigation requests. That is a fixture work
+count, not live question-quality or latency evidence. No new provider calls or
+real-project writes were made. Large-history publication and the expensive
+catalog/packing planner are **not fixed by this slice**.
+
+Focused checks: **129 linked-evidence/check-reuse/diagnostics tests pass**, as do
+the main/desktop TypeScript checks, UI build, discovery-outcomes browser check and
+diff checking. Windows installer packaging also passes; the built fingerprint is
+`cd0f6045362d652b036ccdb8d6a6918dfcb728da0119a31a3430692000624f88`.
+It has not been installed automatically. The UI build retains the existing
+chunk-size warning. The complete `npm test` lifecycle passes **2,659 tests**
+(1,168 pretest, 950 main and 541 posttest), with zero failures. An older guided-
+help upgrade fixture was corrected to remove all migration-history rows above
+its declared old version, rather than leaving newer rows to collide on upgrade.
 
 ## Redundant comparison loads (2026-12-02)
 

@@ -7,6 +7,20 @@ import { coverage } from "../core/coverage.js";
 import { definitionClarificationInputs } from "../core/definition-clarification-inputs.js";
 import { openLogs } from "./log-access.js";
 
+export function savedDefinitionClarification(finding: DefinitionDecision, submissions: Submission[]) {
+  const prefix = definitionDecisionPrefix(finding);
+  for (let i = submissions.length - 1; i >= 0; i--) {
+    const s = submissions[i]!;
+    if (s.input.type === "note" && s.input.text.startsWith(prefix) && s.status !== "superseded") return s;
+  }
+  return undefined;
+}
+
+/** Earlier findings and already-saved choices are recovery information, not new decisions. */
+export function pendingDefinitionDecision(finding: DefinitionDecision, submissions: Submission[]) {
+  return !finding.evidenceIssue && !finding.stale && !savedDefinitionClarification(finding, submissions);
+}
+
 export function ClarifyDefinitionAction({ epicID, disabled, clarify }: {
   epicID: string; disabled: boolean; clarify: (epicID: string) => Promise<void>;
 }) {
@@ -61,7 +75,7 @@ export function DefinitionDecisionCard({ finding, project, submissions, submit, 
   const [error, setError] = useState("");
   const inputID = useId();
   const prefix = definitionDecisionPrefix(finding);
-  const saved = [...submissions].reverse().find((s) => s.input.type === "note" && s.input.text.startsWith(prefix) && s.status !== "superseded");
+  const saved = savedDefinitionClarification(finding, submissions);
   const available = Math.max(0, 12000 - prefix.length);
   const inputs = useMemo(() => definitionClarificationInputs(project, finding.epicID, submissions), [project, finding.epicID, submissions]);
   const readablePending = inputs.sourceIDs.length > 0 && !inputs.blocked.length;

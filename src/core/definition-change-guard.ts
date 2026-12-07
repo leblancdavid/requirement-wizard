@@ -6,8 +6,9 @@ import { definitionChangeGuardSchema, type DefinitionChangeGuard } from "./defin
 
 /** Co-read foreign areas remain freshness dependencies even when uncited. This
  * broadens only a new semantic receipt, never the original assessment identity. */
-export function changeGuardKey(project: Project, areas: DefinitionChangeGuard["areas"]) {
-  return digest(["shared-change-guard-v1", areas.map(a => [a.epicID, definitionInputKey(project, a.epicID, a.evidenceIDs)])]);
+export function changeGuardKey(project: Project, areas: DefinitionChangeGuard["areas"],
+  inputKey = (epicID: string, evidenceIDs: string[]) => definitionInputKey(project, epicID, evidenceIDs)) {
+  return digest(["shared-change-guard-v1", areas.map(a => [a.epicID, inputKey(a.epicID, a.evidenceIDs)])]);
 }
 export function mergeChangeGuards(project: Project, areas: DefinitionChangeGuard["areas"]) {
   const merged = new Map<string, Set<string>>();

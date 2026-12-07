@@ -21,7 +21,7 @@ type RepairDraft = {
 
 /** Local storage contains navigation IDs only. Durable evidence stays server-side;
  * mounting, polling, loading and previews never request inference. */
-export function SpecificationExploration({ project, request, changed }: { project: Project; request: Request; changed: () => Promise<void> }) {
+export function SpecificationExploration({ project, request, changed, inspectReport }: { project: Project; request: Request; changed: () => Promise<void>; inspectReport?: string }) {
   const key = `reqwizit-specification-review:${project.id}`;
   const [open, setOpen] = useState(false);
   const [requestID, setRequestID] = useState(() => localStorage.getItem(key) ?? "");
@@ -38,6 +38,15 @@ export function SpecificationExploration({ project, request, changed }: { projec
   const [preview, setPreview] = useState<Preview>();
   const [approve, setApprove] = useState(false);
   const path = `projects/${project.id}/specification-exploration`;
+  useEffect(() => {
+    if (!inspectReport) return;
+    const controller = new AbortController();
+    setOpen(true); setRequestID(""); setReportID(inspectReport); setPacket(undefined); setPreview(undefined);
+    void request<Report>(`${path}?reportID=${encodeURIComponent(inspectReport)}`, undefined, controller.signal)
+      .then(report => { if (!controller.signal.aborted) setStatus({ requestID: "", reportID: inspectReport, active: false, report }); })
+      .catch(e => { if (!controller.signal.aborted) setError((e as Error).message); });
+    return () => controller.abort();
+  }, [inspectReport, path]);
   async function action(fn: () => Promise<void>) {
     setBusy(true); setError("");
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : "Review request failed. No automatic retry."); }

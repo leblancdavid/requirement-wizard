@@ -1,5 +1,17 @@
 # Implementation workspace
 
+## Memory-bounded freshness indexes (2026-12-05)
+
+The shared progress/freshness index now caches exact comparison verdicts against
+existing saved context fingerprints rather than retaining an expanded current
+context for every assessed requirement. This also affects Design/Specification,
+whose always-on progress calculations use saved code assessments. Saved
+fingerprints, assessment validity, recovery compatibility and delivery checks
+are unchanged; no migration, reset or reassessment is needed. Missing evidence
+remains stale. Full current evidence is still expanded for exact comparison, so
+large-context CPU cost is not eliminated.
+See [answer-publication retention evidence and checks](desktop.md#answer-publication-execution-cache-retention-2026-12-05).
+
 The later [separate helper authentication slice](embedded-helper-auth.md) adds native
 ChatGPT OAuth with explicit storage consent, protected private roots and no inference
 RPC. It does not select an implementation account/model, replace old sessions, enable

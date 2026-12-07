@@ -241,6 +241,15 @@ test("Review includes only an eligible selected step's bounded grant, never an u
   assert.match(supportHTML, />Continue review<\/button>/); assert.doesNotMatch(supportHTML, />Allow|streaming defect/);
   assert.deepEqual(savedResponseReviewRequest(project, submissions, [job, supportJob], [second.id]), { revision: project.revision,
     submissionIDs: [second.id], research: false, resumeJobID: recovery.id, additionalRequests: 4, confirmAdditionalRequests: true });
+  const correction: Job = { ...recovery, submissionAllowance: { step: 1, attempts: 2, limit: 4, canExtend: true, recovery: "saved-decision-correction-v1" } };
+  const correctionHTML = renderToStaticMarkup(createElement(ProjectReviewPermission, { item: second, job: correction, disabled: false,
+    allow() { assert.fail("Rendering cannot grant correction or inference"); } }));
+  assert.match(correctionHTML, /Correct draft using saved decisions/);
+  assert.match(correctionHTML, /every original evidence batch/);
+  assert.doesNotMatch(correctionHTML, /streaming defect|eight to twelve/);
+  assert.deepEqual(savedResponseReviewRequest(project, submissions, [job, correction], [second.id]), { revision: project.revision,
+    submissionIDs: [second.id], research: false, resumeJobID: correction.id, additionalRequests: 4, confirmAdditionalRequests: true,
+    correctionPolicy: "saved-decision-correction-v1" });
   assert.deepEqual({ project, submissions, jobs }, before);
 });
 

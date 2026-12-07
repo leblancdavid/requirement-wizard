@@ -7,6 +7,7 @@ import { DesktopBackend } from "./backend-host.js";
 import { desktopSplash } from "./splash.js";
 import { startupLabels, type StartupPhase } from "../core/startup.js";
 import { DesktopWorkspaceHistory } from "./workspace-history.js";
+import { DesktopLifecycleLog, type ShutdownReason } from "./lifecycle-log.js";
 
 app.setName("Reqwizit");
 const args = process.argv.slice(1);
@@ -26,14 +27,31 @@ let backend: DesktopBackend | undefined;
 let shuttingDown = false;
 let finished = false;
 let startup: Promise<void> = Promise.resolve();
+let lifecycle: DesktopLifecycleLog | undefined;
+let memoryTimer: ReturnType<typeof setInterval> | undefined;
 
-async function shutdown() {
+function sampleMemory() {
+  if (shuttingDown || !window || window.isDestroyed()) return;
+  try {
+    const renderer = window.webContents.getOSProcessId();
+    // Native counters only: no renderer evaluation, debug port, heap dump,
+    // project reads or additional IPC surface. Electron reports these in KiB.
+    for (const metric of app.getAppMetrics()) {
+      const role = metric.pid === process.pid ? "owner" : metric.pid === renderer ? "renderer" : undefined;
+      if (role) lifecycle?.record("memory", { role, processID: metric.pid, workingSetKiB: metric.memory.workingSetSize, privateKiB: metric.memory.privateBytes });
+    }
+  } catch { /* Memory diagnostics must not affect the workspace or shutdown. */ }
+}
+
+async function shutdown(reason: ShutdownReason) {
   if (shuttingDown) return;
+  lifecycle?.record("shutdown-requested", { reason });
   shuttingDown = true;
+  clearInterval(memoryTimer);
   // Stop renderer requests immediately, then await cancellation and durable job cleanup.
   window?.destroy();
   try { await startup; await backend?.close(); }
-  catch { process.exitCode = 1; }
+  catch { lifecycle?.record("cleanup-failure"); process.exitCode = 1; }
   finally {
     finished = true; app.quit();
   }
@@ -46,11 +64,17 @@ async function external(url: string) {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  lifecycle = new DesktopLifecycleLog(join(directory, "desktop"));
+  lifecycle.record("started");
+  // Observe fatal JS errors without changing Node's default fatal behavior.
+  process.on("uncaughtExceptionMonitor", () => { lifecycle?.record("uncaught-exception"); });
+  process.once("exit", (exitCode) => { lifecycle?.record("exiting", { exitCode }); });
+  app.on("child-process-gone", (_event, details) => { lifecycle?.record("child-process-gone", { reason: details.reason, exitCode: details.exitCode }); });
   app.on("second-instance", () => { if (window?.isMinimized()) window.restore(); window?.show(); window?.focus(); });
-  app.on("before-quit", (event) => { if (!finished) { event.preventDefault(); void shutdown(); } });
-  app.on("window-all-closed", () => { void shutdown(); });
-  process.once("SIGINT", () => { void shutdown(); });
-  process.once("SIGTERM", () => { void shutdown(); });
+  app.on("before-quit", (event) => { if (!finished) { event.preventDefault(); void shutdown("app-quit"); } });
+  app.on("window-all-closed", () => { void shutdown("all-windows-closed"); });
+  process.once("SIGINT", () => { void shutdown("SIGINT"); });
+  process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
   startup = app.whenReady().then(async () => {
     if (shuttingDown) return;
     const browserSession = session.defaultSession;
@@ -64,8 +88,11 @@ else {
       webPreferences: { preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)), nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
     });
     window.removeMenu();
-    window.on("close", (event) => { event.preventDefault(); void shutdown(); });
-    window.webContents.on("render-process-gone", () => { void shutdown(); });
+    window.on("close", (event) => { event.preventDefault(); void shutdown("window-close"); });
+    window.webContents.on("render-process-gone", (_event, details) => {
+      lifecycle?.record("renderer-gone", { reason: details.reason, exitCode: details.exitCode });
+      void shutdown("renderer-gone");
+    });
     window.webContents.on("will-attach-webview", (event) => event.preventDefault());
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(desktopSplash)}`);
@@ -82,6 +109,7 @@ else {
     // must not prevent the desktop from opening its own authenticated backend.
     backend = new DesktopBackend(directory, join(app.getAppPath(), "web"), (failure) => {
       if (!shuttingDown) {
+        lifecycle?.record("backend-failure", { exitCode: failure.exitCode });
         const diagnostic = { format: 1, at: new Date().toISOString(), ...failure };
         console.error("Desktop backend failure:", JSON.stringify(diagnostic));
         let saved = false;
@@ -89,7 +117,7 @@ else {
         catch { console.error("Desktop backend diagnostic could not be saved."); }
         const detail = `${failure.category}${failure.code ? ` (${failure.code})` : ""}${failure.exitCode !== undefined ? ` (exit ${failure.exitCode})` : ""}`;
         if (window && workspaceReady) dialog.showErrorBox("Reqwizit stopped unexpectedly", `Reopen the app to continue. Previously saved work is still available; check whether your latest changes were saved before continuing.\n\nBackend failure: ${detail}. ${saved ? "Safe diagnostic saved to desktop/backend-failure.json in the local app data directory." : "See the launching terminal for the safe diagnostic."}`);
-        setImmediate(() => { void shutdown(); });
+        setImmediate(() => { void shutdown("backend-failure"); });
       }
     }, undefined, progress);
     const origin = await backend.ready;
@@ -119,7 +147,7 @@ else {
     });
     ipcMain.handle("reqwizit:quit", (event) => {
       trusted(event);
-      void shutdown();
+      void shutdown("menu-quit");
     });
     ipcMain.handle("reqwizit:copy-text", async (event, text: unknown) => {
       trusted(event);
@@ -140,10 +168,13 @@ else {
     });
     await window.loadURL(origin);
     workspaceReady = true;
+    sampleMemory();
+    if (!shuttingDown) { memoryTimer = setInterval(sampleMemory, 60_000); memoryTimer.unref(); }
     if (!shuttingDown) window.show();
   }).catch((error: unknown) => {
+    lifecycle?.record("startup-failure");
     if (!shuttingDown) dialog.showErrorBox("Reqwizit could not start", error instanceof Error ? error.message : "Unknown startup error.");
     // Schedule after startup settles so shutdown never awaits itself.
-    setImmediate(() => { void shutdown(); });
+    setImmediate(() => { void shutdown("startup-failure"); });
   });
 }

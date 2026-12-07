@@ -28,13 +28,237 @@ import { submissionCitationRepair } from "../core/submission-stages.js";
 import { submissionReadSteps, submissionScopedRepair } from "../core/submission-stages.js";
 import { replanUnansweredSubmission } from "../core/submission-stages.js";
 import { submissionOriginalSupportGap } from "../core/submission-stages.js";
-import { currentSavedResponseResolution, savedResponseConflict, savedResponseDecision, savedResponseNeedsScopeDecision, type SavedResponseChoice } from "../core/submission-resolution.js";
+import { currentSavedResponseResolution, savedResponseDecisionLineage, savedResponseConflict, savedResponseDecision, savedResponseNeedsScopeDecision, type SavedResponseChoice } from "../core/submission-resolution.js";
 import { applySpecificationUpdates } from "../core/specification.js";
 import { compactRevisionBatch, enableRevisionStorage, verifyRevisionStorage } from "../storage/revision-storage.js";
 import type { SubmissionPlanningDiagnostic } from "../core/submission-planning-diagnostics.js";
 import { conflictGuideContext } from "../core/conflict-guide.js";
+import { expandedEvidence } from "../core/gap-retrieval.js";
 import { conflictGuideSchema, conflictGuideDecision, type ConflictGuide } from "../core/conflict-guide-schema.js";
 import { questionHelpPrompt } from "../runtime/discovery.js";
+import { compactSubmissionLookupInventory } from "../core/submission-stages.js";
+
+function supplementalInventoryFixture(file = ":memory:") {
+  const text = (i: number) => Array.from({ length: 15 }, (_, block) =>
+    createHash("sha256").update(`supplemental-inventory:${i}:${block}`).digest("hex")).join("");
+  const f = fixture(file, "answer", false, 560, true, text);
+  const m = submissionMaterials(f.project, f.item, f.task), w = planSubmissionStages(m, { proposalFirst: true, answerFirst: true });
+  const job = f.store.beginJob(f.project.id, f.project.revision).job;
+  f.store.claimJob(job.id, Date.now() + 60000);
+  let draft = replaySubmissionStages(m, w).draft;
+  for (;;) {
+    packSubmissionVerification(m, w, draft);
+    const context = submissionStageContext(m, w, draft);
+    if (context.manifest.submissionStage!.phase === "check" && submissionStep(w) >= submissionReadSteps(w) + 2) {
+      const extra = m.records.filter(r => r.field === "sources" && !context.manifest.includedIDs.includes(r.record.id))
+        .slice(0, 8).map(r => r.record.id);
+      assert.equal(extra.length, 8);
+      w.attempts++;
+      acceptSubmissionStage(m, w, draft, { submissionEvidence: { recordIDs: extra } }, job);
+      let overflow!: ContextBudgetError;
+      assert.throws(() => submissionStageContext(m, w, draft), error => {
+        assert.ok(error instanceof ContextBudgetError); overflow = error; return true;
+      });
+      f.store.checkpointSubmission(job.id, w, context.manifest);
+      f.store.failJob(job.id, "failed", overflow.message);
+      const failed = f.store.getJob(job.id);
+      return { ...f, m, w, draft, job: failed, context, extra, overflow };
+    }
+    w.attempts++;
+    draft = acceptSubmissionStage(m, w, draft, context.manifest.submissionStage!.phase === "read"
+      ? f.output() : { submissionCheck: { valid: true, reason: "Original exact batch checked" } }, job).draft;
+  }
+}
+
+test("supplemental inventory recovery keeps the exact joint packet and paid prefix while removing only schema-duplicated navigation", () => {
+  const f = supplementalInventoryFixture();
+  try {
+    const before = structuredClone(f.w), prefix = JSON.stringify(f.w.receipts), draft = structuredClone(f.draft);
+    assert.ok(compactSubmissionLookupInventory(f.m, f.w, f.draft));
+    const context = submissionStageContext(f.m, f.w, f.draft, true);
+    assert.ok(context.manifest.characters <= 96000);
+    assert.deepEqual(context.manifest.includedIDs, f.overflow.manifest.includedIDs);
+    assert.deepEqual(context.manifest.omittedIDs, f.overflow.manifest.omittedIDs);
+    assert.deepEqual(context.manifest.taskRecordIDs, f.context.manifest.taskRecordIDs);
+    const decoded = decodeWire(context.data);
+    assert.deepEqual(decoded.draft, draft); assert.equal(decoded.submissionStage.availableEvidenceIDs, undefined);
+    assert.equal(decoded.submissionStage.lookupInventory.policy, "schema-lookup-inventory-v1");
+    const ids = new Set(context.manifest.includedIDs);
+    for (const field of ["sources", "questions", "requirements", "research"] as const)
+      assert.deepEqual(decoded[field], f.project[field].filter(record => ids.has(record.id)), "Every exact original remains in the same packet");
+    assert.ok(f.extra.every(id => ids.has(id)));
+    const schema = submissionDispatchSchema(context), wire = JSON.stringify(zodToJsonSchema(schema, { $refStrategy: "none" }));
+    for (const id of context.manifest.omittedIDs) assert.ok(wire.includes(id), "All missing originals remain available in the actual model schema");
+    assert.throws(() => schema.parse({ submissionEvidence: { recordIDs: [context.manifest.includedIDs[0]] } }));
+    assert.deepEqual(replaySubmissionStages(f.m, f.w).draft, draft);
+    assert.equal(JSON.stringify(f.w.receipts), prefix);
+    assert.deepEqual(f.w.batches, before.batches); assert.equal(f.w.planKey, before.planKey);
+    assert.equal(f.w.attempts, before.attempts); assert.equal(submissionStep(f.w), submissionStep(before));
+    assert.ok(!compactSubmissionLookupInventory(f.m, f.w, f.draft));
+    const prompt = discoveryPrompt(f.project, context);
+    assert.match(prompt, /complete exact missing-ID inventory remains/);
+    for (const id of context.manifest.omittedIDs) assert.ok(prompt.includes(id));
+    console.log(JSON.stringify({ fixture: "supplemental-schema-inventory-v1", originals: f.m.evidenceIDs.length,
+      beforeCharacters: f.overflow.manifest.characters, afterCharacters: context.manifest.characters,
+      retainedReceipts: f.w.receipts.length, additionalModelCallsForRecovery: 0 }));
+    for (const patch of [{ prefixKey: "0".repeat(64) }, { draftKey: "0".repeat(64) },
+      { originalContextKey: "0".repeat(64) }, { originalCharacters: f.overflow.manifest.characters + 1 },
+      { step: f.w.packetPolicy!.step + 1 }, { fromReceipt: f.w.receipts.length + 1 }, { format: 2 }]) {
+      const changed = { ...structuredClone(f.w), packetPolicy: { ...f.w.packetPolicy!, ...patch } };
+      assert.throws(() => replaySubmissionStages(f.m, changed as typeof f.w));
+    }
+    const unanswered = structuredClone(before); unanswered.attempts = 3;
+    assert.ok(compactSubmissionLookupInventory(f.m, unanswered, draft));
+    assert.equal(unanswered.packetPolicy!.priorAttempts, 3); assert.equal(unanswered.attempts, 3);
+    replaySubmissionStages(f.m, unanswered);
+    assert.throws(() => replaySubmissionStages(f.m, { ...unanswered, attempts: 2 }), /attempt accounting/);
+  } finally { f.store.close(); }
+});
+
+test("116 to 117 supplemental recovery preserves paid bytes, survives cancellation/reopen/portable adoption, and resumes only unfinished checks", async () => {
+  mkdirSync(resolve(".reqwizit-state/tests"), { recursive: true });
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/submission-inventory-")), file = join(directory, "state.sqlite");
+  const f = supplementalInventoryFixture(file), paid = structuredClone(f.job), originalWork = structuredClone(f.w);
+  let store = f.store;
+  try {
+    const other = store.create("Other worker fixture", "Unrelated live work", f.project.model);
+    const live = store.beginJob(other.id, other.revision).job; store.claimJob(live.id, Date.now() + 600000);
+    const liveBefore = store.getJob(live.id);
+    store.close();
+    const db = new Database(file);
+    const originalPayload = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(paid.id) as { payload: string }).payload;
+    db.pragma("user_version = 116"); db.prepare("DELETE FROM migration_history WHERE version>=117").run();
+    db.exec("DROP INDEX IF EXISTS startup_jobs_submission_packet_policy");
+    const future = JSON.parse(originalPayload);
+    future.submissionWork.packetPolicy = { format: 2 };
+    const futurePayload = JSON.stringify(future);
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(futurePayload, paid.id); db.close();
+    assert.throws(() => new ProjectStore(file), /literal|packet|policy/i);
+    const failed = new Database(file);
+    assert.equal(failed.pragma("user_version", { simple: true }), 116);
+    assert.equal((failed.prepare("SELECT payload FROM jobs WHERE id=?").get(paid.id) as { payload: string }).payload, futurePayload);
+    assert.equal(failed.prepare("SELECT 1 FROM migration_history WHERE version=117").get(), undefined);
+    failed.prepare("UPDATE jobs SET payload=? WHERE id=?").run(originalPayload, paid.id); failed.close();
+    for (let startup = 0; startup < 2; startup++) {
+      store = new ProjectStore(file);
+      assert.deepEqual(store.getJob(paid.id), paid);
+      assert.deepEqual(store.getJob(live.id), liveBefore, "Migration/reopen must not steal another worker's live lease");
+      assert.equal(store.getJob(paid.id).submissionWork!.packetPolicy, undefined, "Startup never rewrites a paid packet");
+      store.close();
+      const check = new Database(file);
+      assert.equal(check.pragma("user_version", { simple: true }), databaseSchemaVersion);
+      assert.equal((check.prepare("SELECT payload FROM jobs WHERE id=?").get(paid.id) as { payload: string }).payload, originalPayload);
+      check.close();
+    }
+    store = new ProjectStore(file);
+    const controller = new AbortController();
+    let cancelledCalls = 0;
+    const cancelled = await new DiscoveryService(store, { async analyze(_p, { context }) {
+      cancelledCalls++;
+      assert.equal(context.manifest.submissionStage!.step, submissionStep(originalWork));
+      assert.ok(context.manifest.characters <= 96000);
+      assert.ok(f.extra.every(id => context.manifest.includedIDs.includes(id)));
+      controller.abort();
+      return { submissionCheck: { valid: true, reason: "Late cancelled verdict may not be accepted" } };
+    } }).analyze(f.project.id, f.project.revision, { ...f.task, submissionIDs: [f.item.id], signal: controller.signal });
+    assert.equal(cancelled.status, "cancelled", cancelled.diagnostic); assert.equal(cancelledCalls, 1);
+    assert.ok(cancelled.submissionWork!.packetPolicy); assert.equal(cancelled.submissionWork!.attempts, originalWork.attempts + 1);
+    assert.deepEqual(cancelled.submissionWork!.receipts, originalWork.receipts);
+    assert.deepEqual(store.getJob(paid.id), paid);
+    store.close(); store = new ProjectStore(file);
+    let badCalls = 0;
+    const bad = await new DiscoveryService(store, { async analyze(_p, { context }) {
+      badCalls++; assert.equal(context.manifest.submissionStage!.phase, "check"); return { invalid: true };
+    } }).analyze(f.project.id, f.project.revision, { ...f.task, submissionIDs: [f.item.id] });
+    assert.equal(bad.status, "failed"); assert.equal(badCalls, 1);
+    assert.equal(bad.submissionWork!.attempts, 3); assert.equal(submissionRequestLimit(bad.submissionWork!), 4);
+    assert.deepEqual(bad.submissionWork!.receipts, originalWork.receipts);
+    assert.deepEqual(bad.submissionWork!.packetPolicy, cancelled.submissionWork!.packetPolicy);
+    const p = store.get(f.project.id), sourceJobs = store.jobs(p.id);
+    const continuation = continuationState(p, sourceJobs, store.submissions(p.id), revision => store.get(p.id, revision));
+    const wire = renderWorkspace(p, undefined, continuation);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 83);
+    const decoded = decodePortable(wire, p.model);
+    assert.deepEqual(decoded.continuation.jobs.find(j => j.id === bad.id)!.submissionWork, bad.submissionWork);
+    const oldWire = { ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 82 }) };
+    assert.throws(() => decodePortable(oldWire, p.model), /format 83/);
+    const workspace = join(directory, "workspace"); mkdirSync(workspace);
+    store.connectWorkspace(p.id, p.revision, workspace);
+    const clone = new ProjectStore(join(directory, "adopted.sqlite"));
+    try {
+      const adopted = clone.openWorkspace(workspace, p.model);
+      let resumed = 0;
+      const completed = await new DiscoveryService(clone, { async analyze(current, { context }) {
+        resumed++; assert.equal(context.manifest.submissionStage!.phase, "check", "Never repeat paid proposal reads");
+        assert.ok(context.manifest.submissionStage!.step >= submissionStep(originalWork), "Never repeat accepted checks");
+        assert.ok(context.manifest.characters <= 96000);
+        if (resumed === 1) {
+          assert.equal(clone.jobs(current.id).at(-1)!.submissionWork!.attempts, 4, "Cancelled/malformed attempts remain spent");
+          assert.ok(f.extra.every(id => context.manifest.includedIDs.includes(id)), "Keep all joint supplemental originals together");
+        }
+        return { submissionCheck: { valid: true, reason: "Exact unchanged draft checked against every original in this packet" } };
+      } }).analyze(adopted.id, adopted.revision, { ...f.task, submissionIDs: [f.item.id] });
+      assert.equal(completed.status, "completed", completed.diagnostic);
+      assert.equal(resumed, submissionTotalSteps(originalWork) - submissionStep(originalWork));
+      assert.deepEqual(completed.submissionWork!.receipts.slice(0, originalWork.receipts.length), originalWork.receipts);
+      assert.equal(completed.submissionWork!.receipts[0]!.jobID, paid.id, "Original receipt provenance survives without exporting the activity archive");
+      assert.deepEqual(store.getJob(paid.id), paid);
+      assert.deepEqual(clone.getJob(bad.id).submissionWork, bad.submissionWork);
+      assert.deepEqual(store.get(p.id), p, "Portable continuation never edits its source store");
+    } finally { clone.close(); }
+    const changed = store.note(p.id, p.revision, "A new human constraint changes current evidence", "project");
+    let staleCalls = 0;
+    const stale = await new DiscoveryService(store, { async analyze() { staleCalls++; return empty(); } })
+      .analyze(changed.id, changed.revision, { ...f.task, submissionIDs: [f.item.id] });
+    assert.equal(stale.status, "failed"); assert.equal(staleCalls, 0);
+    assert.deepEqual(store.getJob(paid.id), paid); assert.deepEqual(store.getJob(bad.id).submissionWork, bad.submissionWork);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+for (const scoped of [false, true]) test(`staged ${scoped ? "scoped" : "new"} answer-derived requirements receive automatic-recording guidance and publish without approval`, async () => {
+  const f = fixture(":memory:", "answer", false, 19, !scoped);
+  try {
+    let reads = 0, checks = 0;
+    const original = structuredClone(f.project);
+    const output: Analysis = scoped ? { ...f.output(), specificationUpdates: { format: 1, changes: [{
+      type: "activate", requirementID: f.project.requirements[0]!.id, sourceIDs: [f.item.appliedSourceID!],
+      reason: "Records the selected offline behavior and its acceptance scenario.",
+    }] } } : { ...empty(), requirements: [{
+      localID: "new:offline", statement: "Save reports offline", rationale: "The user selected offline saving.",
+      acceptance: ["A report is saved without a network connection."], epicID: "inbox", sourceIDs: [f.item.appliedSourceID!],
+    }], specificationUpdates: { format: 1, changes: [{
+      type: "activate", requirementID: "new:offline", sourceIDs: [f.item.appliedSourceID!],
+      reason: "Records the selected offline behavior and its acceptance scenario.",
+    }] } };
+    const done = await new DiscoveryService(f.store, { async analyze(project, { context }) {
+      assert.ok(context.manifest.submissionStage, "Exercise the staged path used by the reported jobs");
+      const prompt = discoveryPrompt(project, context);
+      if (context.manifest.submissionStage.phase === "check") {
+        checks++;
+        assert.doesNotMatch(prompt, /NEW ANSWER-DERIVED REQUIREMENTS:/, "Never instruct a check to rewrite a frozen paid draft");
+        return { submissionCheck: { valid: true, reason: "Exact answer and all scenarios remain compatible." } };
+      }
+      reads++;
+      assert.match(prompt, /CONTINUOUS SPECIFICATION:/);
+      assert.match(prompt, /do not ask for another approval merely to transcribe it/);
+      assert.match(prompt, /requirements\[\] alone creates an unapproved proposal, even after all conflict checks pass/);
+      assert.match(prompt, /ALL acceptance scenarios/);
+      assert.match(prompt, /They do NOT widen those inputs' target boundaries/);
+      assert.ok(prompt.includes(JSON.stringify([f.item.appliedSourceID!])));
+      // Deterministic adapter follows the authoring protocol; not a live fidelity claim.
+      return output;
+    } }).analyze(f.project.id, f.project.revision, { ...f.task, submissionIDs: [f.item.id], research: false });
+    assert.equal(done.status, "completed", done.diagnostic);
+    assert.equal(reads, 1, "No extra authoring/model call is added"); assert.ok(checks > 1);
+    const current = f.store.get(f.project.id), target = scoped ? current.requirements[0]! : current.requirements.at(-1)!;
+    assert.equal(target.status, "accepted"); assert.equal(target.authority?.kind, "answer-derived");
+    assert.deepEqual(target.authority?.sourceIDs, [f.item.appliedSourceID]);
+    if (!scoped) assert.deepEqual(current.requirements[0], original.requirements[0], "Unrelated legacy proposal is not auto-approved");
+    assert.deepEqual(current.sources.filter(s => s.kind === "confirmation"), original.sources.filter(s => s.kind === "confirmation"));
+    assert.deepEqual(f.store.get(f.project.id, original.revision), original);
+    assert.deepEqual(f.store.execution(f.project.id).history, []);
+  } finally { f.store.close(); }
+});
 
 for (const kind of ["scoped", "dense-scoped", "large-support", "unscoped", "review"] as const) test(`individual-answer benchmark: ${kind} same-input service comparison`, async () => {
   const noteText = (index: number) => Array.from({ length: kind === "large-support" && index === 71 ? 180 : kind === "dense-scoped" ? 8 : 80 },
@@ -148,6 +372,161 @@ for (const outcome of ["cancelled", "stale", "malformed", "rejected"] as const) 
     }
     assert.deepEqual(f.store.get(f.project.id).requirements, f.project.requirements, "No partially checked target edit can publish");
   } finally { f.store.close(); }
+});
+
+test("linked-question seeds avoid an exact lookup without removing a single mandatory check or expanding scoped targets", () => {
+  const f = fixture(":memory:", "answer", false, 19, false, undefined, true, false, true);
+  try {
+    const m = submissionMaterials(f.project, f.item, f.task), original = JSON.stringify({ project: f.project, item: f.item });
+    const before = planSubmissionStages(m, { proposalFirst: true, answerFirst: true });
+    let planning!: SubmissionPlanningDiagnostic;
+    const after = planSubmissionStages(m, { proposalFirst: true, answerFirst: true, linkedQuestionSupport: true,
+      onPlanning: value => { planning = value; } });
+    assert.equal(before.proposalRead!.seedPolicy, undefined);
+    assert.equal(after.proposalRead!.seedPolicy, "linked-question-originals-v1");
+    assert.equal(planning.proposalRecords, after.proposalRead!.recordIDs.length);
+    assert.deepEqual(after.batches, before.batches);
+    const comparison = f.project.requirements[1]!;
+    assert.ok(!before.proposalRead!.recordIDs.includes(comparison.id));
+    assert.ok(after.proposalRead!.recordIDs.includes(comparison.id));
+    for (const sourceID of comparison.sourceIDs) assert.ok(after.proposalRead!.recordIDs.includes(sourceID));
+    assert.deepEqual(f.item.answerScope!.requirementIDs, [f.project.requirements[0]!.id]);
+    const simulate = (w: typeof before) => {
+      let draft = replaySubmissionStages(m, w).draft, calls = 0, checks = 0;
+      const checked = new Set<string>(), job = { id: randomUUID(), expectedRevision: f.project.revision, model: f.project.model } as never;
+      while (submissionStep(w) < submissionTotalSteps(w)) {
+        const context = submissionStageContext(m, w, draft), isCheck = context.manifest.submissionStage!.phase === "check";
+        calls++; w.attempts++;
+        if (isCheck) { checks++; context.manifest.includedIDs.forEach(id => checked.add(id)); }
+        const response = isCheck ? { submissionCheck: { valid: true, reason: "Full frozen draft compared with every detailed original" } }
+          : !context.manifest.includedIDs.includes(comparison.id)
+          ? { submissionEvidence: { recordIDs: [comparison.id, ...comparison.sourceIDs.filter(id => !context.manifest.includedIDs.includes(id))] } }
+          : f.output();
+        ({ draft } = acceptSubmissionStage(m, w, draft, response, job));
+      }
+      assert.deepEqual(checked, new Set(m.evidenceIDs));
+      assert.deepEqual(replaySubmissionStages(m, w).draft, draft);
+      return { calls, checks, draft };
+    };
+    const baseline = simulate(before), candidate = simulate(after);
+    assert.equal(candidate.calls, baseline.calls - 1);
+    assert.equal(candidate.checks, baseline.checks);
+    assert.deepEqual(candidate.draft, baseline.draft);
+    assert.equal(JSON.stringify({ project: f.project, item: f.item }), original);
+    const tampered = structuredClone(after); tampered.proposalRead!.recordIDs.pop();
+    assert.throws(() => replaySubmissionStages(m, tampered), /plan changed|evidence changed/);
+    console.log(JSON.stringify({ benchmark: "linked-question-originals-v1", baselineCalls: baseline.calls,
+      candidateCalls: candidate.calls, checks: candidate.checks, evidenceRecords: m.evidenceIDs.length, fixtureOnly: true }));
+  } finally { f.store.close(); }
+});
+
+for (const boundary of ["missing", "oversized", "record-limit"] as const)
+test(`linked-question seed falls back whole when support is ${boundary}, keeping exact originals requestable`, () => {
+  const f = fixture(":memory:", "answer", false, 19, false, undefined, true, false, true);
+  try {
+    if (boundary === "oversized") f.project.requirements[1]!.statement = randomBytes(16000).toString("hex");
+    if (boundary === "record-limit") f.project.questions[0]!.evidenceIDs!.push(...f.project.sources.map(s => s.id),
+      ...Array.from({ length: 65 }, (_, i) => {
+        const source = { ...f.project.sources[0]!, id: `seed-original-${i}` };
+        f.project.sources.push(source); return source.id;
+      }));
+    const m = submissionMaterials(f.project, f.item, f.task);
+    if (boundary === "missing") {
+      // Older bounded inventories can omit a comparison's support. Do not admit
+      // a partial seed or manufacture its missing record/read authority.
+      const support = f.project.requirements[1]!.sourceIDs.find(id => id !== f.project.sources[0]!.id)!;
+      assert.ok(support);
+      m.records = m.records.filter(r => r.record.id !== support);
+      m.evidenceIDs = m.evidenceIDs.filter(id => id !== support);
+    }
+    const before = planSubmissionStages(m, { proposalFirst: true, answerFirst: true });
+    const after = planSubmissionStages(m, { proposalFirst: true, answerFirst: true, linkedQuestionSupport: true });
+    assert.equal(after.proposalRead!.seedPolicy, undefined);
+    assert.deepEqual(after.proposalRead, before.proposalRead);
+    assert.deepEqual(after.batches, before.batches);
+    replaySubmissionStages(m, after);
+    assert.ok(submissionStageContext(m, after, replaySubmissionStages(m, after).draft).manifest.omittedIDs.includes(f.project.requirements[1]!.id));
+  } finally { f.store.close(); }
+});
+
+for (const outcome of ["valid", "cancelled", "malformed", "stale", "rejected"] as const)
+test(`fresh service uses linked originals without extra navigation and preserves publication safety: ${outcome}`, async () => {
+  const f = fixture(":memory:", "answer", false, 19, false, undefined, true, false, true);
+  const controller = new AbortController(); let reads = 0, checks = 0;
+  try {
+    const done = await new DiscoveryService(f.store, { async analyze(_project, { context }) {
+      if (context.manifest.submissionStage!.phase === "read") {
+        reads++;
+        assert.ok(context.manifest.includedIDs.includes(f.project.requirements[1]!.id));
+        for (const id of f.project.requirements[1]!.sourceIDs) assert.ok(context.manifest.includedIDs.includes(id));
+        return f.output();
+      }
+      checks++;
+      if (outcome === "cancelled") controller.abort();
+      if (outcome === "stale") f.store.note(f.project.id, f.project.revision, "Later human constraint", "project");
+      if (outcome === "malformed") return f.output();
+      return { submissionCheck: { valid: outcome !== "rejected", reason: "Check all detailed original evidence against the unchanged draft" } };
+    } }).analyze(f.project.id, f.project.revision, { ...f.task, submissionIDs: [f.item.id], research: false, signal: controller.signal });
+    assert.equal(reads, 1); assert.ok(checks > 0);
+    assert.equal(done.submissionWork!.proposalRead!.seedPolicy, "linked-question-originals-v1");
+    assert.deepEqual(done.submissionWork!.receipts[0]!.response, f.output());
+    if (outcome === "valid") assert.equal(done.status, "completed", done.diagnostic);
+    else {
+      assert.notEqual(done.status, "completed");
+      assert.equal(checks, 1);
+      assert.deepEqual(f.store.get(f.project.id).requirements, f.project.requirements, "Never publish a partially checked update");
+    }
+    assert.deepEqual(f.store.submissions(f.project.id).find(s => s.id === f.item.id)!.answerScope, f.item.answerScope);
+  } finally { f.store.close(); }
+});
+
+test("linked-question checkpoints survive reopen and portable recovery without repeating a paid proposal; future seed policy rolls back upgrade", async () => {
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/seed-upgrade-")), file = join(directory, "state.sqlite");
+  const f = fixture(file, "answer", false, 19, false, undefined, true, false, true);
+  let store = f.store;
+  try {
+    const m = submissionMaterials(f.project, f.item, f.task);
+    const w = planSubmissionStages(m, { proposalFirst: true, answerFirst: true, linkedQuestionSupport: true });
+    const job = store.beginJob(f.project.id, f.project.revision).job; store.claimJob(job.id, Date.now() + 60000);
+    w.attempts++;
+    acceptSubmissionStage(m, w, replaySubmissionStages(m, w).draft, f.output(), job);
+    store.checkpointSubmission(job.id, w, submissionStageContext(m, w, f.output()).manifest);
+    store.failJob(job.id, "interrupted", "Paid proposal retained for explicit continuation");
+    const paid = store.getJob(job.id);
+    store.close();
+    const db = new Database(file);
+    const payload = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(job.id) as { payload: string }).payload;
+    const future = JSON.parse(payload); future.submissionWork.proposalRead.seedPolicy = "future-seed";
+    const futurePayload = JSON.stringify(future);
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(futurePayload, job.id);
+    db.exec("DELETE FROM migration_history WHERE version=120; DROP INDEX startup_jobs_submission_seed_policy; PRAGMA user_version=119;");
+    db.close();
+    assert.throws(() => new ProjectStore(file), /literal|seed/i);
+    const failed = new Database(file);
+    assert.equal(failed.pragma("user_version", { simple: true }), 119);
+    assert.equal(failed.prepare("SELECT 1 FROM migration_history WHERE version=120").get(), undefined);
+    assert.equal((failed.prepare("SELECT payload FROM jobs WHERE id=?").get(job.id) as { payload: string }).payload, futurePayload);
+    failed.prepare("UPDATE jobs SET payload=? WHERE id=?").run(payload, job.id); failed.close();
+    for (let i = 0; i < 2; i++) {
+      store = new ProjectStore(file); assert.deepEqual(store.getJob(job.id), paid); store.close();
+    }
+    store = new ProjectStore(file);
+    const project = store.get(f.project.id);
+    const continuation = continuationState(project, store.jobs(project.id), store.submissions(project.id), revision => store.get(project.id, revision));
+    const wire = renderWorkspace(project, undefined, continuation);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 86);
+    assert.deepEqual(decodePortable(wire, project.model).continuation.jobs.find(j => j.id === job.id)!.submissionWork, w);
+    const old = { ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 85 }) };
+    assert.throws(() => decodePortable(old, project.model), /format 86/);
+    let checks = 0;
+    const done = await new DiscoveryService(store, { async analyze(_project, { context }) {
+      assert.equal(context.manifest.submissionStage!.phase, "check"); checks++;
+      return { submissionCheck: { valid: true, reason: "Retained frozen draft checked against this entire original batch" } };
+    } }).analyze(project.id, project.revision, { ...f.task, submissionIDs: [f.item.id], research: false });
+    assert.equal(done.status, "completed", done.diagnostic); assert.ok(checks > 0);
+    assert.deepEqual(done.submissionWork!.receipts[0], w.receipts[0]);
+    assert.deepEqual(store.getJob(job.id), paid);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("saved-answer-first missing originals require exact lookup without crediting an omitted read or widening permissions", () => {
@@ -339,6 +718,37 @@ async function inlineConflict(file = ":memory:", omitRequirementID = false, unci
   return { ...f, blocked, view, earlier };
 }
 
+test("new decision proposals load a named competing source outside target support while historical paid proposals replay unchanged", async () => {
+  const f = await inlineConflict();
+  try {
+    const saved = f.store.resolveSavedResponse(f.project.id, f.project.revision, randomUUID(), f.blocked.id, f.view.key,
+      { kind: "custom", text: "Save offline; replace only the conflicting network requirement." });
+    const p = f.store.get(f.project.id), item = f.store.submissions(p.id).find(s => s.id === f.item.id)!;
+    const task = { ...f.task, recordIDs: [...new Set([...f.task.recordIDs.filter(id => id !== f.earlier.id),
+      saved.resolution.sourceID, ...saved.resolution.requirementIDs])] };
+    const m = submissionMaterials(p, item, task, undefined, "target-originals-v1");
+    const old = planSubmissionStages(m, { proposalFirst: true, answerFirst: true, decisionSupport: false });
+    const fresh = planSubmissionStages(m, { proposalFirst: true, answerFirst: true });
+    assert.ok(old.proposalRead); assert.equal(old.proposalRead.decisionSupport, undefined);
+    assert.ok(!old.proposalRead.recordIDs.includes(f.earlier.id), "Reproduce the original late-discovered comparison");
+    assert.equal(fresh.proposalRead!.decisionSupport, "decision-lineage-v1");
+    assert.ok(fresh.proposalRead!.recordIDs.includes(f.earlier.id), "The human-named original is detailed before freezing a draft");
+    assert.deepEqual(fresh.task, old.task, "Read-only comparison support never widens write targets");
+    assert.deepEqual(new Set(fresh.batches.flat()), new Set(old.batches.flat()), "All mandatory evidence remains scheduled");
+    const j = f.store.beginJob(p.id, p.revision).job; f.store.claimJob(j.id, Date.now() + 60000);
+    old.attempts = 1;
+    const before = submissionStageContext(m, old, replaySubmissionStages(m, old).draft);
+    acceptSubmissionStage(m, old, replaySubmissionStages(m, old).draft, f.output(), j);
+    const paid = structuredClone(old);
+    replaySubmissionStages(m, submissionWorkSchema.parse(old));
+    assert.deepEqual(old, paid);
+    assert.equal(old.receipts[0]!.contextKey, createHash("sha256").update(JSON.stringify(before.data)).digest("hex"));
+    const changed = structuredClone(fresh); delete changed.proposalRead!.decisionSupport;
+    assert.throws(() => replaySubmissionStages(m, changed), /stage plan changed/);
+    assert.throws(() => submissionWorkSchema.parse({ ...fresh, proposalRead: { ...fresh.proposalRead, decisionSupport: "future" } }));
+  } finally { f.store.close(); }
+});
+
 test("staged question schema requires an explicit same-feature target branch and keeps shared questions broad", () => {
   const f = fixture(":memory:", "answer", false, 0, false, undefined, true);
   try {
@@ -512,8 +922,8 @@ test("legacy question-only task exposes a durable decision across original packe
   } finally { f.store.close(); }
 });
 
-async function narrowSavedDecision(cited: boolean, crossFeature = false) {
-  const f = fixture(":memory:", "answer", false, 0, false, undefined, true, crossFeature);
+async function narrowSavedDecision(cited: boolean, crossFeature = false, file = ":memory:") {
+  const f = fixture(file, "answer", false, 0, false, undefined, true, crossFeature);
   delete f.item.answerScope; f.store.saveSubmission(f.item);
   const task = { ...f.task, recordIDs: [f.item.appliedSourceID!, f.project.questions[0]!.id] };
   const reject = async (reason: string) => {
@@ -535,6 +945,160 @@ async function narrowSavedDecision(cited: boolean, crossFeature = false) {
   assert.equal(blocked.submissionWork!.supportPolicy, "target-originals-v1");
   return { ...f, task, first, decision, blocked };
 }
+
+for (const outcome of ["valid", "rejected", "cancelled", "malformed", "stale"] as const)
+test(`explicit saved-decision draft correction retains paid history and cannot renew: ${outcome}`, async () => {
+  const f = await narrowSavedDecision(false);
+  try {
+    const p = f.store.get(f.project.id), original = structuredClone(f.store.getJob(f.blocked.id));
+    assert.equal(f.store.submissionAllowanceForJob(original, p).recovery, "saved-decision-correction-v1");
+    assert.throws(() => f.store.extendSubmissionAllowance(p.id, p.revision, f.item.id, original.id), /explicit consent/);
+    assert.deepEqual(f.store.getJob(original.id), original);
+    assert.throws(() => f.store.extendSubmissionAllowance(p.id, p.revision - 1, f.item.id, original.id, "saved-decision-correction-v1"));
+    f.store.extendSubmissionAllowance(p.id, p.revision, f.item.id, original.id, "saved-decision-correction-v1");
+    const granted = f.store.getJob(original.id), repair = granted.submissionWork!.draftRepair!;
+    assert.equal(repair.policy, "saved-decision-correction-v1");
+    assert.equal(repair.priorAttempts, original.submissionWork!.attempts);
+    assert.deepEqual(granted.submissionWork!.receipts, original.submissionWork!.receipts);
+    assert.deepEqual(f.store.get(p.id), p, "Consent is not a new product decision or project edit");
+    assert.equal(f.store.submissionAllowanceForJob(granted, p).canExtend, false);
+    assert.throws(() => f.store.extendSubmissionAllowance(p.id, p.revision, f.item.id, original.id, "saved-decision-correction-v1"));
+    const controller = new AbortController(); let reads = 0, checks = 0;
+    const result = await new DiscoveryService(f.store, { async analyze(_p, { context }) {
+      assert.ok(context.manifest.characters <= 96000);
+      if (context.manifest.submissionStage!.phase === "read") {
+        reads++;
+        const decoded = decodeWire(context.data);
+        assert.equal(decoded.submissionStage.draftRepair.priorVerdict.submissionCheck.valid, false);
+        assert.equal(decoded.submissionStage.decisionLineage.at(-1).sourceID, f.decision.resolution.sourceID);
+        assert.ok(context.manifest.includedIDs.includes(f.decision.resolution.sourceID));
+        assert.equal(f.store.get(p.id).revision, p.revision, "No partial output publishes");
+        if (outcome === "cancelled") controller.abort();
+        if (outcome === "stale") f.store.note(p.id, p.revision, "New current human evidence", "project");
+        return outcome === "malformed" ? { invalid: true } : f.output();
+      }
+      checks++;
+      return { submissionCheck: { valid: outcome !== "rejected", reason: outcome === "rejected"
+        ? "A genuinely unresolved human exception remains." : "The complete corrected draft preserves the exact saved decisions." } };
+    } }).analyze(p.id, p.revision, { ...f.task, submissionIDs: [f.item.id], research: false, signal: controller.signal });
+    assert.equal(reads, 1);
+    assert.equal(result.status, outcome === "valid" ? "completed" : outcome === "cancelled" ? "cancelled" : outcome === "stale" ? "stale" : "failed", result.diagnostic);
+    if (outcome === "valid") assert.equal(checks, original.submissionWork!.batches.length, "Every original batch must verify changed wording again");
+    if (outcome === "cancelled" || outcome === "malformed") {
+      assert.equal(result.submissionWork!.attempts, 1);
+      assert.deepEqual(result.submissionWork!.receipts, original.submissionWork!.receipts);
+    }
+    assert.deepEqual(result.submissionWork!.receipts.slice(0, original.submissionWork!.receipts.length), original.submissionWork!.receipts);
+    assert.deepEqual(f.store.getJob(original.id), granted);
+    if (outcome !== "stale") assert.equal(f.store.submissionAllowanceForJob(result, f.store.get(p.id)).canExtend, false);
+    if (outcome === "rejected") {
+      let calls = 0;
+      const again = await new DiscoveryService(f.store, { async analyze() { calls++; return f.output(); } })
+        .analyze(p.id, p.revision, { ...f.task, submissionIDs: [f.item.id], research: false });
+      assert.equal(again.status, "failed"); assert.equal(calls, 0);
+    }
+    if (outcome === "malformed") {
+      let calls = 0;
+      const retry = new DiscoveryService(f.store, { async analyze() { calls++; return { invalid: true }; } });
+      for (let attempt = 2; attempt <= 4; attempt++) {
+        const failed = await retry.analyze(p.id, p.revision, { ...f.task, submissionIDs: [f.item.id], research: false });
+        assert.equal(failed.status, "failed"); assert.equal(failed.submissionWork!.attempts, attempt);
+        assert.deepEqual(failed.submissionWork!.draftRepair, repair);
+      }
+      const exhausted = await retry.analyze(p.id, p.revision, { ...f.task, submissionIDs: [f.item.id], research: false });
+      assert.equal(exhausted.status, "failed"); assert.equal(calls, 3, "All four spent correction attempts remain spent across explicit retries");
+      assert.equal(f.store.submissionAllowanceForJob(exhausted, p).canExtend, false);
+    }
+  } finally { f.store.close(); }
+});
+
+test("scoped amendments retain exact authenticated ancestry without reviving replaced outcomes or changing older paid proposal packets", async () => {
+  const f = await narrowSavedDecision(false);
+  try {
+    let p = f.store.get(f.project.id);
+    const view = f.store.submissionConflictView(p, f.blocked)!;
+    const amended = f.store.resolveSavedResponse(p.id, p.revision, randomUUID(), f.blocked.id, view.key,
+      { kind: "custom", text: "Remove the one-type limit. Keep all other saved conditions unchanged." });
+    p = f.store.get(p.id);
+    const item = f.store.submissions(p.id).find(s => s.id === f.item.id)!;
+    const chain = savedResponseDecisionLineage(p, item);
+    assert.deepEqual(chain.map(r => r.id), [f.decision.resolution.id, amended.resolution.id]);
+    assert.deepEqual(chain[0], f.decision.resolution, "Never flatten, paraphrase or manufacture predecessor evidence");
+    const task = { ...f.task, recordIDs: [...new Set([...f.task.recordIDs, f.decision.resolution.sourceID,
+      amended.resolution.sourceID, ...amended.resolution.requirementIDs])] };
+    const m = submissionMaterials(p, item, task, undefined, "target-originals-v1");
+    const old = planSubmissionStages(m, { proposalFirst: true, answerFirst: true, decisionSupport: "named-conflict-originals-v1" });
+    const fresh = planSubmissionStages(m, { proposalFirst: true, answerFirst: true });
+    assert.equal(decodeWire(submissionStageContext(m, old, replaySubmissionStages(m, old).draft).data).submissionStage.decisionLineage, undefined,
+      "Historical packets retain their exact bodies without retroactively acquiring a new ancestry interpretation");
+    assert.ok(fresh.proposalRead!.recordIDs.includes(f.decision.resolution.sourceID));
+    const body = decodeWire(submissionStageContext(m, fresh, replaySubmissionStages(m, fresh).draft).data);
+    assert.deepEqual(body.submissionStage.decisionLineage.map((r: any) => r.sourceID), chain.map(r => r.sourceID));
+    assert.match(body.submissionStage.decisionLineageInstruction, /never revive a prior outcome explicitly replaced/);
+    assert.match(body.submissionStage.decisionLineageInstruction, /does not waive unrelated conditions/);
+    const j = f.store.beginJob(p.id, p.revision).job; old.attempts = 1;
+    acceptSubmissionStage(m, old, replaySubmissionStages(m, old).draft, empty(), j);
+    const paid = structuredClone(old); replaySubmissionStages(m, submissionWorkSchema.parse(old)); assert.deepEqual(old, paid);
+    const changed = structuredClone(p);
+    changed.sources.find(s => s.id === f.decision.resolution.sourceID)!.text += "changed";
+    assert.throws(() => savedResponseDecisionLineage(changed, item), /ancestry changed/);
+    const missing = structuredClone(item); missing.resolutions = missing.resolutions!.slice(1);
+    assert.throws(() => savedResponseDecisionLineage(p, missing), /exact predecessor/);
+    let traversals = 0; const sources = [...p.sources, ...Array.from({ length: 1000 }, (_, i) => ({ id: randomUUID(), kind: "note" as const, epicID: "project", text: `Unrelated ${i}` }))];
+    const scaled = { ...p };
+    Object.defineProperty(scaled, "sources", { get() { traversals++; return sources; } });
+    assert.deepEqual(savedResponseDecisionLineage(scaled, item), chain); assert.equal(traversals, 2);
+  } finally { f.store.close(); }
+});
+
+test("118 to 119 correction upgrade preserves paid bytes, rolls back future grants, and resumes after reopen and portable adoption", async () => {
+  mkdirSync(resolve(".reqwizit-state/tests"), { recursive: true });
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/decision-correction-")), file = join(directory, "state.sqlite");
+  const f = await narrowSavedDecision(false, false, file); let store = f.store;
+  try {
+    const p = store.get(f.project.id), original = store.getJob(f.blocked.id);
+    store.close();
+    const db = new Database(file), row = db.prepare("SELECT payload FROM jobs WHERE id=?").get(original.id) as { payload: string };
+    db.exec("DELETE FROM migration_history WHERE version>=119; DROP INDEX IF EXISTS startup_jobs_submission_draft_repair; PRAGMA user_version=118;");
+    const future = JSON.parse(row.payload);
+    future.submissionWork.draftRepair = { format: 2 };
+    const futurePayload = JSON.stringify(future);
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(futurePayload, original.id); db.close();
+    assert.throws(() => new ProjectStore(file));
+    const restore = new Database(file);
+    assert.equal(restore.pragma("user_version", { simple: true }), 118);
+    assert.equal(restore.prepare("SELECT 1 FROM migration_history WHERE version=119").get(), undefined);
+    assert.equal((restore.prepare("SELECT payload FROM jobs WHERE id=?").get(original.id) as { payload: string }).payload, futurePayload);
+    restore.prepare("UPDATE jobs SET payload=? WHERE id=?").run(row.payload, original.id); restore.close();
+    store = new ProjectStore(file); assert.deepEqual(store.getJob(original.id), original);
+    store.extendSubmissionAllowance(p.id, p.revision, f.item.id, original.id, "saved-decision-correction-v1");
+    const granted = store.getJob(original.id);
+    for (let i = 0; i < 2; i++) { store.close(); store = new ProjectStore(file); assert.deepEqual(store.getJob(original.id), granted); }
+    const next = store.beginJob(p.id, p.revision).job; store.claimJob(next.id, Date.now() + 60000);
+    const paused = await runSubmissionStages(store, { async analyze(_p, { context }) {
+      assert.equal(context.manifest.submissionStage!.phase, "read"); return f.output();
+    } }, p, next, store.submissions(p.id).find(s => s.id === f.item.id)!, f.task,
+    { research: false, signal: new AbortController().signal, limits: { requests: 1, durationMs: 60000 } });
+    assert.equal(paused.status, "interrupted", paused.diagnostic);
+    assert.equal(paused.submissionWork!.receipts.length, original.submissionWork!.receipts.length + 1);
+    const wire = renderWorkspace(p, undefined, continuationState(p, store.jobs(p.id), store.submissions(p.id), r => store.get(p.id, r)));
+    const state = JSON.parse(wire["state.json"]!); assert.equal(state.formatVersion, 86, "Fresh earlier answer work retains its linked-original seed marker");
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...state, formatVersion: 84 }) }, p.model), /format 86/);
+    const workspace = join(directory, "workspace"); mkdirSync(workspace); store.connectWorkspace(p.id, p.revision, workspace);
+    const clone = new ProjectStore(join(directory, "clone.sqlite"));
+    try {
+      const adopted = clone.openWorkspace(workspace, p.model); let reads = 0, checks = 0;
+      const completed = await new DiscoveryService(clone, { async analyze(_p, { context }) {
+        if (context.manifest.submissionStage!.phase === "read") reads++; else checks++;
+        return { submissionCheck: { valid: true, reason: "Exact current and compatible earlier conditions preserved" } };
+      } }).analyze(adopted.id, adopted.revision, { ...f.task, submissionIDs: [f.item.id], research: false });
+      assert.equal(completed.status, "completed", completed.diagnostic); assert.equal(reads, 0);
+      assert.equal(checks, original.submissionWork!.batches.length);
+      assert.deepEqual(completed.submissionWork!.receipts.slice(0, paused.submissionWork!.receipts.length), paused.submissionWork!.receipts);
+      assert.deepEqual(store.getJob(original.id), granted);
+    } finally { clone.close(); }
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("a saved decision's exact competing rule is primary; unchanged retries cannot regenerate questions or broaden authority", async () => {
   const f = await narrowSavedDecision(true);
@@ -641,9 +1205,9 @@ test("later single-rule blockers retain a saved two-rule decision and fresh revi
     const current = f.store.get(p.id);
     assert.ok(current.requirements.every(r => r.statement === "Return offline at the shared return point."));
     const wire = renderWorkspace(current, undefined, continuationState(current, f.store.jobs(p.id), f.store.submissions(p.id), rev => f.store.get(p.id, rev)));
-    assert.equal(JSON.parse(wire[".reqwizit/state.json"] ?? wire["state.json"]!).formatVersion, 71);
+    assert.equal(JSON.parse(wire[".reqwizit/state.json"] ?? wire["state.json"]!).formatVersion, 86, "Retained seeded answer work keeps its reader fence");
     assert.deepEqual(decodePortable(wire, p.model).continuation.jobs.find(j => j.id === done.id)!.submissionWork, done.submissionWork);
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 70 }) }, p.model), /format 71/);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 84 }) }, p.model), /format 86/);
   } finally { f.store.close(); }
 });
 
@@ -832,6 +1396,69 @@ test("conflict guidance loads exact blocker comparisons with original support wi
   } finally { f.store.close(); }
 });
 
+test("oversized guidance shares exact repeated evidence within 96k without dropping records or changing saved state", async () => {
+  const f = await inlineConflict();
+  try {
+    const project = structuredClone(f.project), view = structuredClone(f.view);
+    const target = project.requirements.find(r => r.id === view.requirements[0]!.id)!;
+    const ids: string[] = [randomUUID(), randomUUID()];
+    for (const id of ids) {
+      project.sources.push({ id, kind: "note", epicID: target.epicID, text: "placeholder" });
+      target.sourceIDs.push(id);
+    }
+    const base = conflictGuideContext(project, f.item, view, 1000000);
+    const repeated = "Exact human wording. Preserve whitespace:\r\n  "
+      + randomBytes(Math.ceil((101519 - base.manifest.characters) / 4)).toString("hex");
+    for (const source of project.sources) if (ids.includes(source.id)) source.text = repeated;
+    const before = JSON.stringify({ project, view, item: f.item });
+    const raw = conflictGuideContext(project, f.item, view, 1000000);
+    assert.ok(raw.manifest.characters > 96000);
+    const packed = conflictGuideContext(project, f.item, view);
+    assert.ok(packed.manifest.losslessCompaction);
+    assert.ok(packed.manifest.characters <= 96000);
+    assert.equal(packed.manifest.characters, JSON.stringify(packed.data).length);
+    assert.deepEqual(expandedEvidence(packed.data), JSON.parse(JSON.stringify(raw.data)),
+      "Every original body, provenance, link, order and human character survives decoding");
+    assert.deepEqual(packed.manifest.includedIDs, raw.manifest.includedIDs);
+    assert.deepEqual(packed.manifest.taskRecordIDs, raw.manifest.taskRecordIDs);
+    assert.deepEqual(packed.manifest.omittedIDs, raw.manifest.omittedIDs);
+    const growing = structuredClone(project);
+    for (let i = 0; i < 1000; i++) growing.sources.push({ id: randomUUID(), kind: "note", epicID: "project", text: `Unrelated ${i}` });
+    assert.deepEqual(conflictGuideContext(growing, f.item, view).data, packed.data);
+    assert.throws(() => conflictGuideContext(project, f.item, view, 1000), /too large/,
+      "A genuinely oversized complete packet still stops before inference");
+    assert.equal(JSON.stringify({ project, view, item: f.item }), before);
+  } finally { f.store.close(); }
+});
+
+test("guidance identifier and record tables preserve every exact record when text sharing alone is insufficient", async () => {
+  const f = await inlineConflict();
+  try {
+    const project = structuredClone(f.project);
+    const target = project.requirements.find(r => r.id === f.view.requirements[0]!.id)!;
+    for (let i = 0; i < 56; i++) {
+      const source = { id: randomUUID(), kind: "note" as const, epicID: target.epicID,
+        questionID: project.questions[0]!.id, text: `Distinct original ${i}: ${randomBytes(40).toString("hex")}` };
+      project.sources.push(source); target.sourceIDs.push(source.id);
+    }
+    const raw = conflictGuideContext(project, f.item, f.view, 1000000);
+    let smallest = 0;
+    assert.throws(() => conflictGuideContext(project, f.item, f.view, 1), error => {
+      assert.ok(error instanceof ContextBudgetError);
+      assert.ok(error.manifest.identifierCompaction);
+      assert.ok(error.manifest.structureCompaction);
+      smallest = error.manifest.characters;
+      return true;
+    });
+    const packed = conflictGuideContext(project, f.item, f.view, smallest);
+    assert.equal(packed.manifest.characters, smallest);
+    assert.ok(packed.manifest.identifierCompaction);
+    assert.ok(packed.manifest.structureCompaction);
+    assert.deepEqual(expandedEvidence(packed.data), JSON.parse(JSON.stringify(raw.data)));
+    assert.deepEqual(packed.manifest.includedIDs, raw.manifest.includedIDs);
+  } finally { f.store.close(); }
+});
+
 for (const mode of ["unknown-evidence", "malformed", "cancelled", "stale"] as const)
 test(`guided decision help preserves the blocked work after ${mode}`, async () => {
   const f = await inlineConflict();
@@ -871,7 +1498,7 @@ test("guidance reader upgrade 104 to 105 preserves paid work, reuses saved optio
     assert.equal(done.status, "completed", done.diagnostic);
     f.store.close(); closed = true;
     const db = new Database(file);
-    db.exec("DELETE FROM migration_history WHERE version=105; PRAGMA user_version=104;");
+    db.exec("DELETE FROM migration_history WHERE version>=105; PRAGMA user_version=104;");
     const before = db.prepare("SELECT payload FROM jobs ORDER BY rowid").all();
     db.close();
     for (let i = 0; i < 2; i++) {
@@ -888,7 +1515,7 @@ test("guidance reader upgrade 104 to 105 preserves paid work, reuses saved optio
     const future = new Database(file);
     assert.deepEqual(future.prepare("SELECT payload FROM jobs ORDER BY rowid").all(), before);
     const payload = future.prepare("SELECT payload FROM jobs WHERE id=?").get(done.id) as { payload: string };
-    future.exec("DELETE FROM migration_history WHERE version=105; PRAGMA user_version=104;");
+    future.exec("DELETE FROM migration_history WHERE version>=105; PRAGMA user_version=104;");
     future.prepare("UPDATE jobs SET payload=json_set(payload,'$.helpResponse.conflictGuide.format',2) WHERE id=?").run(done.id);
     const bad = future.prepare("SELECT payload FROM jobs WHERE id=?").get(done.id);
     future.close();
@@ -965,7 +1592,12 @@ for (const kind of ["requirement", "source", "custom", "uncited"] as const) test
     const job = store.beginJob(p.id, current.revision).job; store.claimJob(job.id, Date.now() + 60000);
     const paused = await runSubmissionStages(store, { async analyze(_p, { context }) {
       reads++; assert.equal(context.manifest.submissionStage!.phase, "read");
-      assert.ok(context.manifest.includedIDs.includes(saved.resolution.sourceID)); return f.output();
+      assert.ok(context.manifest.includedIDs.includes(saved.resolution.sourceID));
+      for (const id of saved.resolution.supersededRecordIDs) assert.ok(context.manifest.includedIDs.includes(id),
+        "The new decision's exact competing originals must be detailed before drafting, not discovered by later checks");
+      const prompt = discoveryPrompt(current, context);
+      assert.match(prompt, /separate new rule cannot substitute/); assert.match(prompt, /not discard that record's unrelated conditions/);
+      return f.output();
     } }, current, job, item, f.task, { signal: new AbortController().signal, research: false, limits: { requests: 1, durationMs: 60000 } });
     assert.equal(paused.status, "interrupted", paused.diagnostic); assert.equal(reads, 1);
     const result = await new DiscoveryService(store, { async analyze(_p, { context }) {
@@ -978,15 +1610,15 @@ for (const kind of ["requirement", "source", "custom", "uncited"] as const) test
     assert.deepEqual(result.submissionWork!.receipts[0], paused.submissionWork!.receipts[0]);
     assert.deepEqual(store.getJob(f.blocked.id), f.blocked);
     const latest = store.get(p.id), wire = renderWorkspace(latest, undefined, continuationState(latest, store.jobs(p.id), store.submissions(p.id), rev => store.get(p.id, rev)));
-    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 71);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 85);
     const decoded = decodePortable(wire, p.model);
     assert.deepEqual(decoded.continuation.submissions.find(s => s.id === item.id)!.resolutions, item.resolutions);
     assert.ok(decoded.continuation.jobs.some(j => j.id === f.blocked.id));
-    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 61 }) }, p.model), /format 71/);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 84 }) }, p.model), /format 85/);
     const legacyJobs = structuredClone(store.jobs(p.id));
     for (const j of legacyJobs) if (j.submissionWork?.humanResolution) delete j.submissionWork.humanResolution.taskPolicy;
     const legacyWire = renderWorkspace(latest, undefined, continuationState(latest, legacyJobs, store.submissions(p.id), rev => store.get(p.id, rev)));
-    assert.equal(JSON.parse(legacyWire["state.json"]!).formatVersion, 62, "Legacy decisions do not acquire a new format or evidence identity");
+    assert.equal(JSON.parse(legacyWire["state.json"]!).formatVersion, 85, "Missing historical taskPolicy cannot erase the new proposal-support reader fence");
     assert.deepEqual(decodePortable(legacyWire, p.model).continuation.submissions.find(s => s.id === item.id)!.resolutions, item.resolutions);
     store.assertSubmissionResolution(latest, item, legacyJobs.find(j => j.id === result.id)!.submissionWork!);
   } finally { store.close(); }
@@ -2698,7 +3330,7 @@ function decodeWire(input: unknown) {
   return decode(input);
 }
 function fixture(file = ":memory:", mode: "review" | "answer" | "reconciliation" = "review", splitSupport = false, notes = 19, broad = false,
-  noteText?: (index: number) => string, relatedRule = false, crossFeature = false) {
+  noteText?: (index: number) => string, relatedRule = false, crossFeature = false, linkedQuestion = false) {
   const store = new ProjectStore(file);
   let p = store.create("Large saved review", "Save reports", { providerID: "openai", modelID: "fixture" });
   if (splitSupport) for (let i = 0; i < notes; i++) p = store.note(p.id, p.revision, `Exact project rule ${i}: ${noteText?.(i) ?? randomBytes(5000).toString("hex")}`, "project");
@@ -2714,7 +3346,10 @@ function fixture(file = ":memory:", mode: "review" | "answer" | "reconciliation"
   if (mode !== "review") {
     const questions = store.beginJob(p.id, p.revision).job; store.claimJob(questions.id, Date.now() + 60000);
     store.finishJob(questions.id, { ...empty(), questions: [{ text: "Should this report save offline?", whyItMatters: "Clarify the target behavior", epicID: "inbox",
-      evidenceIDs: [mode === "reconciliation" || broad ? p.sources[0]!.id : p.requirements[0]!.id], options: [{ label: "Offline", consequence: "Retain the report without connectivity" }, { label: "Online", consequence: "Require connectivity" }] }] });
+      evidenceIDs: [mode === "reconciliation" || broad ? p.sources[0]!.id : p.requirements[0]!.id,
+        ...linkedQuestion ? [p.requirements[1]!.id] : []],
+      ...linkedQuestion ? { updateTargets: { format: 1 as const, requirementIDs: [p.requirements[0]!.id] } } : {},
+      options: [{ label: "Offline", consequence: "Retain the report without connectivity" }, { label: "Online", consequence: "Require connectivity" }] }] });
     p = store.get(p.id);
   }
   if (!splitSupport) for (let i = 0; i < notes; i++) p = store.note(p.id, p.revision, `Exact project rule ${i}: ${noteText?.(i) ?? randomBytes(5000).toString("hex")}`, "project");
@@ -3092,7 +3727,8 @@ test("real discovery prompts keep staged revision eligibility while requiring ex
     assert.deepEqual(eligible(discoveryPrompt(f.project, { ...context, manifest })), [], "Ordinary single-request permissions remain unchanged");
     const prompt = discoveryPrompt(f.project, context);
     assert.match(prompt, /goals, actors and assumptions MUST be \[\]/);
-    assert.doesNotMatch(prompt, /CONTINUOUS SPECIFICATION:/, "Do not mix the ordinary/global discovery contract into staged follow-up");
+    assert.match(prompt, /CONTINUOUS SPECIFICATION:/, "Staged authoring shares automatic recording, not ordinary/global discovery permissions");
+    assert.match(prompt, /They do NOT widen those inputs' target boundaries/);
     assert.equal(submissionDraftSchema.safeParse({ ...empty(), goals: ["Unauthorized global goal"] }).success, false);
     assert.equal(submissionDraftSchema.safeParse({ ...empty(), scopeAssessment: { confidence: "high", explanation: "Global assessment" } }).success, false);
     assert.deepEqual(eligible(prompt), [target.id]);

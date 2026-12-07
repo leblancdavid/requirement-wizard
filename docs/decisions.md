@@ -2,6 +2,34 @@
 
 ## Confirmed product direction
 
+**Faster target-based Design collection (2026-12-04).** After the updated explorer
+produced only one question, the user requested optimizing discovery first and
+then continuing until the desired question count is ready. Fresh renderer clicks
+now explicitly authorize a bounded target collection rather than a single review.
+Reuse current frozen preparation, bound concurrent IO/search caches and publish
+once; continue after successful partial/empty batches with different topics.
+Keep Stop, finite duration/round/no-progress limits and explicit shortfalls.
+Never invent questions, retry failed paid calls automatically, widen old grants,
+discard prior evidence or claim live performance/yield qualification from fixtures.
+
+**Opportunity-first Design (2026-12-03).** After further empty reviews, the user
+approved replacing normal Design's fixed scenario-category selection with
+product-experience/opportunity discovery followed by prior-decision validation.
+Prioritize consequential unfinished choices and thin/unvisited intended areas,
+not the most elaborate settled rules. Track concrete topics without claiming
+feature/category completeness; include source-grounded features lacking existing
+requirements. Keep separate repair findings, explicit per-click allowance, old
+paid progress/results, citation/ownership checks and normal human answer handling.
+No question quota, automatic retries or proof of live semantic yield is approved.
+
+**Plain-language workspace (2026-12-03).** The user rejected exposing the discovery
+engine's internal explanation, OpenCode/AI terminology, checkpoint controls and
+report/export/status buttons as normal Design UI. Show normal question cards,
+brief outcomes and simple progress/Stop instead. Keep account/provider information
+in Settings and diagnostic tooling under Logs' existing technical disclosure.
+This presentation change does not alter paid-call consent, publication validation,
+saved evidence or recovery semantics.
+
 **Agent-led specification exploration experiment (2026-12-03).** The user approved
 testing whether OpenCode can discover useful gaps/conflicts by navigating a
 readable whole-specification workspace instead of receiving app-selected evidence
@@ -16,6 +44,13 @@ reuses that engine and its original evidence/checkpoints, adds explicit allowanc
 consent and owned cancellation, and keeps exact human repair preview/approval
 separate from exploration. This does not approve replacing ordinary discovery or
 automatically publishing model findings.
+After the desktop capture still exercised the unchanged Design packet pipeline,
+the user explicitly approved connecting whole-specification OpenCode exploration
+to the normal Design question workflow. Fresh manual Discover/Find more actions
+may now create structurally validated pending question cards with options/evidence;
+the human's later answer uses existing processing. This does not authorize
+automatic requirement repairs, question quotas, repeated paid calls after an
+empty screen, old-job replay, or widening saved continuous grants.
 
 **Efficiency by design (2026-11-24).** The user requested a standing agent rule to
 consider processing and storage efficiency when adding features. New features and

@@ -6,6 +6,7 @@ import { planExactTaskContext, shareRepeatedText, shareRepeatedIdentifiers, shar
 import { refinementEvidenceRecords, assertRefinementEvidence } from "./refinement-context.js";
 import { pairQuestions, resolutionContextKey, validateResolutionEvidence } from "./resolution.js";
 import { validateRequirementSplit } from "./requirement-split.js";
+import { canonicalJSON } from "./assessment-identity.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const key = z.string().regex(/^[a-f0-9]{64}$/);
@@ -242,11 +243,18 @@ export function acceptRefinementStage(m: RefinementMaterials, w: RefinementWork,
 export function validateRefinementPublication(project: Project, job: Job, result: Analysis) {
   const w = job.refinementWork!, m = refinementMaterials(project, w.requirementID, undefined, w.pair, w.format === 3), verified = replayRefinementStages(m, w);
   const target = project.requirements.find((r) => r.id === w.requirementID)!;
-  if (verified.blocked || !(refinementNoChangeComplete(w) || refinementStep(w) === w.batches.length * 2) || JSON.stringify(result) !== JSON.stringify(verified.draft)
-    || job.context?.refinementStage?.planKey !== w.planKey || job.context.refinementStage.policy !== w.policy
-    || (w.pair ? JSON.stringify(job.context.refinementPair) !== JSON.stringify(refinementPairContext(project, w.pair)) || !!job.context.refinementTarget
-      : job.context.refinementTarget?.requirementID !== w.requirementID || job.context.refinementTarget.fingerprint !== reviewFingerprint(target) || !!job.context.refinementPair)
-    || JSON.stringify(job.context.includedIDs) !== JSON.stringify(m.evidenceIDs)) throw new Error("Incomplete or changed refinement work cannot publish.");
+  const mismatches = [
+    verified.blocked ? "blocked verdict" : undefined,
+    !(refinementNoChangeComplete(w) || refinementStep(w) === w.batches.length * 2) ? "incomplete steps" : undefined,
+    canonicalJSON(result) !== canonicalJSON(verified.draft) ? "verified result" : undefined,
+    job.context?.refinementStage?.planKey !== w.planKey ? "publication plan" : undefined,
+    job.context?.refinementStage?.policy !== w.policy ? "publication policy" : undefined,
+    (w.pair ? JSON.stringify(job.context?.refinementPair) !== JSON.stringify(refinementPairContext(project, w.pair)) || !!job.context?.refinementTarget
+      : job.context?.refinementTarget?.requirementID !== w.requirementID || job.context.refinementTarget.fingerprint !== reviewFingerprint(target) || !!job.context.refinementPair)
+      ? "target identity" : undefined,
+    JSON.stringify(job.context?.includedIDs) !== JSON.stringify(m.evidenceIDs) ? "evidence union" : undefined,
+  ].filter(Boolean);
+  if (mismatches.length) throw new Error(`Incomplete or changed refinement work cannot publish (${mismatches.join(", ")}). Completed receipts remain saved; this is a publication validation failure, not a new human decision.`);
 }
 export function refinementPairContext(project: Project, pair: ResolutionStageTask): NonNullable<Job["context"]>["refinementPair"] {
   return { requirementIDs: pair.requirementIDs, contextKey: resolutionContextKey(project, pair.requirementIDs, pair.triggerSourceIDs),

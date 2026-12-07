@@ -20,7 +20,7 @@ import { submissionWorkSchema } from "../core/submission-stages.js";
 import { savedResponseResolutionSchema } from "../core/submission-resolution.js";
 import { answerGroupWorkSchema, answerGroupStageSchema, answerGroupClarifications } from "../core/answer-group.js";
 import { refinementStageSchema, refinementWorkSchema } from "../core/refinement-stages.js";
-import { definitionInputKey, definitionAssessmentEvidenceIDs } from "../core/definition-identity.js";
+import { definitionInputKey, definitionInputKeyIndex, definitionAssessmentEvidenceIDs } from "../core/definition-identity.js";
 import { definitionBaselineKey } from "../core/definition-baseline.js";
 import { definitionInterruptionSchema } from "../core/definition-interruption.js";
 import { recoveryRevisionSchema, recoveryRevisionCurrent, definitionRevisionSchema, definitionRevisionCurrent } from "../core/implementation-revisions.js";
@@ -37,7 +37,8 @@ const portableProject = (project: Project) => ({ ...project, model: withoutAccou
 type Delta = Record<string, { value: string } | { prefix: number; suffix: number; items: string[] }>;
 export type Continuation = { formatVersion: 1; jobs: Job[]; submissions: Submission[]; snapshots: Record<string, Delta>; objects: Record<string, unknown> };
 export type ContinuationProfile = { selectionMs: number; snapshotReadMs: number; deltaMs: number;
-  serializedRecords: number; digestComputations: number; digestHits: number; snapshotCache?: SnapshotCacheProfile };
+  serializedRecords: number; digestComputations: number; digestHits: number; snapshotCache?: SnapshotCacheProfile;
+  selectionKeys?: { computations: number; hits: number; entries: number; keyCharacters: number } };
 function needsOriginalRevision(job: Job) {
   if (job.status !== "completed" || job.retrievalWork) return true;
   if (job.context?.refinementPair || job.context?.gapExploration?.check) return false;
@@ -92,16 +93,14 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
   const selected = new Map<string, Job>();
   const requirements = new Map(project.requirements.map((r) => [r.id, r]));
   const refinementCurrent = refinementCheckCurrentMatcher(project);
-  const definitionKeys = new Map<string, string>();
-  const currentDefinitionKey = (epicID: string) => {
-    if (!definitionKeys.has(epicID)) definitionKeys.set(epicID, definitionInputKey(project, epicID));
-    return definitionKeys.get(epicID)!;
-  };
+  const definitionKeys = definitionInputKeyIndex(project), currentDefinitionKey = definitionKeys.key;
+  if (profile) profile.selectionKeys = definitionKeys.profile;
+  const currentGuardKey = (areas: Parameters<typeof changeGuardKey>[1]) => changeGuardKey(project, areas, currentDefinitionKey);
   for (const job of jobs) {
     const work = job.definitionChangeWork, assessment = work && project.assessments.find(a => a.epicID === work.epicID);
     if (work?.groupOrigin && assessment && work.assessmentKey === definitionBaselineKey(assessment)
-      && (!work.guard || work.guard.key === changeGuardKey(project, work.guard.areas))
-      && job.context?.definitionChangeReview?.currentInputKey === definitionInputKey(project, assessment.epicID, definitionAssessmentEvidenceIDs(assessment))) linked.add(work.groupOrigin.jobID);
+      && (!work.guard || work.guard.key === currentGuardKey(work.guard.areas))
+      && job.context?.definitionChangeReview?.currentInputKey === currentDefinitionKey(assessment.epicID, definitionAssessmentEvidenceIDs(assessment))) linked.add(work.groupOrigin.jobID);
     const task = job.context?.readinessQuestions;
     if (task?.format === 2 && task.blockedJobID && task.inputKey === currentDefinitionKey(task.epicID)) linked.add(task.blockedJobID);
     if (task?.format === 3 && waitingIDs.has(task.submissionID)) { linked.add(task.blockedJobID); linked.add(job.id); }
@@ -168,19 +167,19 @@ export function continuationState(project: Project, jobs: Job[], submissions: Su
       const work = job.definitionChangeGroupWork;
       const compatible = (area: typeof work.areas[number]) => {
         const a = project.assessments.find(a => a.epicID === area.epicID);
-        return !!a && area.assessmentKey === definitionBaselineKey(a) && area.currentInputKey === definitionInputKey(project, area.epicID, definitionAssessmentEvidenceIDs(a));
+        return !!a && area.assessmentKey === definitionBaselineKey(a) && area.currentInputKey === currentDefinitionKey(area.epicID, definitionAssessmentEvidenceIDs(a));
       };
       // A sibling can finish a deeper assessment before the deferred area starts.
       // Its replaced assessment must not orphan the still-eligible handoff parent.
       const handoff = job.status === "completed" && work.areas.some(a => compatible(a)
         && work.response?.areas.some(r => r.epicID === a.epicID && "defer" in r.response));
-      if (work.guard.key !== changeGuardKey(project, work.guard.areas) || !handoff && !work.areas.every(compatible)) continue;
+      if (work.guard.key !== currentGuardKey(work.guard.areas) || !handoff && !work.areas.every(compatible)) continue;
     }
     if (job.definitionChangeWork) {
       const assessment = project.assessments.find((a) => a.epicID === job.definitionChangeWork!.epicID);
       if (!assessment || job.definitionChangeWork.assessmentKey !== definitionBaselineKey(assessment)
-        || context?.definitionChangeReview?.currentInputKey !== definitionInputKey(project, assessment.epicID, definitionAssessmentEvidenceIDs(assessment))
-        || job.definitionChangeWork.guard && job.definitionChangeWork.guard.key !== changeGuardKey(project, job.definitionChangeWork.guard.areas)) continue;
+        || context?.definitionChangeReview?.currentInputKey !== currentDefinitionKey(assessment.epicID, definitionAssessmentEvidenceIDs(assessment))
+        || job.definitionChangeWork.guard && job.definitionChangeWork.guard.key !== currentGuardKey(job.definitionChangeWork.guard.areas)) continue;
     }
     if (job.definitionWork && !linked.has(job.id)) {
       const work = job.definitionWork;
@@ -528,7 +527,16 @@ export function portableStateShape(project: Project, execution: ExecutionState, 
   const boundedRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairContexts);
   const responseCapacityState = !!continuation?.jobs.some(j => j.answerGroupWork?.responseCapacity || j.answerGroupWork?.responseRecovery || j.answerGroupWork?.receipts.some(r => r.recovery));
   const progressRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairPolicy);
-  const sharedFormat = continuation?.jobs.some(j => j.retrievalWork?.epicStages?.candidateAccess?.some(e => e.loadPolicy === "idempotent-scoped-v5")) ? 80
+  const sharedFormat = continuation?.jobs.some(j => j.submissionWork?.proposalRead?.seedPolicy) ? 86
+    : continuation?.jobs.some(j => j.submissionWork?.proposalRead?.decisionSupport === "decision-lineage-v1"
+      || j.submissionWork?.draftRepair?.policy === "saved-decision-correction-v1") ? 85
+    : continuation?.jobs.some(j => j.readinessWork?.lookupPolicy || j.submissionWork?.proposalRead?.decisionSupport) ? 84
+    : continuation?.jobs.some(j => j.submissionWork?.packetPolicy) ? 83
+    : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.candidateAccess?.some(e => e.loadPolicy === "unavailable-scoped-v6" || e.searchPolicy)) ? 82
+    : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.proposalWindowPolicy
+    || j.retrievalWork?.epicStages?.checkPolicy === "explained-epic-check-v2"
+    || j.retrievalWork?.epicStages?.receipts.some(r => "guardrailVerdict" in r.response && r.response.guardrailVerdict.rejections !== undefined)) ? 81
+    : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.candidateAccess?.some(e => e.loadPolicy === "idempotent-scoped-v5")) ? 80
     : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.candidateAccess?.some(e => e.loadPolicy === "scoped-admission-v4")) ? 79
     : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.linkedEvidence?.some(s => s.kind === "failed-load-priority-v6")) ? 78
     : continuation?.jobs.some(j => j.retrievalWork?.epicStages?.linkedEvidence?.some(s => s.kind === "failed-load-window-v5")) ? 77
@@ -711,8 +719,8 @@ export type PortableProject = { project: Project; execution: ExecutionState; con
 const portableRecordFields = ["epics", "sources", "questions", "requirements", "research", "scans"] as const;
 export function decodePortable(files: Record<string, string>, selection: ModelSelection): PortableProject {
   const read = (name: string) => { if (!files[name]) throw new Error(`Portable project is missing ${name}. Legacy exports must first be upgraded by the originating app.`); return JSON.parse(files[name]); };
-  const state = z.object({ formatVersion: z.number().int().min(1).max(80), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
-  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–80 require exact record ordering; older formats cannot carry that new metadata.");
+  const state = z.object({ formatVersion: z.number().int().min(1).max(86), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
+  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–86 require exact record ordering; older formats cannot carry that new metadata.");
   const projectIndex = z.object({ formatVersion: z.literal(2), projectID: z.string(), features: z.array(z.object({ id: z.string(), data: z.string() }).passthrough()) }).passthrough().parse(read("project.json"));
   if (state.project.id !== projectIndex.projectID) throw new Error("Portable project metadata identity mismatch.");
   for (const key of ["name", "summary", "goals", "actors", "assumptions", "origin"]) if (JSON.stringify(state.project[key]) !== JSON.stringify(projectIndex[key])) throw new Error(`Portable project metadata mismatch: ${key}. Resolve the shared checkpoint before opening.`);
@@ -756,6 +764,23 @@ export function decodePortable(files: Record<string, string>, selection: ModelSe
   }).strict().parse(decodeContinuationParts(files, rawContinuation)) as Continuation;
   if (state.formatVersion < 63 && requiresRequirementSplits(project, continuation))
     throw new Error("Requirement decomposition requires portable state format 63. Saved work was not overwritten.");
+  if (state.formatVersion < 86 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.seedPolicy))
+    throw new Error("Linked question originals require portable state format 86. Saved work was not overwritten.");
+  if (state.formatVersion < 85 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.decisionSupport === "decision-lineage-v1"
+    || j.submissionWork?.draftRepair?.policy === "saved-decision-correction-v1"))
+    throw new Error("Saved-decision lineage and correction require portable state format 85. Saved work was not overwritten.");
+  if (state.formatVersion < 84 && continuation.jobs.some(j => j.readinessWork?.lookupPolicy))
+    throw new Error("Schema-backed clarification inventories require portable state format 84. Saved work was not overwritten.");
+  if (state.formatVersion < 84 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.decisionSupport))
+    throw new Error("Named conflict-original proposal support requires portable state format 84. Saved work was not overwritten.");
+  if (state.formatVersion < 83 && continuation.jobs.some(j => j.submissionWork?.packetPolicy))
+    throw new Error("Schema-backed saved-response inventories require portable state format 83. Saved work was not overwritten.");
+  if (state.formatVersion < 82 && continuation.jobs.some(j => j.retrievalWork?.epicStages?.candidateAccess?.some(e => e.loadPolicy === "unavailable-scoped-v6" || e.searchPolicy)))
+    throw new Error("Ranked searches and explicit unavailable comparisons require portable state format 82. Saved work was not overwritten.");
+  if (state.formatVersion < 81 && continuation.jobs.some(j => j.retrievalWork?.epicStages?.proposalWindowPolicy
+    || j.retrievalWork?.epicStages?.checkPolicy === "explained-epic-check-v2"
+    || j.retrievalWork?.epicStages?.receipts.some(r => "guardrailVerdict" in r.response && r.response.guardrailVerdict.rejections !== undefined)))
+    throw new Error("Seeded discovery and explained verdicts require portable state format 81. Saved work was not overwritten.");
   if (state.formatVersion < 80 && continuation.jobs.some(j => j.retrievalWork?.epicStages?.candidateAccess?.some(e => e.loadPolicy === "idempotent-scoped-v5")))
     throw new Error("Idempotent candidate loads require portable state format 80. Saved work was not overwritten.");
   if (state.formatVersion < 79 && continuation.jobs.some(j => j.retrievalWork?.epicStages?.candidateAccess?.some(e => e.loadPolicy === "scoped-admission-v4")))

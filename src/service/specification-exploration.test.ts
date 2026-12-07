@@ -7,7 +7,7 @@ import { projectSchema, type Project } from "../core/model.js";
 import { explorationLimits, explorationPage, explorationPageCount, explorationWorkspace, validateExplorationResponse } from "../core/specification-exploration.js";
 import { ExplorationTools, explorationPermissions, explorationPermissionsCurrent, startExplorationTools } from "../runtime/exploration-tools.js";
 import { runSpecificationExploration } from "./specification-exploration.js";
-import { openExplorationSnapshot, writeExplorationWorkspace } from "../storage/specification-exploration.js";
+import { openExplorationSnapshot, writeExplorationWorkspace, verifyExplorationWorkspace, explorationFiles } from "../storage/specification-exploration.js";
 import { databaseSchemaVersion } from "../storage/schema-version.js";
 import { OpenCodeExploration, explorationPrompt, explorationTargetReadPlan, type ExplorationAdapter } from "../runtime/specification-exploration.js";
 import type { startRuntime } from "../runtime/server.js";
@@ -21,6 +21,9 @@ import { continuationFromReport, findingsFromReport, prepareExplorationReview, r
 import { repairScopeCandidates } from "../core/exploration-repair-scope.js";
 import { admitExplorationTarget, prepareExplorationTarget, validateTargetedExploration } from "../core/exploration-target.js";
 import { ProjectStore } from "../storage/store.js";
+import { importLegacyOpportunityTopics, opportunityMemorySchema, prepareOpportunityPass, planOpportunityFocus, validateOpportunityReviews } from "../core/design-opportunities.js";
+import { designQuestions, designQuestionIDs } from "../core/design-exploration.js";
+import { ExplorationCatalog } from "../runtime/exploration-catalog.js";
 
 function fixture(): Project {
   return projectSchema.parse({
@@ -43,6 +46,234 @@ function fixture(): Project {
       { id: "missions", title: "Missions", purpose: "Mission entry and results", dependencies: ["project"] }],
   });
 }
+test("frozen export IO is bounded to eight workers and failure awaits every outstanding operation", async () => {
+  let active = 0, peak = 0, completed = 0;
+  await explorationFiles(Array.from({ length: 128 }, (_, i) => i), async () => {
+    active++; peak = Math.max(peak, active);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    active--; completed++;
+  });
+  assert.equal(peak, 8); assert.equal(completed, 128); assert.equal(active, 0);
+  let started = 0;
+  await assert.rejects(explorationFiles(Array.from({ length: 128 }, (_, i) => i), async i => {
+    active++; started++;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    active--;
+    if (i === 0) throw new Error("Owned file failure");
+  }), /Owned file failure/);
+  assert.equal(active, 0); assert.ok(started <= 8, "Do not dispatch later writes after a known failure");
+});
+
+test("bounded concurrent export and verification preserve exact bytes/fingerprints on a repeated large inventory", async () => temp(async directory => {
+  const project = fixture();
+  project.sources.push(...Array.from({ length: 500 }, (_, i) => ({ id: `large-note-${i}`, kind: "note" as const, epicID: "project",
+    text: `Independent original ${i} ` + "exact 🐾 text ".repeat(100) })));
+  const workspace = explorationWorkspace(project, "feature-status-catalog-v3");
+  const first = await writeExplorationWorkspace(directory, workspace);
+  for (let run = 0; run < 2; run++)
+    assert.deepEqual(await verifyExplorationWorkspace(directory, workspace, new AbortController().signal), first);
+  for (const document of [workspace.documents[0]!, workspace.documents.at(-1)!])
+    assert.equal(await readFile(join(directory, document.path), "utf8"), document.text);
+  assert.equal(explorationWorkspace(project, "feature-status-catalog-v3").fingerprint, workspace.fingerprint);
+}));
+
+test("bounded search caches preserve ranked results and filtered pagination without repeatedly normalizing/scanning originals", () => {
+  const project = fixture(), workspace = explorationWorkspace(project, "feature-status-catalog-v3"), catalog = new ExplorationCatalog(workspace);
+  let scanned = 0;
+  const query = { terms: ["materials"], kind: "all", limit: 1 };
+  const first = catalog.search(query, n => { scanned += n; }), normalized = catalog.metrics.normalizedCharacters, scannedBefore = scanned;
+  assert.deepEqual(catalog.search(query, n => { scanned += n; }), first);
+  catalog.search({ ...query, offset: 1 }, n => { scanned += n; });
+  assert.equal(scanned, scannedBefore); assert.equal(catalog.metrics.queryHits, 2);
+  catalog.search({ terms: ["mission"], kind: "all" }, n => { scanned += n; });
+  assert.equal(catalog.metrics.normalizedCharacters, normalized); assert.ok(catalog.metrics.normalizationHits > 0);
+  const fresh = new ExplorationCatalog(workspace);
+  assert.deepEqual(catalog.search({ ...query, feature: "missions" }, () => {}), fresh.search({ ...query, feature: "missions" }, () => {}));
+  assert.deepEqual(catalog.search({ terms: ["absent-term"], mode: "all" }, () => {}),
+    fresh.search({ terms: ["absent-term"], mode: "all" }, () => {}));
+});
+
+test("normalization caches stay bounded across large repeated queries without caching evidence authority", () => {
+  const project = fixture();
+  project.sources.push(...Array.from({ length: 500 }, (_, i) => ({ id: `cache-note-${i}`, kind: "note" as const, epicID: "project", text: "cacheable-original ".repeat(600) })));
+  const workspace = explorationWorkspace(project, "feature-status-catalog-v3"), tools = new ExplorationTools(workspace, new AbortController().signal);
+  for (let i = 0; i < 12; i++) tools.call("search", { terms: ["cacheable-original", `distinct-${i}`], kind: "sources" });
+  assert.ok(tools.audit.searchCache!.cacheCharacters <= 4_000_000);
+  assert.equal(tools.readIDs.size, 0);
+  assert.equal(tools.audit.originalCharacters, 0);
+});
+
+test("optimized Design reserves final-response room without cancellation, budget inflation or unread-original credit", () => {
+  const workspace = explorationWorkspace(fixture(), "feature-status-catalog-v3");
+  let stops = 0;
+  const controller = new AbortController(), tools = new ExplorationTools(workspace, controller.signal, () => {}, () => { stops++; }, true);
+  for (let i = 0; i < 56; i++) tools.call("list", { kind: "features" });
+  const before = tools.audit.outputCharacters;
+  const finish = JSON.parse(tools.call("read", { recordID: "requirement" }));
+  assert.equal(finish.status, "finish-required"); assert.equal(stops, 0); assert.equal(controller.signal.aborted, false);
+  assert.equal(tools.readIDs.size, 0); assert.equal(tools.audit.calls, 57);
+  assert.ok(tools.audit.outputCharacters > before);
+  for (let i = 0; i < 3; i++) tools.call("read", { recordID: "requirement" });
+  assert.equal(tools.audit.calls, 60); assert.equal(tools.audit.events.length, 60);
+  assert.throws(() => tools.call("read", { recordID: "requirement" }), /final reply required/);
+  assert.equal(stops, 0); assert.equal(tools.readIDs.size, 0);
+  const legacy = new ExplorationTools(workspace, controller.signal, () => {}, () => { stops++; });
+  for (let i = 0; i < 60; i++) legacy.call("list", { kind: "features" });
+  assert.throws(() => legacy.call("list", { kind: "features" }), /budget exhausted/);
+  assert.equal(stops, 1, "Legacy paid contracts keep their original exhaustion behavior");
+});
+
+function opportunityFixture() {
+  const project = fixture(), workspace = explorationWorkspace(project, "feature-status-catalog-v3");
+  const pass = { ...planExplorationPass(project, workspace), assigned: [] };
+  const focus = planOpportunityFocus(project, pass, "missions");
+  const response = {
+    summary: "A concrete mission-design opportunity.", questions: [{
+      text: "What should players choose before entering a shared mission?", whyItMatters: "Changes preparation and teamwork.",
+      priorDecisionCheck: "Retained-material decisions govern results, not pre-mission preparation.",
+      options: [{ label: "Prepare together", consequence: "Both players agree on a loadout." },
+        { label: "Prepare independently", consequence: "Each player chooses without waiting." }], evidenceIDs: ["idea"],
+    }], conflicts: [], limitations: ["Synthetic structural fixture, not semantic proof."],
+    opportunityReviews: [{
+      featureID: "missions", topic: "Player preparation before mission entry", outcome: "finding" as const,
+      intendedExperience: "Two players share a mission.", decisionGap: "How preparation affects entry.",
+      whyItMatters: "Changes player coordination.", priorDecisionCheck: "Results rules do not select preparation behavior.",
+      evidenceIDs: ["missions", "idea"], questionIndexes: [0], conflictIndexes: [] as number[], knownFindingKeys: [] as string[],
+    }],
+  };
+  return { project, workspace, pass, focus, response, readIDs: new Set(["missions", "idea"]) };
+}
+
+test("opportunity-first Design grounds a thin feature in human intent without requiring a pre-existing rule", () => {
+  const f = opportunityFixture();
+  f.project.requirements = [];
+  const before = structuredClone(f.pass);
+  const next = validateOpportunityReviews(f.project, f.pass, f.focus, f.readIDs, f.response, "spec-exploration-design");
+  assert.equal(next.opportunities!.reviews.length, 1);
+  assert.equal(next.findings.length, 1); assert.equal(next.reviewed.length, 0); assert.deepEqual(f.pass, before);
+  const workspace = explorationWorkspace(f.project, "feature-status-catalog-v3");
+  const report = { format: 3, kind: "reqwizit-specification-exploration", status: "completed", projectID: f.project.id,
+    revision: f.project.revision, fingerprint: workspace.fingerprint, design: { format: 2, maxQuestions: 5 },
+    opportunityFocus: f.focus, opportunityReviews: f.response.opportunityReviews,
+    proposals: { summary: f.response.summary, questions: f.response.questions, conflicts: [], limitations: [] },
+    pass: { ...next, fingerprint: workspace.fingerprint }, tools: { readIDs: [...f.readIDs] } };
+  assert.equal(designQuestions(f.project, "spec-exploration-design", report, workspace)[0]!.epicID, "missions");
+  assert.deepEqual(designQuestionIDs("spec-exploration-design", report), designQuestionIDs("spec-exploration-design", structuredClone(report)));
+});
+
+for (const failure of ["unread", "missing-feature", "observation", "superseded", "answer-without-question", "outside",
+  "orphan", "duplicate-link", "wrong-outcome", "unknown-finding"] as const)
+  test(`opportunity-first Design rejects ${failure} without changing paid memory`, () => {
+    const f = opportunityFixture(), review = f.response.opportunityReviews[0]!;
+    if (failure === "unread") f.readIDs.delete("idea");
+    if (failure === "missing-feature") review.evidenceIDs = ["idea"];
+    if (failure === "observation" || failure === "superseded" || failure === "answer-without-question") {
+      const source = failure === "observation" ? "observation" : failure === "superseded" ? "answer-old" : "answer";
+      f.readIDs.add(source); review.evidenceIDs = ["missions", source]; f.response.questions[0]!.evidenceIDs = [source];
+    }
+    if (failure === "outside") review.featureID = "project";
+    if (failure === "orphan") review.questionIndexes = [];
+    if (failure === "duplicate-link") review.questionIndexes = [0, 0];
+    if (failure === "wrong-outcome") Object.assign(review, { outcome: "no-finding" });
+    if (failure === "unknown-finding") review.knownFindingKeys = ["a".repeat(64)];
+    const before = structuredClone(f.pass);
+    assert.throws(() => validateOpportunityReviews(f.project, f.pass, f.focus, f.readIDs, f.response, "spec-exploration-design"));
+    assert.deepEqual(f.pass, before);
+  });
+
+test("concrete topic memory rejects exact normalized repeats but does not complete a broad category", () => {
+  const f = opportunityFixture();
+  const next = validateOpportunityReviews(f.project, f.pass, f.focus, f.readIDs, f.response, "spec-exploration-first");
+  f.response.opportunityReviews[0]!.topic = "PLAYER preparation before mission entry";
+  assert.throws(() => validateOpportunityReviews(f.project, next, f.focus, f.readIDs, f.response, "spec-exploration-repeat"), /already reviewed/);
+  f.response.opportunityReviews[0]!.topic = "Player choices when selecting a mission objective";
+  const second = validateOpportunityReviews(f.project, next, f.focus, f.readIDs, f.response, "spec-exploration-second");
+  assert.equal(second.opportunities!.reviews.length, 2); assert.equal(second.reviewed.length, 0);
+});
+
+test("missing opportunity originals remain blocked evidence, not an invalid citation or completed topic", () => {
+  const f = opportunityFixture();
+  const blocked = { ...f.response, questions: [], opportunityReviews: [{
+    ...f.response.opportunityReviews[0]!, outcome: "blocked", evidenceIDs: [], questionIndexes: [],
+    decisionGap: "The feature original could not be completely read within the allowance.",
+  }] };
+  const next = validateOpportunityReviews(f.project, f.pass, f.focus, new Set(), blocked, "spec-exploration-blocked");
+  assert.equal(next.opportunities!.reviews[0]!.outcome, "blocked"); assert.equal(next.findings.length, 0);
+  const retry = validateOpportunityReviews(f.project, next, f.focus, f.readIDs, f.response, "spec-exploration-explicit");
+  assert.equal(retry.opportunities!.reviews.length, 2, "Retain the earlier blocked attempt instead of replacing it");
+  assert.equal(retry.reviewed.length, 0);
+});
+
+test("full opportunity memory stops before export or adapter dispatch, preserving the exact checkpoint", async () => temp(async directory => {
+  const f = opportunityFixture();
+  const previousPass = { ...f.pass, opportunities: opportunityMemorySchema.parse({ format: 1, policy: "opportunity-first-v1",
+    reviews: Array.from({ length: 198 }, (_, i) => ({ featureID: "missions", topic: `Concrete topic ${i}`,
+      outcome: "no-finding", report: "spec-exploration-original" })) }) };
+  const before = structuredClone(previousPass);
+  await assert.rejects(runSpecificationExploration({ project: f.project, currentRevision: () => f.project.revision,
+    outputRoot: directory, allowInference: true, signal: new AbortController().signal, scenarioPass: true,
+    previousPass, design: { format: 2, maxQuestions: 5 }, onProgress() {} },
+  { async explore() { assert.fail("Saturation must stop before spending allowance"); } }), /memory is full/);
+  assert.deepEqual(previousPass, before); assert.deepEqual(await readdir(directory), []);
+}));
+
+test("opportunity priorities rotate away from visited features, include empty features and cap navigation on large projects", () => {
+  const f = opportunityFixture();
+  f.project.epics.push(...Array.from({ length: 1000 }, (_, i) => ({
+    id: `thin-${i}`, title: `Thin feature ${i}`, purpose: "An intended product activity", dependencies: [], archived: false,
+  })));
+  f.pass.reviewed = [{ featureID: "project", scenario: "normal" }];
+  const first = planOpportunityFocus(f.project, f.pass);
+  assert.equal(first.featureIDs.length, 8); assert.equal(first.featureIDs[0], "thin-0");
+  const next = { ...f.pass, opportunities: opportunityMemorySchema.parse({
+    format: 1, policy: "opportunity-first-v1", reviews: first.featureIDs.map(featureID =>
+      ({ featureID, topic: "Concrete activity reviewed once", outcome: "no-finding", report: "spec-exploration-first" })),
+  }) };
+  assert.equal(planOpportunityFocus(f.project, next).featureIDs[0], "thin-8");
+  assert.deepEqual(planOpportunityFocus(f.project, next, "missions").featureIDs, ["missions"]);
+  assert.ok(JSON.stringify(first).length < 200);
+  const prepared = prepareOpportunityPass(f.project, f.workspace);
+  assert.deepEqual(prepared.assigned, []); assert.deepEqual(prepared.reviewed, []);
+  const hugeHistory = new Proxy([] as Project["sources"], { get() { throw new Error("Planner must not scan evidence bodies"); } });
+  assert.deepEqual(planOpportunityFocus({ ...f.project, sources: hugeHistory }, next), planOpportunityFocus(f.project, next));
+});
+
+test("old paid checkpoints upgrade in memory only, retain exact explanations, and survive repeated continuation", () => {
+  const f = opportunityFixture();
+  f.pass.reviewed = [{ featureID: "missions", scenario: "recovery" }];
+  const old = { scenarioReviews: [{ featureID: "missions", outcome: "no-finding",
+    explanation: "A dead player reconnects before the partner leaves; exact original bounded explanation." }] };
+  const before = structuredClone(f.pass), original = JSON.stringify(old);
+  const upgraded = importLegacyOpportunityTopics(f.pass, old, "spec-exploration-old");
+  assert.deepEqual(upgraded.reviewed, before.reviewed);
+  assert.equal(upgraded.opportunities!.reviews[0]!.topic, old.scenarioReviews[0]!.explanation);
+  assert.deepEqual(importLegacyOpportunityTopics(upgraded, old, "spec-exploration-old"), upgraded);
+  const replanned = planExplorationPass(f.project, f.workspace, upgraded);
+  assert.deepEqual(replanned.opportunities, upgraded.opportunities);
+  assert.equal(JSON.stringify(old), original); assert.deepEqual(f.pass, before);
+  assert.throws(() => planExplorationPass(f.project, { ...f.workspace, fingerprint: "f".repeat(64) }, upgraded), /different specification/);
+  assert.throws(() => opportunityMemorySchema.parse({ ...upgraded.opportunities, format: 2 }));
+  assert.throws(() => continuationFromReport({ format: 3, kind: "reqwizit-specification-exploration", status: "completed",
+    projectID: f.project.id, revision: f.project.revision, fingerprint: f.workspace.fingerprint,
+    pass: upgraded, design: { format: 4, maxQuestions: 5 } }));
+});
+
+test("opportunity prompt separates product opportunity selection from settled-rule audit and preserves bounded memory explicitly", () => {
+  const f = opportunityFixture();
+  const prompt = explorationPrompt(f.workspace, f.pass, undefined, { format: 2, maxQuestions: 3 }, f.focus);
+  assert.ok(prompt.includes("PRODUCT DESIGN")); assert.ok(prompt.includes("BEFORE publishing"));
+  assert.ok(prompt.includes("at most 3 independent")); assert.ok(prompt.includes("no requirements"));
+  assert.ok(!prompt.includes("Focus on exactly these assigned feature/scenario pairs"));
+  assert.ok(prompt.includes("retired, deferred, delegated"));
+  const full = { ...f.pass, opportunities: opportunityMemorySchema.parse({ format: 1, policy: "opportunity-first-v1",
+    reviews: Array.from({ length: 198 }, (_, i) => ({ featureID: "missions", topic: `Retained topic ${i} ${"x".repeat(1400)}`,
+      outcome: "no-finding", report: "spec-exploration-original" })) }) };
+  assert.throws(() => planOpportunityFocus(f.project, full), /memory is full/);
+  const boundedPrompt = explorationPrompt(f.workspace, full, undefined, { format: 2, maxQuestions: 3 }, f.focus);
+  assert.ok(boundedPrompt.length < 80000); assert.match(boundedPrompt, /[1-9]\d* older references omitted/);
+  assert.equal(full.opportunities.reviews.length, 198, "Prompt bounding never discards saved work");
+});
+
 function largeRefinementFixture() {
   const project = fixture(), long = "x".repeat(12000);
   project.refinements.push({

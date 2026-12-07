@@ -13,7 +13,8 @@ const { chromium, expect } = await import("@playwright/test");
 await mkdir(resolve(".reqwizit-state"), { recursive: true });
 const compactHistory = process.argv.includes("--compact-history");
 const guided = process.argv.includes("--guided");
-const narrow = process.argv.includes("--narrow-decision") || guided;
+const correctDraft = process.argv.includes("--correct-draft");
+const narrow = process.argv.includes("--narrow-decision") || guided || correctDraft;
 const legacy = process.argv.includes("--legacy") || narrow;
 const uncited = process.argv.includes("--uncited") || legacy;
 const directory = compactHistory ? await mkdtemp(resolve(".reqwizit-state/compact-browser-")) : undefined;
@@ -55,7 +56,8 @@ if (narrow) {
   try {
     await runSubmissionStages(store, { async analyze(_p, { context }) {
       return context.manifest.submissionStage!.phase === "read" ? empty() : { submissionCheck: { valid: false,
-        reason: `The retained offline acceptance scenario conflicts with the earlier return requirement ${p.requirements[1]!.id}. Both govern this return.` } };
+        reason: correctDraft ? "The AI draft omitted the already-saved offline condition while adding a new storage behavior."
+          : `The retained offline acceptance scenario conflicts with the earlier return requirement ${p.requirements[1]!.id}. Both govern this return.` } };
     } }, p, failed, item, task, { signal: new AbortController().signal, research: false });
   } catch { store.failJob(failed.id, "failed", "Fixture additional requirement needs an explicit decision"); }
   item.status = "needs-attention"; item.jobID = failed.id; store.saveSubmission(item);
@@ -87,11 +89,11 @@ async analyze(project, { context }) {
   calls++;
   if (!legacy) throw new Error(questionUpdateTargetsErrorMessage);
   const decision = [...project.sources].reverse().find(s => s.savedResponseResolution?.submissionID === item.id)!;
-  assert.ok(decision); assert.equal(decision.savedResponseResolution!.requirementIDs.length, 2);
+   assert.ok(decision); assert.equal(decision.savedResponseResolution!.requirementIDs.length, correctDraft ? 1 : 2);
   if (context.manifest.submissionStage!.phase === "check") return { submissionCheck: { valid: true, reason: "Both rules checked against the explicit decision" } };
   const missing = p.requirements.flatMap(r => [r.id, ...r.sourceIDs]).filter(id => !context.manifest.includedIDs.includes(id));
   if (missing.length) return { submissionEvidence: { recordIDs: [...new Set(missing)] } };
-  return { ...empty(), specificationUpdates: { format: 1, changes: p.requirements.map(r => ({
+   return { ...empty(), specificationUpdates: { format: 1, changes: p.requirements.filter(r => !correctDraft || decision.savedResponseResolution!.requirementIDs.includes(r.id)).map(r => ({
     type: "revise", requirementID: r.id, statement: r.id === p.requirements[0]!.id ? "Reports save offline without a network." : "Report return works offline without a network.",
     rationale: "Explicit decision reconciles offline saving and returning", acceptance: ["No network is required"],
     sourceIDs: [decision.id], reason: "Apply the user's explicit two-rule decision",
@@ -106,7 +108,40 @@ try {
   await expect(page.getByRole("region", { name: "Decisions to resolve", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: /^Specification/ }).click(); await expect(card).toBeVisible();
   await page.getByRole("tab", { name: /^Design/ }).click(); await expect(card).toBeVisible();
-  if (guided) {
+   if (correctDraft) {
+     const correction = page.getByRole("button", { name: "Correct draft using saved decisions · uses AI", exact: true });
+     await expect(correction).toBeVisible();
+     await expect(page.getByRole("region", { name: "Additional review permission", exact: true })).toContainText("checking the new draft against every original evidence batch");
+     assert.equal(calls, 0); assert.equal(helpCalls, 0);
+     await page.reload(); await expect(correction).toBeVisible(); assert.equal(calls, 0);
+     const legacyConsent = await page.evaluate(async ({ id, revision, submissionID, jobID }) => {
+       const response = await fetch(`/api/projects/${id}/process-responses`, { method: "POST", headers: {
+         "Content-Type": "application/json", "X-Reqwizit-Token": document.querySelector<HTMLMetaElement>('meta[name="reqwizit-token"]')!.content,
+       }, body: JSON.stringify({ revision, submissionIDs: [submissionID], research: false, resumeJobID: jobID,
+         additionalRequests: 4, confirmAdditionalRequests: true }) });
+       return response.status;
+     }, { id: p.id, revision: p.revision, submissionID: item.id, jobID: failed.id });
+     assert.equal(legacyConsent, 409); assert.equal(calls, 0);
+     assert.equal(store.getJob(failed.id).submissionWork!.draftRepair, undefined);
+     await page.setViewportSize({ width: 390, height: 844 });
+     await expect(correction).toBeVisible();
+     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+     const request = page.waitForRequest(r => r.url().endsWith("/process-responses"));
+     await correction.click();
+     const body = (await request).postDataJSON();
+     assert.equal(body.correctionPolicy, "saved-decision-correction-v1");
+     assert.equal(body.resumeJobID, failed.id);
+     await expect.poll(() => store.submissions(p.id).find(s => s.id === item.id)!.status).toBe("completed");
+     const completed = store.jobs(p.id).at(-1)!;
+     assert.equal(completed.submissionWork!.draftRepair!.policy, "saved-decision-correction-v1");
+     assert.deepEqual(completed.submissionWork!.receipts.slice(0, original.submissionWork!.receipts.length), original.submissionWork!.receipts);
+     assert.deepEqual(store.getJob(failed.id).submissionWork!.receipts, original.submissionWork!.receipts);
+     assert.equal(store.submissions(p.id).find(s => s.id === item.id)!.resolutions!.length, 1, "Correction cannot manufacture another human decision");
+     const used = calls; await page.reload(); assert.equal(calls, used); assert.equal(helpCalls, 0);
+     await page.setViewportSize({ width: 390, height: 844 });
+     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+     console.log("Explicit saved-decision correction browser passed: no-call reload, separate correction consent, existing decision reused without restating it, original paid replies preserved and full verification before publication. Fixture only.");
+   } else if (guided) {
     const guidance = card.getByRole("region", { name: "Guided decision", exact: true });
     await expect(guidance).toContainText("Offline saving and return do not require a network.");
     await expect(card.getByRole("textbox")).toHaveCount(0);

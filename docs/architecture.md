@@ -2,6 +2,111 @@
 
 ## Efficiency design checklist
 
+Publication identity reuse (2026-12-07) shares exact `definition-inputs-v1` keys
+between ordinary, assessment-expanded and shared-guard selection paths in one
+immutable invocation. At most 256 scopes/131,072 UTF-16 scope-key characters are
+retained; no evidence bodies or global/startup cache are added. Guard area order
+and original digest bytes stay exact. This reduces repeated hashing, not the
+existing full history replay/delta/file-publication costs.
+
+Fresh saved-answer plans can seed the question's exact linked originals before
+authoring. The complete closure must already belong to mandatory evidence and
+add at most 64 records/12,000 encoded characters within the original reserve.
+Unfitting seeds fall back without partial credit. Saved seeded/unseeded plans
+remain distinct; all mandatory frozen-draft checks and scoped write boundaries
+are unchanged. One fixture removes one lookup (five requests to four), not a
+live latency guarantee.
+
+New Design collection grants (2026-12-07) continue past empty reviews toward the
+selected target. Existing v1 grants retain their three-empty stop; the v2 UI grant
+keeps the same 50-review/15-minute ceiling and single frozen preparation/publication.
+This may spend more inference allowance on sparse projects; it is not a per-review
+speed improvement. No retry, archive scan or persistent cache is added.
+
+Execution freshness indexes (2026-12-05) cache exact-match booleans against at
+most four existing saved fingerprints per eligible requirement, not copies of
+expanded current decision contexts. One full current context is compared with
+all known aggregate/workspace/main/delivery inputs and released; unknown caller
+strings do not enter the cache. This bounds retained cache metadata by current
+scope while preserving exact provenance/freshness and failure behavior. CPU
+still scales with the complete evidence closure per target. A 128-MiB child
+process retains three 96-target indexes across publication; browser checks now
+include nonempty saved code assessments, not only project/submission history.
+See [production evidence and measurement limits](desktop.md#answer-publication-execution-cache-retention-2026-12-05).
+
+Renderer snapshot equality (2026-12-04) compares immutable JSON values directly
+rather than retaining full serialized comparison copies in a WeakMap. Identical
+references and changed scalar fields/array lengths short-circuit; otherwise work
+is bounded by the compared current sections, not revision count. No snapshot body
+or original evidence is truncated. Content tokens still avoid unchanged section
+transport, and exact-request baselines/stale checks remain unchanged. Synthetic
+60-update renderer checks measure retained heap and stable DOM counts; see
+[measurements and limits](desktop.md#renderer-out-of-memory-investigation-2026-12-04).
+Desktop native memory sampling runs once per minute, reads only owned process
+counters, and shares the existing two 32-KiB logs; no historical scan or model
+call is introduced.
+
+Fresh target collection (2026-12-04) shares one frozen workspace/catalog and
+written/verified export per owned run, under an explicit versioned grant. Up to
+50 small report references are saved before their batches dispatch. No archive
+scan or global startup cache is added; status polls still use owner memory.
+At the end, completed cards publish in one revision rather than repeating large
+workspace/history publication after every small yield. A four-review/three-card
+fixture asserts one workspace identity and one revision, not a wall-clock gain.
+Each original export directory is created once and at most eight file operations
+run concurrently; failure/cancellation awaits all workers. Search caches cap
+normalization at 4,000,000 UTF-16 characters and ranked query reuse at eight
+queries/20,000 record references. Evicting these rebuildable caches never drops
+originals or paid work. Tools retain per-batch complete-read authority.
+Runtime/session startup and needed model reads still occur per batch; live
+speed/token improvements remain unmeasured. Safety stops bound empty-result
+spending and an explicit Stop retains earlier compatible results.
+
+Opportunity-first normal Design replaces category enumeration with one current
+metadata pass over features/requirements plus bounded saved topic references.
+Feature priorities use visit counts and active-requirement counts, returning at
+most eight IDs; evidence bodies/history are not scanned for priority selection.
+Each review prompt evaluates at most three opportunities under unchanged
+tool/time/output limits. Product mapping and prior-decision checks happen within
+that request, not an automatic second planning/model pass.
+Checkpoints add at most 200 topic/outcome/report references, not copied originals.
+Prompt memory uses at most 48,000 characters of whole references and explicitly
+reports omissions; saturation stops dispatch without eviction. Tests exercise
+1,000 thin features, rotation and body-independent selection. Export construction,
+verification and publication retain their existing current-snapshot costs; no
+live CPU/token/latency or useful-question improvement has been measured.
+
+Plain-language Design rendering removes the persistent debug panel without
+changing its backend work. Technical controls mount only when their Logs
+disclosure is explicitly opened, avoiding duplicate hidden polling. A completed
+result creates/updates one existing bounded redacted log row per original request;
+unchanged status refreshes skip repeat log serialization within the mounted
+reader. Original reports remain authoritative; no new database/history cache,
+archive scan, provider probe or model call is added by showing/hiding controls.
+The normal empty-state message is a transient UI projection, not persisted
+readiness/coverage or a new migration/freshness policy.
+
+Manual Design discovery now shares the bounded whole-specification exploration
+owner instead of invoking the legacy package planner. Each explicit click runs
+bounded target collection when the new versioned policy is explicit; legacy grants
+still authorize one review. Each batch derives at most five standard questions from fully read
+evidence and unambiguous scenario ownership, reusing existing answer processing.
+The engine reuses its already-built frozen workspace for Design validation; the
+store independently validates the current identity before one atomic revision.
+This adds bounded current-project projection/validation work, not an archive scan.
+Full project serialization remains the existing cost of a nonempty publication.
+
+One small per-project Design head references the latest request and last completed
+compatible checkpoint; full paid reports are neither copied nor scanned. Failed
+or exhausted work cannot replace that checkpoint with a reset. Active status
+polls use owner memory (twenty-refresh tests assert zero receipt/report/project
+reads), avoiding Windows rename contention. A finished status read uses indexed
+revision metadata and exact bounded artifacts; one local reread resolves a final
+receipt replacement race, never retries model inference. Explicit old-checkpoint
+adoption and stable publication IDs retain paid/human work across this workflow
+change. Cross-revision semantic reuse and large-history workspace publication
+costs remain unresolved.
+
 Browser specification exploration is a separate opt-in service/owner, not a
 change to ordinary discovery queue semantics. It retains at most two active runs
 per backend (one per project), small per-request receipts and existing bounded
@@ -99,6 +204,24 @@ are capped; navigation/reverse links are paginated. Searches can rescan the boun
 export and snapshot/export strings coexist in memory. Independent runs retain a
 new export; explicit same-root continuations can share the verified original.
 These are documented costs, not verified speed/yield gains.
+
+Ranked candidate search scans at most 5,000 omitted current records/1,000,000
+prefix characters once, scoring at most twelve distinct literal terms and
+retaining at most eight labels. It never scans history or repeats the scan per
+term. Explicit unavailable-load metadata stays within eight requested units;
+outside bodies are not loaded or used to rank optional comparisons. ID enums
+are omitted above 256 entries per field rather than adding an unbounded prompt
+inventory. These changes add no model allowance or startup work. See
+[actual retrieval check and limits](discovery-performance.md#updated-build-scope-and-citation-failures-2026-12-02).
+
+Fresh proposal seeds use the existing 16-probe/64-candidate/5,000-record/
+1,000,000-label-character limits and keep two fitting frontier anchors before
+related comparisons. Exact support/mandatory verification are not dropped.
+Dispatch retains one active packet and directly carries validated navigation to
+the next turn; final/reopen replay still authenticates the ledger independently.
+Explained removals add at most 15 bounded 400-character reasons per verdict,
+without another model request. No growing cache or startup inference is added.
+See [measured bounds and remaining costs](discovery-performance.md#seeded-comparisons-and-explained-removals-2026-12-02).
 
 Idempotent comparison loads retain at most eight raw requested IDs, deduplicate
 only local unit work, and derive bounded duplicate/already-detailed metadata from
@@ -699,6 +822,42 @@ uses ordered JSON signatures, a bounded cache and copy-on-write sanitization; it
 does not change artifact bytes or delete history. Child phase IPC improves abnormal
 exit diagnostics without claiming the reported real-project abort is fixed. See
 [preservation and qualification](migrations.md#frozen-draft-verification-and-publication-sharing-2026-11-12).
+
+Supplemental saved-response overflow has a separate boundary-versioned local
+representation fallback (SQLite 117 / conditional portable 83). Only the generated
+task-ID navigation list duplicated by the response schema can be removed; exact
+original bodies, supplemental joint comparisons and the full draft remain
+together under 96,000 characters. The marker authenticates the original oversized
+packet and paid prefix, so historical contexts replay unchanged and spent attempts
+remain charged. A partial startup index bounds validation to marked jobs; activation
+replays only this submission's retained ledger, with no model call or history scan.
+If compaction cannot fit, it does not persist a marker or dispatch. See
+[compatibility and qualification](migrations.md#supplemental-saved-response-packet-recovery-2026-12-04).
+
+Fresh clarification raw-layout overflow uses measured lossless packing with the
+complete draft reserve, schema-backed lookup inventory and the existing 32-batch
+ceiling. Binary-search probes bound local packing work per batch; this happens
+only when creating unstarted work, never on routine refresh or replay. New decision
+proposals front-load exact human-named conflicting originals without widening write
+scope. SQLite 118 indexes the two optional policies; conditional portable 84 fences
+older readers. All historical unmarked layouts and hashes retain their rendering.
+Refinement publication compares canonical validated values, not incidental object
+key order; original packet hashes remain byte-sensitive and unchanged. See
+[compatibility and exact read-only checks](migrations.md#clarification-packing-named-decision-evidence-and-refinement-publication-2026-12-04).
+
+Decision proposals now have a forward-only `decision-lineage-v1` option: exact
+source bodies plus authenticated chronological scope metadata, not a flattened
+rule or inferred precedence. An at-most-64-entry ancestry walk uses two source
+passes and never scans the job archive. Older named-original packets replay
+unchanged. The bounded reference-only ancestry is memoized per immutable materials
+snapshot, not recomputed for every packing probe or check. A same-scope rejected draft can receive one separately consented
+`saved-decision-correction-v1` boundary, with up to four corrective requests and
+every original batch verifying the changed draft. Availability rendering uses
+structural current-job/decision metadata; full paid replay and packet preparation
+run only at explicit grant, continuation and publication, not routine refresh.
+No model call or grant occurs on startup. SQLite 119 / conditional portable 85
+preserve the original rejected parent, charged attempts and exact receipt prefix.
+See [consent, compatibility and qualification](migrations.md#scoped-decision-ancestry-and-explicit-draft-correction-2026-12-04).
 
 `src/core/epic-continuation.ts` prepares a single exact, coordinator-owned
 scheduler-paused package through the existing planning worker. It bypasses catalog

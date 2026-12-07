@@ -13,7 +13,7 @@ export const epicDecisionEventSchema = z.object({
   requirementsBefore: count, requirementsAfter: count,
   removedQuestionIndexes: z.array(count).max(1000),
   removedRequirementIndexes: z.array(count).max(1000),
-  rejectionReason: z.literal("not-reported-by-verifier").nullable(),
+  rejectionReason: z.enum(["not-reported-by-verifier", "reported-by-verifier"]).nullable(),
   evidence: z.object({
     scope: z.literal("direct-requirement-and-question-answer-links"),
     status: z.enum(["measured", "unavailable"]),
@@ -59,5 +59,6 @@ export function epicVerdictRemovals(before: Analysis, raw: unknown) {
   const removedQuestionIndexes = before.questions.flatMap((_q, i) => verdict.keepQuestions.includes(i) ? [] : [i]);
   const removedRequirementIndexes = before.requirements.flatMap((_r, i) => verdict.keepRequirements.includes(i) ? [] : [i]);
   return { removedQuestionIndexes, removedRequirementIndexes,
-    rejectionReason: removedQuestionIndexes.length || removedRequirementIndexes.length ? "not-reported-by-verifier" as const : null };
+    rejectionReason: removedQuestionIndexes.length || removedRequirementIndexes.length
+      ? verdict.rejections?.length ? "reported-by-verifier" as const : "not-reported-by-verifier" as const : null };
 }

@@ -4,7 +4,7 @@ import type { ContextPack } from "./context.js";
 import type { EpicStages } from "./gap-retrieval.js";
 import { expandedEvidence } from "./gap-retrieval.js";
 import { canonicalJSON } from "./assessment-identity.js";
-import { searchSavedEvidence, searchEvidenceSchema } from "./gap-navigation.js";
+import { searchSavedEvidence, searchCandidateEvidence, searchEvidenceSchema } from "./gap-navigation.js";
 import { candidateAccessSchema, candidateLoadSchema } from "./epic-candidate-access-types.js";
 import { requirementDecisionUnitIndex, pendingQuestionIDs } from "./epic-linked-evidence.js";
 import { shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure } from "./working-set.js";
@@ -17,17 +17,31 @@ const fields = ["sources", "questions", "requirements", "research"] as const;
 type Access = NonNullable<EpicStages["candidateAccess"]>[number];
 const contextKey = (context: ContextPack) => digest([context.data, context.manifest.includedIDs, context.manifest.omittedIDs]);
 
+/** New proposal-only selection, with no paid request or completed-read credit.
+ * Fall back to the original fitting frontier if the expanded pins cannot fit. */
+export function seedCandidatePoolContext(project: Project, base: ContextPack, draft: Analysis, profile?: ComparisonWindowProfile): ContextPack {
+  try {
+    return candidateComparisonContext(project, base, draft, [], undefined, undefined, "connected-window-v1",
+      profile, undefined, undefined, true);
+  } catch (error) {
+    if (!(error instanceof ContextBudgetError)) throw error;
+    return base;
+  }
+}
+
 /** Repack only the proposal's comparison window. Unselected originals remain
  * explicitly unread and stay mandatory in the unchanged verification schedule.
  * Human/record bodies are never shortened; oversized indispensable units block. */
 export function candidateComparisonContext(project: Project, original: ContextPack, draft: Analysis, requested: string[], searchResult?: Access["searchResult"], loadPolicy?: Access["loadPolicy"],
   windowPolicy?: Access["windowPolicy"], profile?: ComparisonWindowProfile,
   admissionBasis?: { policy: "failed-context-inventory-v1" | "failed-context-priority-v2"; sourceJobID: string; failedContextKey: string },
-  alreadyDetailedRecordIDs?: string[]): ContextPack {
+  alreadyDetailedRecordIDs?: string[], seed = false): ContextPack {
   const union = new Set([...original.manifest.includedIDs, ...original.manifest.omittedIDs]);
-  const idempotent = loadPolicy === "idempotent-scoped-v5";
+  const unavailableAdmission = loadPolicy === "unavailable-scoped-v6";
+  const idempotent = loadPolicy === "idempotent-scoped-v5" || unavailableAdmission;
   const scopedAdmission = loadPolicy === "scoped-admission-v4" || idempotent;
-  if (requested.some(id => !union.has(id))) throw new Error("Candidate comparison requested an original outside its mandatory evidence union.");
+  const comparisonIDs = unavailableAdmission ? requested.filter(id => union.has(id)) : requested;
+  if (!unavailableAdmission && requested.some(id => !union.has(id))) throw new Error("Candidate comparison requested an original outside its mandatory evidence union.");
   const units = requirementDecisionUnitIndex(project);
   const pinned = units([...original.manifest.epicReview!.recordIDs,
     ...project.sources.filter(s => s.kind === "initial" && union.has(s.id)).map(s => s.id),
@@ -35,8 +49,8 @@ export function candidateComparisonContext(project: Project, original: ContextPa
     ...draft.questions.flatMap(q => q.evidenceIDs ?? [])]);
   const requirements = new Map(project.requirements.map(r => [r.id, r]));
   const sources = new Map(project.sources.map(s => [s.id, s]));
-  const selected = new Set(requested);
-  for (const id of requested) {
+  const selected = new Set(comparisonIDs);
+  for (const id of comparisonIDs) {
     for (const sourceID of requirements.get(id)?.sourceIDs ?? []) if (union.has(sourceID)) selected.add(sourceID);
     const target = sources.get(id)?.requirementID;
     if (target && union.has(target)) selected.add(target);
@@ -54,6 +68,8 @@ export function candidateComparisonContext(project: Project, original: ContextPa
   delete metadata.candidateLoadAdmission;
   const admittedLoad = loadPolicy === "bounded-admission-v3" || scopedAdmission;
   const requestedUnits = admittedLoad ? (idempotent ? [...new Set(requested)] : requested).map(id => {
+    if (unavailableAdmission && !union.has(id))
+      return { id, group: [id], unavailable: true, outsideScopeWorkspaceReferences: 0, outsideUnion: true };
     const selected = new Set([id]);
     let outsideScopeWorkspaceReferences = 0;
     for (const sourceID of requirements.get(id)?.sourceIDs ?? []) {
@@ -66,7 +82,7 @@ export function candidateComparisonContext(project: Project, original: ContextPa
     const group = units(selected);
     const unavailable = group.some(recordID => !union.has(recordID));
     if (unavailable && !scopedAdmission) throw new Error("Candidate load cannot invent missing original support.");
-    return { id, group, unavailable, outsideScopeWorkspaceReferences };
+    return { id, group, unavailable, outsideScopeWorkspaceReferences, outsideUnion: !union.has(id) };
   }) : [];
   const render = (included: Set<string>): ContextPack => {
     const data = { ...metadata };
@@ -86,7 +102,8 @@ export function candidateComparisonContext(project: Project, original: ContextPa
         outsideScopeWorkspaceReferences: requestedUnits.filter(unit => unit.outsideScopeWorkspaceReferences)
           .map(unit => ({ recordID: unit.id, count: unit.outsideScopeWorkspaceReferences })),
         unreadReasons: requestedUnits.filter(unit => !unit.group.every(id => included.has(id))).map(unit => ({
-          recordID: unit.id, reason: unit.unavailable ? "required-support-outside-frozen-union" : "context-budget",
+          recordID: unit.id, reason: unavailableAdmission && unit.outsideUnion ? "requested-original-outside-frozen-union"
+            : unit.unavailable ? "required-support-outside-frozen-union" : "context-budget",
         })),
         scopeLimitation: "Workspace observations outside the frozen evidence union remain unread and uncitable; their reference counts do not load their bodies or establish human preferences. The original requirement wording/references and all in-scope direct support are preserved. Missing human or unknown support prevents admission of that entire requested unit. No evidence union or verification scope is expanded.",
       } : {}),
@@ -121,32 +138,39 @@ export function candidateComparisonContext(project: Project, original: ContextPa
       catch (error) { if (!(error instanceof ContextBudgetError)) throw error; }
     }
     if (!windowPolicy) return render(admitted);
-    return connectedComparisonWindow(project, original, admitted, requested, render, profile);
+    return connectedComparisonWindow(project, original, admitted, comparisonIDs, render, profile);
   }
   if (!windowPolicy) return render(required);
-  const context = connectedComparisonWindow(project, original, required, requested, render, profile);
+  const context = connectedComparisonWindow(project, original, required, requested, render, profile, seed);
   context.manifest.selectionReason += " Connected window v1: bounded structural/lexical retrieval retains complete optional comparison units when they fit. Ranking is not a semantic verdict; all omitted originals remain unread and mandatory in verification.";
   return context;
 }
 
-function applyAccess(project: Project, original: ContextPack, current: ContextPack, draft: Analysis, entry: Pick<Access, "request" | "loadPolicy" | "windowPolicy">) {
+function applyAccess(project: Project, original: ContextPack, current: ContextPack, draft: Analysis, entry: Pick<Access, "request" | "loadPolicy" | "windowPolicy" | "searchPolicy">) {
   if ("searchEvidence" in entry.request) {
     if (entry.request.searchEvidence.cursor) throw new Error("Candidate pooling permits one bounded search, not cursor paging.");
-    const searchResult = searchSavedEvidence(project, current, entry.request);
+    const searchResult = entry.searchPolicy === "ranked-literal-v2"
+      ? searchCandidateEvidence(project, current, entry.request) : searchSavedEvidence(project, current, entry.request);
     return { context: candidateComparisonContext(project, original, draft, [], searchResult, undefined, entry.windowPolicy), searchResult };
   }
   const { recordIDs } = candidateLoadSchema.parse(entry.request).retrieveEvidence;
-  if (entry.loadPolicy !== "idempotent-scoped-v5"
+  if (!["idempotent-scoped-v5", "unavailable-scoped-v6"].includes(entry.loadPolicy ?? "")
     && (new Set(recordIDs).size !== recordIDs.length || recordIDs.every(id => current.manifest.includedIDs.includes(id))))
     throw new Error("Candidate comparison must load distinct, not-already-detailed originals.");
   return { context: candidateComparisonContext(project, original, draft, recordIDs, undefined, entry.loadPolicy, entry.windowPolicy,
-    undefined, undefined, entry.loadPolicy === "idempotent-scoped-v5"
+    undefined, undefined, ["idempotent-scoped-v5", "unavailable-scoped-v6"].includes(entry.loadPolicy ?? "")
       ? [...new Set(recordIDs)].filter(id => current.manifest.includedIDs.includes(id)) : undefined), searchResult: undefined };
 }
 
 /** Reconstruct paid navigation from the saved revision before dispatch or replay.
  * Search labels never become citations; only exact loads enter includedIDs. */
 export function candidatePoolStageBase(project: Project, work: EpicStages, base: ContextPack, index: number, draft: Analysis): ContextPack {
+  const original = base;
+  if (work.proposalWindowPolicy && index < (work.discoveryPolicy ? Math.min(3, work.batches) : 0)) {
+    // A new local selection policy, not synthetic paid navigation. Old paid
+    // schedules without the marker retain their original proposal packets.
+    base = seedCandidatePoolContext(project, base, draft);
+  }
   const entries = work.candidateAccess?.filter(entry => entry.fromReceipt === index) ?? [];
   if (!entries.length) return base;
   if (work.discoveryPolicy !== "candidate-pool-v3") throw new Error("Candidate comparison access requires its original policy.");
@@ -158,7 +182,7 @@ export function candidatePoolStageBase(project: Project, work: EpicStages, base:
       || offset && "searchEvidence" in entry.request
       || entries.slice(0, offset).some(prior => "retrieveEvidence" in prior.request))
       throw new Error("Candidate comparison differs from its paid prefix, draft or original request order.");
-    const replay = applyAccess(project, base, current, draft, entry);
+    const replay = applyAccess(project, original, current, draft, entry);
     if (canonicalJSON(replay.searchResult ?? null) !== canonicalJSON(entry.searchResult ?? null) || entry.afterKey !== contextKey(replay.context))
       throw new Error("Candidate comparison differs from its original exact search/load result.");
     current = replay.context;
@@ -183,11 +207,18 @@ export function recordCandidateAccess(project: Project, work: EpicStages, origin
   const previous = work.candidateAccess?.filter(entry => entry.fromReceipt === work.receipts.length) ?? [];
   if (previous.some(entry => "retrieveEvidence" in entry.request) || "searchEvidence" in request && (attempt !== 1 || previous.length))
     throw new Error("Candidate pooling permits at most one search followed by one exact load per proposal frontier.");
-  const loadPolicy = "retrieveEvidence" in request ? "idempotent-scoped-v5" as const : undefined;
+  const loadPolicy = "retrieveEvidence" in request ? "unavailable-scoped-v6" as const : undefined;
+  const searchPolicy = "searchEvidence" in request ? "ranked-literal-v2" as const : undefined;
   const windowPolicy = "connected-window-v1" as const;
-  const applied = applyAccess(project, original, current, work.candidates, { request, loadPolicy, windowPolicy });
+  const applied = applyAccess(project, original, current, work.candidates, { request, loadPolicy, windowPolicy, searchPolicy });
   const entry = candidateAccessSchema.parse({ fromReceipt: work.receipts.length, attempt, request, windowPolicy, ...(loadPolicy ? { loadPolicy } : {}),
+    ...(searchPolicy ? { searchPolicy } : {}),
     prefixKey: digest(work.receipts), draftKey: digest(work.candidates), beforeKey: contextKey(current),
     afterKey: contextKey(applied.context), ...(applied.searchResult ? { searchResult: applied.searchResult } : {}) });
   (work.candidateAccess ??= []).push(entry);
+  // Dispatch may carry this already-validated exact result forward. Reopen and
+  // final replay still authenticate the entire durable ledger independently.
+  return { ...applied.context, epicCandidatePool: { ...applied.context.epicCandidatePool, attempts: attempt,
+    ...(work.candidateAccess.some(e => e.fromReceipt === work.receipts.length && "searchEvidence" in e.request) ? { searchUsed: true as const } : {}),
+    ...(work.candidateAccess.some(e => e.fromReceipt === work.receipts.length && "retrieveEvidence" in e.request) ? { loadUsed: true as const } : {}) } };
 }

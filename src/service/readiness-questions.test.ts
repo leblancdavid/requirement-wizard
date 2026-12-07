@@ -18,6 +18,7 @@ import { renderWorkspace } from "../storage/workspace.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import Database from "better-sqlite3";
 
 const empty = (): Analysis => ({ summary: "Clarification only", goals: [], actors: [], assumptions: [], questions: [], requirements: [], retireQuestions: [] });
 function fixture(file = ":memory:") {
@@ -305,6 +306,128 @@ function largeFixture(file = ":memory:") {
   const materials = readinessMaterials(project, task), work = planReadinessStages(materials);
   return { ...f, project, task, materials, work };
 }
+
+function overflowFixture(file = ":memory:") {
+  const f = fixture(file);
+  const text = `Exact repeated human rule: ${randomBytes(5400).toString("hex")}`;
+  for (let i = 0; i < 120; i++) f.store.enqueue(f.project.id, { id: crypto.randomUUID(), auto: false, research: false,
+    input: { type: "note", epicID: "reports", text } });
+  f.store.applyQueued(f.project.id);
+  const project = f.store.get(f.project.id), task = definitionQuestionTask(project, "reports", undefined, project.sources.slice(1).map(s => s.id));
+  return { ...f, project, task, materials: readinessMaterials(project, task) };
+}
+
+test("raw clarification batch-limit overflow repacks exact repeated originals before inference without raising limits", async () => {
+  const f = overflowFixture();
+  try {
+    const { project, task, materials } = f;
+    assert.throws(() => planReadinessStages(materials, "legacy"), /more than 32 exact batches/);
+    const work = planReadinessStages(materials);
+    assert.ok(work.batches.length <= 32);
+    assert.deepEqual(work.batches.flat(), materials.records.map(r => r.key), "Every exact finding and original is scheduled once, in order");
+    const before = structuredClone(work);
+    upgradeReadinessRead(work);
+    for (const batch of work.batches) {
+      const context = readinessStageContext(project, materials, { ...work, batches: [batch] }, empty());
+      assert.ok(context.manifest.characters + 12000 + 64 <= 96000, "Measured envelope retains the complete draft reserve");
+    }
+    const job = f.store.beginJob(project.id, project.revision).job; f.store.claimJob(job.id, Date.now() + 60000);
+    let calls = 0; const reads = new Set<string>(), checks = new Set<string>();
+    const result = await runReadinessStages(f.store, { async analyze(_p, { context }) {
+      calls++; assert.equal(f.store.get(project.id).questions.length, 0);
+      const phase = context.manifest.readinessStage!.phase;
+      for (const id of context.manifest.includedIDs) (phase === "read" ? reads : checks).add(id);
+      assert.ok(context.manifest.characters <= 96000);
+      return phase === "read" ? empty() : { clarificationVerdict: { keepQuestions: [], summary: "Exact original evidence checked" } };
+    } }, project, job, task, { signal: new AbortController().signal });
+    assert.equal(result.status, "completed", result.diagnostic);
+    assert.equal(calls, before.batches.length * 2);
+    assert.deepEqual(result.readinessWork!.batches, before.batches);
+    assert.deepEqual(reads, new Set(materials.evidenceIDs)); assert.deepEqual(checks, reads);
+    const changed = structuredClone(work); delete changed.lookupPolicy;
+    assert.throws(() => replayReadinessStages(project, materials, changed), /plan changed/);
+    assert.throws(() => readinessWorkSchema.parse({ ...work, lookupPolicy: "future" }));
+    console.log(JSON.stringify({ fixture: "clarification-raw-batch-overflow", originals: materials.evidenceIDs.length,
+      rawCharacters: JSON.stringify(materials.records).length, measuredBatches: before.batches.length, requests: calls }));
+  } finally { f.store.close(); }
+});
+
+test("schema-backed clarification inventory exposes every missing exact ID and never offers already detailed bodies", () => {
+  const f = largeFixture();
+  try {
+    const work = planReadinessStages(f.materials, "measured"); upgradeReadinessRead(work);
+    const context = readinessStageContext(f.project, f.materials, work, replayReadinessStages(f.project, f.materials, work).draft);
+    assert.ok(context.manifest.omittedIDs.length > 0);
+    const prompt = discoveryPrompt(f.project, context);
+    assert.match(prompt, /ALL missing\/requestable original IDs/);
+    const json = prompt.split("\nSchema: ")[1]!.split("\nWorking context revision")[0]!;
+    const schema = JSON.parse(json);
+    const evidence = schema.anyOf.find((variant: any) => variant.properties?.clarificationEvidence);
+    assert.deepEqual(evidence.properties.clarificationEvidence.properties.recordIDs.items.enum, context.manifest.omittedIDs);
+    assert.ok(!context.manifest.includedIDs.some(id => evidence.properties.clarificationEvidence.properties.recordIDs.items.enum.includes(id)));
+    const all = { ...context, manifest: { ...context.manifest, omittedIDs: [] } };
+    const completeSchema = JSON.parse(discoveryPrompt(f.project, all).split("\nSchema: ")[1]!.split("\nWorking context revision")[0]!);
+    assert.ok(!completeSchema.anyOf.some((variant: any) => variant.properties?.clarificationEvidence));
+  } finally { f.store.close(); }
+});
+
+test("117 to 118 clarification packet upgrade rolls back future policy, preserves failed work and resumes a portable paid boundary", async () => {
+  mkdirSync(resolve(".reqwizit-state/tests"), { recursive: true });
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/clarification-packet-")), file = join(directory, "state.sqlite");
+  const f = overflowFixture(file); let store = f.store;
+  try {
+    const old = store.beginJob(f.project.id, f.project.revision).job; store.claimJob(old.id, Date.now() + 60000);
+    store.failJob(old.id, "failed", "Clarification needs more than 32 exact batches; no model request started.");
+    const original = store.getJob(old.id); store.close();
+    const db = new Database(file);
+    const payload = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(old.id) as { payload: string }).payload;
+    db.exec("DELETE FROM migration_history WHERE version>=118; DROP INDEX IF EXISTS startup_jobs_readiness_lookup_policy; PRAGMA user_version=117;");
+    db.close();
+    for (const unsupported of [{ readinessWork: { lookupPolicy: "future" } },
+      { submissionWork: { proposalRead: { decisionSupport: "future" } } }]) {
+      const edit = new Database(file), future = JSON.stringify({ ...original, ...unsupported });
+      edit.prepare("UPDATE jobs SET payload=? WHERE id=?").run(future, old.id); edit.close();
+      assert.throws(() => new ProjectStore(file), /literal|schema-lookup-inventory|named-conflict/);
+      const restore = new Database(file);
+      assert.equal(restore.pragma("user_version", { simple: true }), 117);
+      assert.equal(restore.prepare("SELECT 1 FROM migration_history WHERE version=118").get(), undefined);
+      assert.equal((restore.prepare("SELECT payload FROM jobs WHERE id=?").get(old.id) as { payload: string }).payload, future);
+      restore.prepare("UPDATE jobs SET payload=? WHERE id=?").run(payload, old.id); restore.close();
+    }
+    store = new ProjectStore(file);
+    assert.deepEqual(store.getJob(old.id), original);
+    const next = store.beginJob(f.project.id, f.project.revision).job; store.claimJob(next.id, Date.now() + 60000);
+    let reads = 0;
+    const paused = await runReadinessStages(store, { async analyze(_p, { context }) {
+      reads++; assert.equal(context.manifest.readinessStage!.phase, "read"); return empty();
+    } }, f.project, next, f.task, { signal: new AbortController().signal, limits: { requests: 1, durationMs: 60000 } });
+    assert.equal(reads, 1); assert.equal(paused.status, "interrupted", paused.diagnostic);
+    assert.equal(paused.readinessWork!.lookupPolicy, "schema-lookup-inventory-v1");
+    for (let i = 0; i < 2; i++) {
+      store.close(); store = new ProjectStore(file);
+      assert.deepEqual(store.getJob(old.id), original); assert.deepEqual(store.getJob(next.id), paused);
+    }
+    const continuation = continuationState(f.project, store.jobs(f.project.id), [], revision => store.get(f.project.id, revision));
+    const wire = renderWorkspace(f.project, undefined, continuation), state = JSON.parse(wire["state.json"]!);
+    assert.equal(state.formatVersion, 84);
+    assert.deepEqual(decodePortable(wire, f.project.model).continuation.jobs.find(j => j.id === next.id)!.readinessWork, paused.readinessWork);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...state, formatVersion: 83 }) }, f.project.model), /format 84/);
+    const workspace = join(directory, "workspace"); mkdirSync(workspace);
+    store.connectWorkspace(f.project.id, f.project.revision, workspace);
+    const clone = new ProjectStore(join(directory, "clone.sqlite"));
+    try {
+      const p = clone.openWorkspace(workspace, f.project.model), j = clone.beginJob(p.id, p.revision).job; clone.claimJob(j.id, Date.now() + 60000);
+      let checks = 0;
+      const completed = await runReadinessStages(clone, { async analyze(_p, { context }) {
+        checks++; assert.equal(context.manifest.readinessStage!.phase, "check", "Never repeat the paid proposal read");
+        return { clarificationVerdict: { keepQuestions: [], summary: "All exact evidence checked" } };
+      } }, p, j, f.task, { signal: new AbortController().signal });
+      assert.equal(completed.status, "completed", completed.diagnostic); assert.equal(checks, 1);
+      assert.deepEqual(completed.readinessWork!.receipts.slice(0, 1), paused.readinessWork!.receipts);
+      assert.deepEqual(store.getJob(next.id), paused);
+    } finally { clone.close(); }
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("four successful legacy evidence reads resume after reopen, preserving receipts and allowing a final verdict beyond attempt four", async () => {
   const root = resolve(".reqwizit-state/tests"); mkdirSync(root, { recursive: true });

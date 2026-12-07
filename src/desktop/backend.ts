@@ -24,7 +24,7 @@ async function start() {
   store.recoverExpiredJobs();
   progress("starting-workspace");
   const connections = new ConnectionManager(new CredentialStore(join(directory, "providers")));
-  const options = { store, connections, helper: createAppHelper(directory, join(staticDir, "..", "..", "embedded-helper")), catalog: new OpenCodeCatalog(join(directory, "runtime")), adapter: new ConnectedDiscovery(connections, new OpenCodeDiscovery(join(directory, "runtime"))), staticDir };
+  const options = { store, connections, helper: createAppHelper(directory, join(staticDir, "..", "..", "embedded-helper")), catalog: new OpenCodeCatalog(join(directory, "runtime")), adapter: new ConnectedDiscovery(connections, new OpenCodeDiscovery(join(directory, "runtime"))), staticDir, designDiscovery: true };
   try { backend = await startApp({ ...options, port: 4318 }); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;

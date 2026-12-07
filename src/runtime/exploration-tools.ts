@@ -19,6 +19,8 @@ const compactRead = z.object({ path: z.string().min(1).max(200).optional(), ref:
 export type ExplorationAudit = {
   calls: number; outputCharacters: number; searchedCharacters: number; readIDs: string[];
   navigationCharacters: number; originalCharacters: number;
+  finishRequests?: number;
+  searchCache?: ExplorationCatalog["metrics"];
   partialReads: Array<{ path: string; recordID: string | null; pageCount: number; readPages: number[] }>;
   events: Array<{ tool: string; path?: string; page?: number; status: "completed" | "rejected"; outputCharacters: number }>;
 };
@@ -34,15 +36,33 @@ export class ExplorationTools {
   private readonly readPages = new Map<string, Set<number>>();
   constructor(private readonly workspace: ExplorationWorkspace, private readonly signal: AbortSignal,
     private readonly checkpoint: (audit: ExplorationAudit) => void = () => {},
-    private readonly stop: () => void = () => {}) {
+    private readonly stop: () => void = () => {}, private readonly finishReserve = false,
+    catalog?: ExplorationCatalog) {
     if (![1, 2, 3].includes(workspace.format)) throw new Error("Unsupported exploration workspace format.");
     if (workspace.format === 1 && workspace.documents.some(document => explorationPageCount(document) > 1))
       throw new Error("Old single-page exports cannot be relabelled as completely read. Use a fresh format-2 export.");
     this.documents = new Map(workspace.documents.map(d => [d.path, d]));
-    if (workspace.format === 3) this.catalog = new ExplorationCatalog(workspace);
+    if (workspace.format === 3) this.catalog = catalog ?? new ExplorationCatalog(workspace);
+  }
+  private finish(counted = false) {
+    if (!counted && this.audit.calls >= explorationLimits.toolCalls) throw new Error("Evidence allowance exhausted; final reply required.");
+    const text = JSON.stringify({ status: "finish-required", remainingEvidenceCalls: 0,
+      limitation: "Evidence allowance reached. Return your final JSON now using only completely read originals. Report unread comparisons as blocked/limitations. No retry or reset is authorized." });
+    if (!counted) {
+      this.audit.calls++;
+      this.audit.events.push({ tool: "finish-required", status: "completed", outputCharacters: text.length });
+    } else this.audit.events[this.audit.events.length - 1]!.outputCharacters = text.length;
+    this.audit.outputCharacters += text.length;
+    this.audit.navigationCharacters += text.length;
+    this.audit.finishRequests = (this.audit.finishRequests ?? 0) + 1;
+    return text;
   }
   call(name: string, args: unknown) {
     this.signal.throwIfAborted();
+    if (this.finishReserve && (this.audit.calls >= explorationLimits.toolCalls - 4
+      || this.audit.outputCharacters >= explorationLimits.outputCharacters - 100000)) {
+      const text = this.finish(); this.checkpoint(this.audit); return text;
+    }
     if (this.audit.calls >= explorationLimits.toolCalls) { this.stop(); throw new Error("Exploration tool budget exhausted."); }
     this.audit.calls++;
     const event: ExplorationAudit["events"][number] = { tool: name, status: "rejected", outputCharacters: 0 };
@@ -99,6 +119,7 @@ export class ExplorationTools {
       } else throw new Error("Unknown exploration tool.");
       const text = JSON.stringify(result);
       if (this.audit.outputCharacters + text.length > explorationLimits.outputCharacters) {
+        if (this.finishReserve) return this.finish(true);
         this.stop(); throw new Error("Exploration output budget exhausted; no original was truncated.");
       }
       this.audit.outputCharacters += text.length;
@@ -116,7 +137,10 @@ export class ExplorationTools {
       }
       if (readID !== undefined) { this.readIDs.add(readID); this.audit.readIDs = [...this.readIDs]; }
       return text;
-    } finally { this.checkpoint(this.audit); }
+    } finally {
+      if (this.catalog) this.audit.searchCache = { ...this.catalog.metrics };
+      this.checkpoint(this.audit);
+    }
   }
 }
 

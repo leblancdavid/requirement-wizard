@@ -143,7 +143,7 @@ try {
   await page.getByRole("tab", { name: /^Design/ }).click();
   await discoveryActions(page);
   await expect(review).toBeVisible();
-  await expect(review).toHaveAccessibleDescription(/Find missing decisions/);
+  await expect(review).toHaveAccessibleDescription(/Find unanswered decisions/);
   await page.getByRole("tab", { name: /^Specification/ }).click();
   await runQueueAction(page, "Discover missing decisions");
   await expect.poll(() => calls).toBe(2);

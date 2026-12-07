@@ -15,7 +15,9 @@ export const readinessBlockedSchema = z.object({ clarificationBlocked: z.object(
 export const readinessReadSchema = z.object({ clarificationRead: z.object({ summary: z.string().trim().min(1).max(2000),
   keepQuestions: z.array(z.number().int().min(0).max(2)).max(3), questions: analysisSchema.shape.questions.max(3) }).strict() }).strict();
 const responseSchema = z.union([analysisSchema, readinessReadSchema, readinessVerdictSchema, readinessEvidenceSchema, readinessBlockedSchema]);
+export const readinessLookupPolicySchema = z.literal("schema-lookup-inventory-v1");
 export const readinessWorkSchema = z.object({ format: z.literal(1), policy: z.literal("exact-readiness-batches-v1"), task: readinessQuestionTaskSchema,
+  lookupPolicy: readinessLookupPolicySchema.optional(),
   materialKey: key, planKey: key, batches: z.array(z.array(z.string().min(1)).min(1).max(10000)).min(1).max(32), attempts: z.number().int().min(0).max(260),
   evidenceProgress: z.object({ format: z.literal(1) }).strict().optional(),
   indexedRead: z.object({ format: z.literal(1), fromReceipt: z.number().int().min(0).max(256) }).strict().optional(),
@@ -26,6 +28,7 @@ export const readinessWorkSchema = z.object({ format: z.literal(1), policy: z.li
   .refine((work) => !!work.evidenceProgress || work.attempts <= (work.indexedRead ? 4 : 3)
     && work.receipts.every((r) => r.attempt <= (work.indexedRead ? 4 : 3)), "Legacy clarification retains its original request bound.");
 export type ReadinessWork = z.infer<typeof readinessWorkSchema>;
+const planKey = (work: ReadinessWork) => hash([work.policy, work.materialKey, work.batches, ...(work.lookupPolicy ? [work.lookupPolicy] : [])]);
 type Response = z.infer<typeof responseSchema>;
 const completed = (response: Response) => "questions" in response || "clarificationRead" in response || "clarificationVerdict" in response;
 const indexed = (work: ReadinessWork) => !!work.indexedRead && work.receipts.length >= work.indexedRead.fromReceipt;
@@ -88,7 +91,10 @@ function pack(materials: ReadinessMaterials, work: ReadinessWork, draft: Analysi
   const data = { ...materials.base, ...detail, draft,
     clarificationStage: { policy: work.policy, phase, step, batch: step % work.batches.length + 1, batches: work.batches.length,
       instruction: "One exact evidence batch, NOT the whole scope. All mandatory records are read and every draft question is then checked against every batch before publication. Draft questions are untrusted AI proposals, never human decisions or a substitute for original evidence. Preserve human wording and history. Do not infer missing features or preferences from omissions. Read phase: retain supported prior questions unchanged or propose/revise questions citing ONLY exact evidence in this request. Load earlier/unseen linked evidence through clarificationEvidence before revising questions that need it. Check phase: ONLY prune questions with clarificationVerdict; never add/rewrite questions or options. If required cross-batch comparison cannot be made safely, load exact records or return clarificationBlocked. Asking a question never resolves the assessment or completes pending input. No tools, research, requirements, edits, approvals or coding.",
-      availableEvidenceIDs: materials.evidenceIDs, navigationOnly: "These IDs are navigation only. Only records detailed in this request authorize new citations; earlier questions may be kept unchanged, not treated as evidence.",
+      ...(work.lookupPolicy ? { lookupInventory: work.lookupPolicy,
+        lookupInstruction: "Only the generated duplicate task-ID list is omitted here. The response schema enumerates ALL exact missing/requestable original IDs. Every original body and finding remains assigned to a read/check batch; no original evidence or comparison was discarded." }
+        : { availableEvidenceIDs: materials.evidenceIDs }),
+      navigationOnly: "These IDs are navigation only. Only records detailed in this request authorize new citations; earlier questions may be kept unchanged, not treated as evidence.",
       ...(indexed(work) ? { readResponse: "indexed-questions-v1", keepQuestionIndexes: draft.questions.map((_, i) => i),
         readInstruction: "During read return clarificationRead: summary, keepQuestions (zero-based indexes copied by the application WITHOUT rewriting any metadata), and questions (NEW or REVISED questions only). Keep existing questions by index, never by retyping them. At most three questions total. Revisions must cite only includedEvidenceIDs below; earlier citations in the draft and availableEvidenceIDs are navigation, not loaded evidence. To compare other records, return clarificationEvidence FIRST. No permission to choose precedence or rewrite human decisions.",
         includedEvidenceIDs: records.filter((r) => r.field !== "findings").map((r) => (r.record as { id: string }).id) } : {}) } };
@@ -111,9 +117,34 @@ function pack(materials: ReadinessMaterials, work: ReadinessWork, draft: Analysi
   return { data: wire, manifest };
 }
 
-export function planReadinessStages(materials: ReadinessMaterials): ReadinessWork {
+export function planReadinessStages(materials: ReadinessMaterials, packing: "measured" | "legacy" | "overflow" = "overflow"): ReadinessWork {
   const work: ReadinessWork = { format: 1, policy: "exact-readiness-batches-v1", task: materials.task,
     materialKey: materials.materialKey, planKey: "0".repeat(64), batches: [], receipts: [], attempts: 0 };
+  if (packing === "measured") {
+    work.lookupPolicy = "schema-lookup-inventory-v1";
+    // New layouts only. Existing plans/paid packets are replayed verbatim.
+    // Measure the actual indexed-read envelope, including its full ID inventory;
+    // raw JSON size alone badly overestimates repeated evidence.
+    const fits = (batch: string[]) => {
+      const probe: ReadinessWork = { ...work, batches: [batch], indexedRead: { format: 1, fromReceipt: 0 } };
+      try { return pack(materials, probe, empty()).manifest.characters + draftLimit + 64 <= readinessStageLimit; }
+      catch (error) { if (!(error instanceof ContextBudgetError)) throw error; return false; }
+    };
+    for (let offset = 0; offset < materials.records.length;) {
+      let low = offset + 1, high = materials.records.length, end = offset;
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        if (fits(materials.records.slice(offset, middle).map(r => r.key))) { end = middle; low = middle + 1; }
+        else high = middle - 1;
+      }
+      if (end === offset) throw new Error("An exact clarification record plus the complete draft reserve cannot fit. No human evidence was truncated or model call made.");
+      work.batches.push(materials.records.slice(offset, end).map(r => r.key)); offset = end;
+      if (work.batches.length > 32) throw new Error("Clarification needs more than 32 exact batches after measured lossless packing; no evidence was discarded or model request started.");
+    }
+    if (!work.batches.length) throw new Error("Clarification requires exact evidence; no model request started.");
+    work.planKey = planKey(work);
+    return readinessWorkSchema.parse(work);
+  }
   let batch: string[] = [], bytes = 0;
   // Raw-byte headroom bounds candidate packing cost; every actual encoded request
   // (including instructions, navigation and complete draft) is measured separately.
@@ -123,8 +154,9 @@ export function planReadinessStages(materials: ReadinessMaterials): ReadinessWor
     batch.push(record.key); bytes += size;
   }
   if (batch.length) work.batches.push(batch);
+  if (packing === "overflow" && work.batches.length > 32) return planReadinessStages(materials, "measured");
   if (!work.batches.length || work.batches.length > 32) throw new Error("Clarification needs more than 32 exact batches; no evidence was discarded or model request started.");
-  work.planKey = hash([work.policy, work.materialKey, work.batches]);
+  work.planKey = planKey(work);
   for (let step = 0; step < work.batches.length; step++) {
     const probe = { ...work, batches: [work.batches[step]!] };
     const context = pack(materials, probe, empty());
@@ -174,7 +206,7 @@ function accept(project: Project, materials: ReadinessMaterials, work: Readiness
 export function replayReadinessStages(project: Project, materials: ReadinessMaterials, work: ReadinessWork) {
   readinessWorkSchema.parse(work);
   if (materials.materialKey !== work.materialKey || JSON.stringify(materials.task) !== JSON.stringify(work.task)
-    || work.planKey !== hash([work.policy, work.materialKey, work.batches])) throw new Error("Saved clarification evidence/plan changed; completed requests were preserved, not repeated as current.");
+    || work.planKey !== planKey(work)) throw new Error("Saved clarification evidence/plan changed; completed requests were preserved, not repeated as current.");
   const expected = new Set(materials.records.map((r) => r.key)), actual = work.batches.flat();
   if (actual.length !== expected.size || new Set(actual).size !== expected.size || actual.some((id) => !expected.has(id))) throw new Error("Clarification batches must cover every mandatory record exactly once.");
   const prefix: ReadinessWork = { ...work, receipts: [], attempts: 0 };

@@ -1,11 +1,189 @@
 # Whole-specification discovery experiment
 
-Status: opt-in experiment available from the terminal and the browser Specification
-tab; not the default discovery workflow.
+Status: used by manual **Design → Discover/Find more** for interpreted OpenCode
+projects, and available as a separate read-only terminal/Specification-panel pilot.
 Fresh runs use format 3 (compact feature/status navigation and classified findings).
-SQLite remains authoritative. Exploration never applies edits or earns verification
-credit. A separate explicit human repair-approval action can write reviewed wording;
-there is no automatic publication, paid-job replay or recovery.
+SQLite remains authoritative. The exploration engine writes reports, not project
+edits or verification credit. The Design adapter can publish validated pending
+question cards under the user's Discover consent. Only a separate explicit human
+repair-approval action can change requirement wording. No paid call is replayed
+automatically.
+
+## Normal Design discovery
+
+For an already interpreted project using OpenCode, use the normal **Design →
+Discover** button. Source-browser and desktop entry points explicitly register
+this capability; embedded legacy-adapter harnesses retain their existing route
+unless they register Design discovery/an exploration adapter. The UI follows the
+backend capability rather than guessing from a model's name.
+
+Fresh normal Design clicks send explicit **`collectionPolicy: target-collection-v2`**
+and use **Design metadata format 3 / browser receipt format 3**. One click authorizes
+successive bounded opportunity reviews toward the selected pending-question
+target (1–50), not just one review. Each review retains at most five questions,
+one to three concrete opportunities, 60 tool calls, 750,000 tool-output characters,
+32 configured model steps and five minutes including its setup. New Design-3 tools
+reserve the last four calls for `finish-required` notices; they do not abort a paid
+reply merely for reaching 56 evidence calls. No unread record gets citation credit.
+Legacy single-review Design-1/2 tool exhaustion remains unchanged.
+
+Collection stops at the target, explicit Stop/shutdown, 50 reviews,
+15 minutes, exhausted memory, malformed/failed
+work or stale input. A failed batch is never retried. A partial/empty *successful*
+review can lead to a different-topic review under this same explicit grant.
+Empty reviews do not end new v2 collection: the supplied December 7 capture
+showed two v1 searches stopping after three empty reviews at 122/139 seconds,
+with zero of ten requested questions. Older v1 grants retain that three-empty
+stop; inspecting/recovering them never expands consent or repeats paid work.
+The target is not a question quota or a guarantee that enough genuine unresolved
+decisions exist. **Find more** raises the desired count by five, respecting current
+pending cards and selected scope. No web research, coding, requirement edits or
+assessment work is authorized. Empty results do not prove completeness.
+The project must already be interpreted, but an individual feature
+needs no active requirement: original human intent can ground its proposed choice.
+Feature descriptions or missing requirements alone cannot establish a gap.
+
+The prompt first maps intended activities/systems/journeys, then identifies
+materially different user-visible choices and checks requirements plus original
+questions/options/answers across statuses before proposing anything. Settled
+examples get concrete no-finding notes, not reconfirmation questions. Up to eight
+priority owning features are selected from current metadata: least visited first,
+then fewest active requirements, with stable ties. This is a navigation heuristic,
+not completeness scoring; cross-feature evidence remains available.
+
+Each opportunity records its exact topic, intended experience, decision gap,
+consequences, prior-decision check and fully read evidence. The checkpoint keeps
+at most 200 small topic/outcome/report references. New concrete reviews do not
+complete a broad category or feature. Normalized exact completed-topic repeats
+reject; semantic paraphrases still depend on model/human judgment. Blocked topics
+remain dated attempts; subsequent reviews should seek different supported topics,
+not repeat failed requests.
+At saturation, dispatch stops without deleting history. Prompt memory is bounded
+to 48,000 characters of whole recent references with explicit omitted counts;
+original reports and all checkpoint references remain retained.
+
+The explorer sees the whole frozen specification, not a preselected evidence
+packet. Every proposed question must be linked to exactly one owning feature's
+opportunity review, have options/why-it-matters and cite at most eight completely
+read original sources/questions/requirements/research IDs. Feature/refinement
+IDs are navigation/review evidence, not valid normal question citations.
+Existing duplicate/reference/scope checks are retained. These are structural
+guards, not semantic novelty/independence proof. Conflicts remain report findings,
+not questions reconfirming a recorded decision. The main screen shows only a
+short product-level notice and **Review requirements**, not technical report controls.
+Under **Activity & logs → Logs → Technical processing controls and retained
+preferences → Question discovery diagnostics**, **Inspect Design discovery report**
+opens the exact report; requirement repairs still need separate human approval.
+The **Download Design discovery report** button there exports the exact report plus
+publication metadata/build identification for diagnosis; it contains question
+text and evidence IDs, so review it before sharing. The older job-based discovery
+diagnostic export is not a measurement of these independent Design requests.
+
+Valid results create ordinary **pending** cards in one expected-revision
+transaction after collection stops. All batches use the same frozen specification.
+Prior draft question texts enter subsequent prompts as unverified navigation,
+never decisions/citations; normalized exact cross-batch duplicates reject.
+The store independently revalidates every completed report, ownership and the
+aggregate target before publishing. Stop/failure retains and can publish compatible
+earlier completed batches, never the cancelled/failed batch. Stale evidence publishes
+nothing. Requirements, original human sources, existing jobs and decisions
+are not rewritten. The cards use the existing answer/help/deferral/delegation/
+submission pipeline. Their stable UUIDs bind the original report, frozen identity,
+exact question and owning feature under `reqwizit-design-question-v1`. Re-reading
+the same already-published result acknowledges those IDs without another revision
+or overwriting later answers/retirement. Partial identity collisions reject.
+
+The small `experiments/design-heads/<project-id>.json` format-1 head retains
+the latest request and last compatible completed checkpoint, not full reports.
+No directory/history scan is needed. A failed/exhausted request never discards
+the previous checkpoint and therefore cannot silently restart exhausted scenarios.
+When input changes, previous reviews remain dated; there is no cross-revision
+semantic reuse. To adopt an earlier same-revision terminal or Specification-panel
+checkpoint, open the same Logs diagnostics and expand **Reuse an existing
+exploration checkpoint**, then enter its
+report ID before Discover. This is consumed once; it cannot replace a newer
+current Design checkpoint with older paid progress.
+
+Older Design-format-1/2 results retain their original validation and stable
+question IDs, including saved-result recovery without inference. Continuing a
+matching old report preserves its broad category/finding/target progress and
+imports only that selected report's up to two exact concrete review explanations
+as navigation memory. It does not scan older reports, invent missing topic history,
+rewrite paid files or mark legacy categories newly reviewed. Subsequent Design
+requests use the new opportunity protocol even if all legacy categories were
+exhausted. Separate terminal/Specification scenario passes retain their old behavior.
+
+Deterministic tests cover source-grounded thin features, ownership/citations,
+topic repetition and rotation, bounded 1,000-feature priority selection, old-result
+continuation/recovery and stale/failed reply preservation. These are structural
+checks, **not live useful-question yield qualification**. No new provider calls or
+installer qualification are implied.
+
+Historical 2026-12-03 verification: `npm run check`, 104 exploration tests, 23 browser
+service tests, both dedicated Design/Specification Playwright checks (including
+UI builds), and `git diff --check` pass. The full `npm test` invocation reached its
+120-second runner timeout during `pretest`; it is not recorded as passing. No
+live model inference or rebuilt desktop installer was exercised.
+
+Legacy Design requests use **format-2 browser receipts**, with the original Design
+limits/source report and optional question-publication revision/IDs. Updated requests
+use format 3 with the original target, limits, pending count, start time, bounded
+round reservations, found count, stop reason and aggregate publication IDs.
+Older callers omitting the new collection-policy field still get one Design-2
+review; saved grants are never implicitly widened. Generic
+read-only reviews keep format 1. On interruption, inspect saved work rather than
+repeating inference. The main screen's **Show saved questions** action (labelled
+**Recover saved Design questions without another model call** in technical controls)
+can publish compatible completed reports or acknowledge IDs already committed
+before a lost response, without resuming collection or spending allowance.
+Collection recovery inspects only its at most 50 exact reserved reports, not the
+archive. Stale, cancelled, failed, read-only or future-format individual batches
+cannot authorize cards. Empty collections do not write a project revision.
+
+### Preparation efficiency (2026-12-04)
+
+The supplied Design-2 capture shows 7.16/8.36/27.38 seconds in export/setup, 49–60
+tool calls and one 60-call abort without a final reply. These are observations,
+not proof that file IO explains all latency. Fresh export and exact stream-hash
+verification now use at most eight owned file operations and create each distinct
+directory once. Failures/cancellation await outstanding operations; originals,
+manifest bytes and content fingerprints are unchanged.
+
+One owned collection projects current originals once and shares the immutable
+workspace/catalog across reviews. Its source export is written or verified once;
+subsequent batches reuse that exact in-memory preparation, with no repeated
+whole-export verification/write inside the owner. A new click/process still
+revalidates saved exports. Tools never trust cached disk contents for model reads.
+Search caches retain at most 4,000,000 lowercase UTF-16 characters plus eight query
+rankings/20,000 record references; pagination can reuse exact rankings without
+rescanning bodies. Caches grant no citation authority and disappear with the owner.
+`tools.searchCache` counters are cumulative over that catalog's lifetime, not
+per-batch inference savings. Preparation timings distinguish initial projection,
+artifact work, verified-owner reuse and adapter duration (not pure inference).
+
+Deferring publication avoids a full project revision/workspace save per partial
+yield; a three-question fixture from four reviews writes exactly one revision and
+reuses one workspace object, with zero later export bytes. Deterministic checks
+cover bounded concurrency, 500-record export preservation, search reuse/bounds,
+tool-reserve credit, empty/partial continuation, Stop, stale/failure/duplicate
+handling and no-call recovery. Live end-to-end latency/useful-yield improvement
+and production installer qualification remain unverified.
+
+Current verification: both TypeScript checks, 143 discovery/service tests,
+89 storage/migration/API/log/snapshot tests, the full `npm run test:browser`
+lifecycle (including posttest checks), both CLI help commands and diff checks pass.
+All model adapters used for these checks are deterministic fixtures.
+
+Active polling reads only in-memory owner metadata, avoiding contention with
+atomic report/receipt replacement on Windows. After ownership ends, status reads
+the exact bounded saved receipt/report; a single local reread distinguishes a
+final receipt replacement from genuine interruption. This never retries inference.
+
+Initial interpretation, folder initialization, direct-provider discovery, answer
+processing, and resuming existing queued/coordinated/legacy work retain their
+original contracts and allowances. The new route applies to fresh manual Design
+actions only; it does not widen old continuous grants. Terminal-only discovery
+and separate Specification review are not silently repurposed into publication.
 
 ## Why
 
@@ -30,7 +208,7 @@ panel or loading a report starts no model work. Check the allowance-consent box,
 then **Start specification review** to request two feature/scenario pairs. The
 saved model must be an OpenCode selection; direct accounts are never switched.
 The panel has progress and **Stop specification review**; switching tabs exposes
-a separate active-review stop card. Backend shutdown cancels its owned review.
+the shared running-task card with a plain **Stop** button. Backend shutdown cancels its owned review.
 
 Paste an existing `spec-exploration-…` directory name into **Saved report ID** and
 load it to inspect earlier terminal or browser work in the same data directory.
@@ -65,12 +243,14 @@ read, never the model request.
 
 There is no directory-wide report scan, automatic cleanup or new work on routine
 project refresh. The backend permits one review per project/two across that
-backend. Only an open panel with an active request polls its bounded report every
-two seconds; closed/finished panels do not poll. The regular project snapshot adds
+backend. Open active panels poll owner metadata every two seconds, then load the
+bounded saved receipt/report at completion; closed/finished panels do not poll.
+The regular project snapshot adds
 only in-memory active-review metadata. Existing 16 MiB artifact and 128,000-byte
 HTTP request bounds apply; oversized originals/repair payloads fail explicitly,
 not by truncation. Existing reports, fingerprints, SQLite and portable formats
-are unchanged. Multi-backend/terminal coordination remains outside this pilot;
+are unchanged. Active polling now uses owner memory rather than opening files
+being replaced; completed/historical results are loaded explicitly. Multi-backend/terminal coordination remains outside this pilot;
 do not run independent concurrent reviews against the same paid checkpoint.
 
 The deterministic browser check covers consent, zero-call opening/reload,

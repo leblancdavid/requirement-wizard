@@ -21,13 +21,42 @@ import { emptyExecution, type ExecutionConfig } from "../core/execution.js";
 import { assessmentCaptureFingerprint, assessmentFootprint } from "./assessment.js";
 import { captureWorkspace } from "./scan.js";
 import { definitionQuestionTask } from "../core/readiness-questions.js";
-import { definitionInputKey } from "../core/definition-identity.js";
+import { definitionInputKey, definitionInputKeyIndex } from "../core/definition-identity.js";
+import { changeGuardKey } from "../core/definition-change-guard.js";
 import { DiscoveryQueue } from "../service/queue.js";
 import { runReadinessStages } from "../service/readiness-stages.js";
 
 const parent = resolve(".reqwizit-state/tests"); mkdirSync(parent, { recursive: true });
 const selection = { providerID: "openai", modelID: "fixture", connectionID: "local-private-account" } as const;
 const config: ExecutionConfig = { repository: "fixture/project", strategy: "main", branch: "implementation", providerID: "openai", modelID: "fixture", checks: ["node --version"], dependencies: {} };
+test("publication identity reuse hashes repeated exact scopes once and keeps bounded metadata without caching evidence bodies", () => {
+  const f = fixture();
+  try {
+    const project = { ...f.project, sources: [...f.project.sources, ...Array.from({ length: 1000 }, (_, i) => ({
+      ...f.project.sources[0]!, id: `identity-source-${i}`, text: `Original decision ${i} ${"exact evidence ".repeat(20)}`,
+    }))] };
+    const before = JSON.stringify(project), index = definitionInputKeyIndex(project);
+    const areas = [{ epicID: "project", evidenceIDs: [project.sources[0]!.id, "identity-source-3"] }];
+    const expected = changeGuardKey(project, areas), direct = definitionInputKey(project, "project", areas[0]!.evidenceIDs);
+    for (let i = 0; i < 400; i++) {
+      const reordered = [...areas[0]!.evidenceIDs].reverse();
+      assert.equal(index.key("project", [...reordered, reordered[0]!]), direct);
+      assert.equal(changeGuardKey(project, areas, index.key), expected);
+    }
+    assert.equal(index.profile.computations, 1); assert.equal(index.profile.hits, 799);
+    for (let i = 0; i < 400; i++) index.key("project", [`identity-source-${i}`]);
+    assert.ok(index.profile.entries <= 256); assert.ok(index.profile.keyCharacters <= 131072);
+    assert.equal(index.key("project", areas[0]!.evidenceIDs), direct, "Evicted scopes recompute exactly");
+    const changed = { ...project, sources: project.sources.map((s, i) => i ? s : { ...s, text: "New human decision" }) };
+    assert.notEqual(definitionInputKeyIndex(changed).key("project", areas[0]!.evidenceIDs), direct);
+    assert.equal(JSON.stringify(project), before);
+    const large = Array.from({ length: 1000 }, (_, i) => `missing-${i}-${"x".repeat(40)}`);
+    const bounded = definitionInputKeyIndex(project);
+    assert.equal(bounded.key("project", large), definitionInputKey(project, "project", large));
+    assert.equal(bounded.profile.entries, 0, "Oversized scope keys are not retained or truncated");
+  } finally { f.cleanup(); }
+});
+
 function fixture() {
   const directory = mkdtempSync(join(parent, "portable-")), root = join(directory, "repo"); mkdirSync(root);
   const database = join(directory, "source.sqlite"), store = new ProjectStore(database);

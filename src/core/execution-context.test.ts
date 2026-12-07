@@ -6,6 +6,8 @@ import { implementationSkill, skillDocument } from "./execution-skills.js";
 import { assessmentCurrent, assessmentFreshness, createExecutionIndex, deliveredRequirement, emptyExecution, executionConfigSchema } from "./execution.js";
 import { requirementFingerprint } from "./implementation.js";
 import { assessmentCompatibility, decisionIdentity } from "./assessment-identity.js";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 
 function project() {
   return projectSchema.parse({ id: "project", name: "Context fixture", revision: 1, model: { providerID: "openai", modelID: "fixture" }, summary: "", goals: [], actors: [], assumptions: [],
@@ -28,6 +30,14 @@ function project() {
     ],
   });
 }
+
+test("repeated publication indexes fit a capped heap without copying current evidence per requirement", () => {
+  const child = spawnSync(process.execPath, ["--max-old-space-size=128", "--import", "tsx", resolve("scripts/check-execution-index-memory.ts")],
+    { encoding: "utf8", timeout: 60000, windowsHide: true });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+  assert.match(child.stdout, /three retained 96-requirement indexes/);
+});
 
 test("assessment freshness follows relevant answers, notes and dependency guardrails rather than project revision", () => {
   const p = project(), state = emptyExecution(), fingerprint = assessmentContextFingerprint(p, "target");
@@ -85,6 +95,50 @@ test("freshness explains code/model/workflow invalidation separately from result
   assert.equal(assessmentFreshness(p, state, "target").reason, "code", "A newer capture invalidates dated evidence even if another scoped attempt failed");
   assert.equal(state.assessments.target.status, "missing", "The dated result remains available");
   assert.equal(assessmentFreshness(p, state, "target", { ...a, head: "new-head", captureFingerprint: "new-capture" }).status, "current");
+});
+
+test("execution index caches exact verdicts for every saved scope without retaining expanded contexts", () => {
+  const p = project(), state = emptyExecution();
+  const current = assessmentContextFingerprint(p, "target");
+  const base = { status: "complete" as const, explanation: "Saved evidence", evidenceIDs: [], scenarios: [],
+    fingerprint: requirementFingerprint(p.requirements[0]!), head: "head", capturedAt: "now", files: [], omissions: 0, verified: false };
+  state.assessments.target = { ...base, scope: "workspace", contextFingerprint: "old aggregate" };
+  state.workspaceAssessments = { target: { ...base, scope: "workspace", contextFingerprint: current } };
+  state.mainAssessments = { target: { ...base, scope: "main", contextFingerprint: "old main" } };
+  state.delivered.target = { fingerprint: base.fingerprint, contextFingerprint: current, main: "head", at: "now", repository: "fixture/repository", checks: [] };
+  let evidenceReads = 0;
+  const source = p.sources[0]!, text = source.text;
+  Object.defineProperty(source, "text", { enumerable: true, get() { evidenceReads++; return text; } });
+  const index = createExecutionIndex(p, state);
+  assert.equal(index.matchesContext("target", "old aggregate"), false);
+  const firstReads = evidenceReads; assert.ok(firstReads > 0);
+  for (let i = 0; i < 60; i++) {
+    assert.equal(index.matchesContext("target", current), true);
+    assert.equal(index.matchesContext("target", "old main"), false);
+    assert.equal(index.matchesContext("target", "old aggregate"), false);
+  }
+  assert.equal(evidenceReads, firstReads, "One expansion compares all existing aggregate/workspace/main/delivery fingerprints");
+  assert.equal(index.matchesContext("target", current + " "), false, "Even a one-character difference must fail exact comparison");
+  const unknownReads = evidenceReads;
+  assert.ok(unknownReads > firstReads);
+  assert.equal(index.matchesContext("target", current + " "), false);
+  assert.ok(evidenceReads > unknownReads, "Arbitrary caller fingerprints must not grow the saved-state cache");
+  assert.equal(index.matchesContext("missing", current), false);
+  p.sources[0]!.id = "changed-original";
+  assert.equal(createExecutionIndex(p, state).matchesContext("target", current), false, "A new immutable project index recomputes evidence rather than reviving a prior match");
+});
+
+test("missing mandatory evidence stays stale and failed known comparisons are cached", () => {
+  const p = project(), state = emptyExecution();
+  let reads = 0;
+  Object.defineProperty(p.requirements[0]!, "sourceIDs", { enumerable: true, get() { reads++; return ["missing-original"]; } });
+  state.assessments.target = { status: "complete", explanation: "Dated result", evidenceIDs: [], scenarios: [], fingerprint: "original",
+    contextFingerprint: "saved", head: "head", scope: "workspace", capturedAt: "then", files: [], omissions: 0, verified: false };
+  const index = createExecutionIndex(p, state);
+  assert.equal(index.matchesContext("target", "saved"), false);
+  const failedReads = reads; assert.ok(failedReads > 0);
+  for (let i = 0; i < 60; i++) assert.equal(index.matchesContext("target", "saved"), false);
+  assert.equal(reads, failedReads);
 });
 
 test("compatible workflow upgrades preserve decisions while semantic incompatibility requires reassessment", () => {

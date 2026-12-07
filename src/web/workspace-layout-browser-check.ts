@@ -115,7 +115,7 @@ try {
   // immediately available to keyboard users without starting any work.
   const discover = footer.getByRole("button", { name: "Discover", exact: true });
   await expect(footer.locator("small")).toHaveCount(0);
-  await expect(discover).toHaveAccessibleDescription(/Find missing decisions.*Uses your AI plan/);
+  await expect(discover).toHaveAccessibleDescription(/Find unanswered decisions.*Uses your connected account/);
   await expect(discover).not.toHaveAttribute("title");
   await discover.hover();
   await page.waitForTimeout(600);
@@ -124,14 +124,14 @@ try {
   await page.waitForTimeout(2100);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await discover.hover();
-  await expect(page.getByRole("tooltip")).toContainText("Find missing decisions for all epics", { timeout: 4000 });
+  await expect(page.getByRole("tooltip")).toContainText("Find unanswered decisions for your project", { timeout: 4000 });
   await expect(page.getByRole("tooltip")).toBeInViewport();
   await discover.press("Escape");
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await footer.getByRole("combobox", { name: "Question batch target" }).focus();
   await page.keyboard.press("Tab");
   await expect(discover).toBeFocused();
-  await expect(page.getByRole("tooltip")).toContainText("Uses your AI plan");
+  await expect(page.getByRole("tooltip")).toContainText("Uses your connected account");
   await page.mouse.move(0, 0);
   await footer.getByRole("combobox", { name: "Filter by feature" }).focus();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
@@ -175,7 +175,7 @@ try {
   await footer.getByRole("combobox", { name: "Filter by feature" }).selectOption("project");
   const processAnswers = footer.getByRole("button", { name: "Process answers", exact: true });
   await expect(processAnswers).toBeEnabled();
-  await expect(processAnswers).toHaveAccessibleDescription(/across all epics.*no new discovery, web research or coding/);
+  await expect(processAnswers).toHaveAccessibleDescription(/up to 128 saved answers across all features.*Uses your connected account/);
   await expect(footer.getByRole("button", { name: "Discover", exact: true })).toHaveCount(0);
   await expect(footer.getByRole("combobox", { name: "Question batch target" })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -243,7 +243,7 @@ try {
   await assertActionBarPosition();
   await expect(refinementFooter.getByRole("button", { name: "Refine", exact: true })).toBeEnabled();
   await expect(refinementFooter.locator("small")).toHaveCount(0);
-  await expect(refinementFooter.getByRole("button", { name: "Refine", exact: true })).toHaveAccessibleDescription(/Uses your AI plan; no coding/);
+  await expect(refinementFooter.getByRole("button", { name: "Refine", exact: true })).toHaveAccessibleDescription(/You review changes before applying them.*Uses your connected account/);
   await page.route(analyzeRoute, async route => { requests.push(route.request().postDataJSON()); await route.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
   await refinementFooter.getByRole("combobox").selectOption("inbox");
   await refinementFooter.getByRole("button", { name: "Refine", exact: true }).click();
@@ -254,6 +254,15 @@ try {
   await refinementFooter.getByRole("combobox").selectOption("all");
   await page.unroute(analyzeRoute);
   const specification = page.getByRole("region", { name: "Requirement review", exact: true });
+  await expect(page.getByRole("tab", { name: /^Specification/ })).toHaveText("Specification1");
+  await specification.getByRole("button", { name: /^Current specification/ }).click();
+  await specification.getByRole("searchbox").fill("no matching requirement");
+  await refinementFooter.getByRole("combobox").selectOption("project");
+  await page.getByRole("tab", { name: /^Design/ }).click();
+  await page.getByRole("tab", { name: /^Specification/ }).click();
+  await expect(refinementFooter.getByRole("combobox")).toHaveValue("all");
+  await expect(specification.getByRole("button", { name: /^Needs your decision/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(specification.getByRole("searchbox")).toHaveValue("");
   if (await specification.locator(".feature-group").getAttribute("open") === null) await specification.locator(".feature-group > summary").click();
   if (await specification.locator(".review-card-heading").getAttribute("aria-expanded") !== "true") await specification.locator(".review-card-heading").click();
   await expect(specification.getByText("A report saves without a network", { exact: true })).toBeVisible();

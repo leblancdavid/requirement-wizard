@@ -21,10 +21,156 @@ recovery/continuous/epic-review browser checks remain unqualified: they stopped
 at reload navigation, removed review-limit copy and discovery-call-count
 expectations respectively.
 
+## Answer publication with saved code assessments (2026-12-05)
+
+An isolated read-only reproduction identified full expanded decision-context
+strings retained once per assessed requirement by the always-on progress index.
+Replacing the project after answer processing can overlap old and new indexes.
+The index now caches only exact-match booleans against original saved context
+strings; no decisions, histories, assessment semantics or fingerprints change.
+
+`npm run test:browser:renderer-memory -- --assessment-publication` exercises
+96 saved assessments with over 2 MiB of new shared decision evidence, across
+12 changed-revision processing/completed polls. It retained 12 MiB after warmup
+with stable DOM/listener counts. The isolated actual-data initial sample fell
+from 919 to 133 MiB; later refresh/Specification samples were about 185–190 MiB.
+These are short retained-heap measurements, not a full reproduction of the
+18.5-hour production failure. No model calls or user-project writes were made.
+See [details, compatibility and remaining costs](desktop.md#answer-publication-execution-cache-retention-2026-12-05).
+
+## Specification decision badge (2026-12-04)
+
+The Specification badge and **Needs your decision** filter exclude stale definition
+findings and findings with an already-saved clarification. Those records remain
+available under **Earlier findings and saved clarifications — not new decisions**,
+including saved-input recovery. Evidence lookup failures remain separate from
+product decisions. Clicking Specification with a nonzero badge opens pending
+decisions across all epics and clears review search/readiness filters, so earlier
+filters cannot hide the counted items. Counts are derived from refreshed snapshots;
+no saved data, assessment identity or migration format changes.
+
+## Renderer memory pressure (2026-12-04)
+
+Snapshot equality now compares immutable values without retaining JSON-string
+copies of full project, response and execution sections. Existing content tokens,
+equal-section identities, stale/cancelled response checks and local durable-save
+acknowledgements remain intact. No original evidence is omitted, no history is
+removed, and no persisted schema or assessment fingerprint changes.
+
+`npm run test:browser:renderer-memory` runs 60 changed-revision polls against an
+isolated synthetic 17.6-million-character project. Add `-- --history-heavy` for
+a 15.4-million-character project with 17.3 million response characters.
+Test-only garbage collection measures retained heap and DOM/listener counts;
+the test never opens user stores or invokes models. The first fixture fell from
+107 to 56 MiB retained heap; the history-heavy fixture stayed at 66 MiB after
+warmup. These short synthetic checks do not reproduce the reported 75-minute
+renderer OOM or establish peak/production memory limits.
+See [desktop evidence and native memory diagnostics](desktop.md#renderer-out-of-memory-investigation-2026-12-04).
+
+## Correcting a rejected AI draft with saved decisions (2026-12-04)
+
+When a same-scope draft was rejected after using an already-saved conflict
+decision, **Correct draft using saved decisions · uses AI** offers one bounded
+correction instead of requiring another human choice. It is not selected or run
+automatically. The action explicitly allows up to four corrective requests and
+then rechecks the changed draft against every original evidence batch, with up
+to four requests per check. Original reads, rejected replies, decisions and spent
+attempts remain saved; genuine ambiguity can still block. A correction cannot
+renew itself or expand the decision's write scope.
+
+The updated API requires a distinct correction-policy consent; old generic
+additional-request clients cannot silently authorize this workflow. Reload,
+startup and status do not start it. See [compatibility and recovery](migrations.md#scoped-decision-ancestry-and-explicit-draft-correction-2026-12-04).
+The dedicated deterministic UI check is
+`npx tsx src/web/saved-response-conflict-browser-check.ts --correct-draft`
+after `npm run build:ui`; it is also included in
+`npm run test:browser:saved-conflict`. It verifies consent and saved-history
+preservation without live inference.
+
+## Faster discovery toward a question target (2026-12-04)
+
+Normal updated **Discover/Find more** sends an explicit target-collection grant.
+It continues through new-area reviews until the selected pending-question count
+is reached, Stop is pressed, or a safety stop occurs (50 reviews, 15 minutes,
+exhausted memory, failure or stale input). New v2 grants continue past consecutive
+empty reviews; older v1 grants retain their original three-empty stop.
+Progress shows how many questions are ready; a shortfall explains that supported
+choices were not found or a limit was reached. Failed batches are not retried.
+Changing the target still starts no work.
+
+The engine reuses its frozen preparation/export and bounded search caches,
+limits file operations to eight at a time, and publishes valid completed questions
+together in one revision. Stop/failure retains compatible earlier results; human
+edits prevent stale publication. Technical Logs controls list the exact reserved
+reviews and provide no-inference saved-result recovery. Old clients without the
+new policy and old paid receipts retain their single-review behavior. See
+[limits, measurements and compatibility](specification-exploration.md#normal-design-discovery).
+
+## Plain-language Design workspace (2026-12-03)
+
+Design no longer shows the engine explanation, checkpoint inputs, raw completion
+states, report/export buttons or a permanent successful-run banner. New questions
+appear as normal cards. An empty search changes the existing empty-state heading
+to **No new questions found in this review**; additional empty searches with
+existing questions show only a short notice. The running card says **Finding
+questions…** with **Stop**. The bottom running toast includes the shared activity
+spinner, respecting reduced-motion preferences. Failures/interruption and saved-question recovery use
+plain language rather than raw runtime diagnostics.
+
+Account/provider/model details stay in Settings, not the normal workspace header.
+Discover, Find more, Process answers and Refine tooltips describe the user action
+and connected-account usage rather than tool budgets or internal pipelines.
+Their underlying permissions, limits and processing paths are unchanged.
+
+Existing checkpoint/report/export/status controls remain under **Activity & logs
+→ Logs → Technical processing controls and retained preferences → Question
+discovery diagnostics**. This disclosure mounts lazily; closed controls do not
+add status polling or model calls. The normal Design status reader records a
+bounded, credential-redacted **Question search** entry in the existing loaded
+logs, so ordinary log exports include the latest Design result without putting
+diagnostics on the main screen. The original report remains authoritative.
+
+No stored project/receipt/checkpoint format, fingerprint, paid attempt or saved
+decision is changed by this presentation follow-up. The dedicated browser check
+covers plain idle/success/empty/stop states, no visible engine controls,
+Settings-only account details, Logs-only diagnostics/download, normal question
+answers, project switching, reload and mobile. Fixtures make no live model calls.
+
+## Whole-specification questions in Design (2026-12-03)
+
+Fresh Design reviews are opportunity-first: map intended user activities, propose
+consequential unfinished choices, then check saved decisions before producing
+cards. Priority areas rotate using bounded metadata; thin features can cite
+original human intent without a pre-existing requirement. Concrete topic memory
+replaces broad normal/failure/recovery completion for this route only. Existing
+reports, checkpoints and saved-question recovery remain supported; no extra UI
+controls or automatic model calls are added. See
+[protocol and upgrade limits](specification-exploration.md#normal-design-discovery).
+
+For interpreted OpenCode projects, normal **Discover/Find more** now routes to
+the whole-specification explorer and publishes validated normal pending question
+cards with options/evidence in one revision. Existing answer processing is reused.
+The original one-review grant is retained for old callers; updated clicks use the
+target collection described above. The selected
+feature and remaining pending-question target are respected, with at most five new
+questions per call. Stop owns the actual exploration worker, including after
+switching tabs; opening/reloading/status refresh makes no model call.
+
+The Design workspace shows questions and concise empty/error/interruption states.
+Technical controls in Logs retain saved-result publication recovery, exact report
+inspection and an optional source-report field to adopt a compatible older checkpoint; otherwise
+the latest compatible Design checkpoint is reused, without resetting it on failure
+or exhaustion. Original reports and human answers remain unchanged.
+
+Initial interpretation, direct accounts, existing continuous jobs and their
+resumption keep their old routes/allowances; account selection is never switched.
+The separate Specification experiment remains read-only unless a human approves a
+repair. See [normal Design limits and compatibility](specification-exploration.md#normal-design-discovery).
+
 The opt-in [specification exploration pilot](specification-exploration.md#browser-integration) now has a
 **Specification → Experimental specification exploration** browser panel with
 allowance consent, progress/stop, existing report loading, continuation and
-human repair preview/approval. Normal discovery is unchanged. Findings are
+human repair preview/approval. That separate panel remains opt-in/read-only. Findings are
 unverified and questions are not queued automatically. Existing terminal reports
 can be loaded by their directory ID without repeating model work.
 
@@ -155,6 +301,17 @@ and [SQLite/portable compatibility](migrations.md#connected-comparison-windows-2
 
 ## Conflict option citation failures (2026-12-03)
 
+The subsequent supplied failure loads the competing rule but measures **101,519 /
+96,000 characters**, stopping before inference. Fresh oversized guidance now tries
+the existing lossless shared-text, identifier and record-table encodings, accepting
+only reductions in the complete serialized packet (dictionaries/legends included).
+It does not drop supporting evidence, summarize human input, increase the budget
+or launch extra calls. Small packets stay unchanged; packets still too large
+after encoding remain blocked. A synthetic packet above 101k fits below 96k with
+exact round-trip preservation and unchanged bodies after 1,000 unrelated additions.
+The supplied metadata does not contain the actual evidence bodies, so packing
+success for that exact project remains unverified.
+
 Two supplied packaged-app help failures reported “Decision guidance cites evidence
 outside its detailed context.” Their exported details are truncated and do not
 contain rejected response wires, so the exact rejected citations are unknown.
@@ -171,9 +328,12 @@ missing support, budget failure and unchanged packet bodies with 1,000 unrelated
 requirements. Live option quality and recovery of the two failed replies remain
 unqualified.
 
-Verification: `npm run check`, all **146** tests across
+Verification: all **147** tests across
 `src/service/submission-stages.test.ts` and `src/service/question-help.test.ts`,
-and `git diff --check` passed. No live model requests or installer build were run.
+including existing reopen/reuse checks, passed before adding the separate
+identifier/record-table round-trip test. The subsequent **11** focused
+guidance-related tests, `npm run check` and `git diff --check` passed. No live model
+requests or installer build were run.
 
 ## Guided saved-response decisions (2026-11-30)
 

@@ -18,7 +18,7 @@ import { DiagnosticNotice } from "./diagnostic-notice.js";
 import { LogLink } from "./log-access.js";
 import { statusLabel } from "./user-messages.js";
 import { definitionDecisions } from "../core/definition-decisions.js";
-import { DefinitionDecisionCard, DefinitionReviewSuggestions } from "./definition-decisions.js";
+import { DefinitionDecisionCard, DefinitionReviewSuggestions, pendingDefinitionDecision } from "./definition-decisions.js";
 import { RequirementPairIssue, type ResolveRequirements } from "./requirement-resolution.js";
 import { ReviewReason, reviewReason } from "./review-reason.js";
 import { splitReferenceBlocker } from "../core/requirement-split.js";
@@ -185,7 +185,8 @@ export function ReviewQueue({ project, submissions, jobs = [], epicID, sending, 
   navigation?: { itemID: string; request: number };
 }) {
   const allDefinitionFindings = useMemo(() => definitionDecisions(project, jobs).filter((f) => epicID === "all" || f.epicID === epicID), [project, jobs, epicID]);
-  const definitionFindings = useMemo(() => allDefinitionFindings.filter((f) => !f.evidenceIssue), [allDefinitionFindings]);
+  const definitionFindings = useMemo(() => allDefinitionFindings.filter((f) => pendingDefinitionDecision(f, submissions)), [allDefinitionFindings, submissions]);
+  const retainedDefinitionFindings = useMemo(() => allDefinitionFindings.filter((f) => !f.evidenceIssue && !pendingDefinitionDecision(f, submissions)), [allDefinitionFindings, submissions]);
   const [filter, setFilter] = useState<ReviewFilter>(() => reviewItems(project, submissions, "pending").length || definitionFindings.length ? "pending" : "current");
   const filterChosen = useRef(false);
   const [readinessFilter, setReadinessFilter] = useState<ReviewReadiness | "all">("all");
@@ -481,6 +482,7 @@ export function ReviewQueue({ project, submissions, jobs = [], epicID, sending, 
     {focusRequirementID && !focused && <p role="status">This requirement is no longer available. Its saved attempts remain in history.</p>}
     {message && <p className="save-notice" role="status">{message}</p>}
     {!focusRequirementID && allDefinitionFindings.some((f) => f.evidenceIssue) && <details className="save-notice" aria-label="Review evidence problems"><summary>Review evidence problems — not product decisions</summary><p>These reviews need evidence lookup or technical attention, not another answer from you. They do not count as decisions waiting for clarification.</p>{allDefinitionFindings.filter((f) => f.evidenceIssue).map((finding) => <DefinitionDecisionCard key={finding.id} finding={finding} project={project} submissions={submissions} submit={submit} disabled={disabled} />)}</details>}
+    {!focusRequirementID && retainedDefinitionFindings.length > 0 && <details className="save-notice" aria-label="Earlier definition findings"><summary>Earlier findings and saved clarifications — not new decisions</summary>{retainedDefinitionFindings.map((finding) => <DefinitionDecisionCard key={finding.id} finding={finding} project={project} submissions={submissions} submit={submit} disabled={disabled} processBlocking={processBlocking} drafts={definitionDrafts} clarify={clarifyDefinition} />)}</details>}
     {!focusRequirementID && clarifyDefinition && <DefinitionReviewSuggestions project={project} submissions={submissions} jobs={jobs} epicID={epicID} disabled={disabled} clarify={clarifyDefinition} />}
     {visibleFindings.length > 0 && <section aria-label="Definition findings needing review"><h3>Definition findings needing review</h3><p>These reviews stopped before finishing. Let AI help identify the next decision rather than writing a correction from assessment prose.</p>{visibleFindings.map((finding) => <DefinitionDecisionCard key={finding.id} finding={finding} project={project} submissions={submissions} submit={submit} disabled={disabled} processBlocking={processBlocking} drafts={definitionDrafts} clarify={clarifyDefinition} />)}</section>}
     {!focusRequirementID && !visible.length && !visibleFindings.length && !history.length && filter !== "submitted" && <div className="empty-card"><h3>{filter === "current" ? "No current specification requirements yet." : filter === "pending" ? pending.length || definitionFindings.length ? "No items match this readiness filter." : "No requirements waiting for review." : filter === "refinements" ? "No refinements waiting for review." : "No reviewed requirements yet."}</h3><p>{filter === "pending" && (pending.length || definitionFindings.length) ? "Choose All to see requirements and findings needing attention." : filter === "refinements" ? "Use Improve requirements under More actions to check existing wording. Earlier decisions remain in History." : "Keep answering in Design. Clear answers update the specification without a second approval."}</p></div>}

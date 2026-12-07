@@ -1,5 +1,33 @@
 # Lossless local database compaction
 
+## Repeated continuation-selection identity reuse (2026-12-07)
+
+Publication now uses one bounded exact definition-input key index across ordinary
+selection, assessment-expanded scopes and shared-change guards. Repeated scopes
+previously rebuilt/hashed the same current evidence for each historical job on
+the expanded/guard paths. Cache keys contain a feature ID and sorted unique
+evidence IDs; this reflects the existing set-based inclusion semantics, not a
+new interpretation of record order. The original v1 digest function and guard
+area sequence are unchanged.
+
+The index is owned by one immutable invocation, holds at most 256 entries and
+131,072 UTF-16 key characters, and does not retain evidence bodies or carry
+identities across edits/startup. Oversized scopes bypass admission; evicted scopes
+recompute. High-cardinality scope streams can therefore still repeat computation.
+No cache table, paid result invalidation, evidence pruning or startup work is added.
+Portable continuation selection/deltas/artifacts otherwise retain their original
+behavior. A full incremental artifact exporter is not implemented by this change.
+
+`npm run benchmark:continuation` measures a synthetic 1,000-record/400-repeated-guard
+workload at **1,794.6 ms direct / 6.3 ms with reuse** in one run. A separate
+work-count test observes **one computation / 799 hits** over 800 key requests,
+checks exact direct digest/guard equality, bounded eviction, large-key bypass and
+changed-project identity. These microbenchmark results do not establish a
+production 22-second-save speedup, peak memory reduction or AI-token improvement.
+The benchmark's historical snapshot fixture now includes the current disposable
+source-digest table and revision view, rather than failing on missing test tables.
+
+
 ## Reuse temporary object-entry pairs for sharing signatures (2026-12-01)
 
 The primitive-signature slice was committed/pushed as `7013d2c`. A fresh profile

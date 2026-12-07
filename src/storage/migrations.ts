@@ -7,6 +7,7 @@ import { validateOrganizationJob } from "../core/organization-check.js";
 import { organizationReviewSchema } from "../core/epics.js";
 import { answerGroupWorkSchema, answerGroupStageSchema } from "../core/answer-group.js";
 import { submissionWorkSchema } from "../core/submission-stages.js";
+import { readinessLookupPolicySchema } from "../core/readiness-stages.js";
 import { questionUpdateTargetsSchema, questionHelpRequestSchema, questionHelpResponseSchema } from "../core/model.js";
 import { decisionIdentity, executionSchemaVersion } from "../core/assessment-identity.js";
 import type { ExecutionState } from "../core/execution.js";
@@ -577,6 +578,37 @@ const migrations = [{ version: 2, name: "execution-schema-and-assessment-identit
 } }, { version: 114, name: "idempotent-scoped-candidate-loads", apply() {
   // New marked loads tolerate redundant IDs within the same charged attempt.
   // Old paid policies, requests, evidence keys and completed results are retained.
+} }, { version: 115, name: "seeded-discovery-and-explained-checks", apply() {
+  // Reader fence only. Fresh proposal windows and explained checks opt in;
+  // historical paid packets, verdicts, attempts and completed work stay exact.
+} }, { version: 116, name: "explicit-unavailable-candidate-comparisons", apply() {
+  // New unavailable-scoped-v6 loads preserve the exact paid request but keep
+  // out-of-union originals unread. Ranked searches are marked per paid entry.
+  // Older strict loads, ALL-term searches and spent attempts retain exact replay.
+} }, { version: 117, name: "saved-response-schema-inventory-packets", apply(db: Database.Database) {
+  // Reader fence + bounded metadata index only. Paid work, original layouts,
+  // contexts and optimistic revisions are never rewritten at startup.
+  db.exec(`CREATE INDEX IF NOT EXISTS startup_jobs_submission_packet_policy ON jobs
+    ((json_extract(payload, '$.submissionWork.packetPolicy.format')))
+    WHERE json_type(payload, '$.submissionWork.packetPolicy') IS NOT NULL;`);
+} }, { version: 118, name: "clarification-schema-inventory-packets", apply(db: Database.Database) {
+  // New, unstarted overflow layouts only. Existing paid work is not repacked.
+  db.exec(`CREATE INDEX IF NOT EXISTS startup_jobs_readiness_lookup_policy ON jobs
+    ((json_extract(payload, '$.readinessWork.lookupPolicy')))
+    WHERE json_type(payload, '$.readinessWork.lookupPolicy') IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS startup_jobs_submission_decision_support ON jobs
+    ((json_extract(payload, '$.submissionWork.proposalRead.decisionSupport')))
+    WHERE json_type(payload, '$.submissionWork.proposalRead.decisionSupport') IS NOT NULL;`);
+} }, { version: 119, name: "saved-decision-lineage-and-explicit-draft-correction", apply(db: Database.Database) {
+  // Metadata index + reader fence. No paid context or decision text is rewritten.
+  db.exec(`CREATE INDEX IF NOT EXISTS startup_jobs_submission_draft_repair ON jobs
+    ((json_extract(payload, '$.submissionWork.draftRepair.format')))
+    WHERE json_type(payload, '$.submissionWork.draftRepair') IS NOT NULL;`);
+} }, { version: 120, name: "linked-question-original-proposal-seeds", apply(db: Database.Database) {
+  // Reader fence only; old paid contexts, receipts and attempts are unchanged.
+  db.exec(`CREATE INDEX IF NOT EXISTS startup_jobs_submission_seed_policy ON jobs
+    ((json_extract(payload, '$.submissionWork.proposalRead.seedPolicy')))
+    WHERE json_type(payload, '$.submissionWork.proposalRead.seedPolicy') IS NOT NULL;`);
 } }];
 
 /** Ordered, synchronous, transactional startup upgrades; never performs model calls
@@ -742,10 +774,35 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       submissionWorkSchema.shape.proposalRead.unwrap().parse(JSON.parse(row.proposal));
     }
     for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.draftRepair') AS BLOB)) <= 524288
-      THEN json_extract(payload, '$.submissionWork.draftRepair') END AS repair FROM jobs
+      THEN json_extract(payload, '$.submissionWork.draftRepair') END AS repair FROM jobs INDEXED BY startup_jobs_submission_draft_repair
       WHERE json_type(payload, '$.submissionWork.draftRepair') IS NOT NULL`).iterate() as Iterable<{ repair: string | null }>) {
       if (!row.repair) throw new Error("Unsupported saved-response correction checkpoint. Saved work was not overwritten.");
       submissionWorkSchema.shape.draftRepair.unwrap().parse(JSON.parse(row.repair));
+    }
+    for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.readinessWork.lookupPolicy') AS BLOB)) <= 128
+      THEN json_extract(payload, '$.readinessWork.lookupPolicy') END AS policy
+      FROM jobs INDEXED BY startup_jobs_readiness_lookup_policy
+      WHERE json_type(payload, '$.readinessWork.lookupPolicy') IS NOT NULL`).iterate() as Iterable<{ policy: string | null }>) {
+      readinessLookupPolicySchema.parse(row.policy);
+    }
+    for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.proposalRead.decisionSupport') AS BLOB)) <= 128
+      THEN json_extract(payload, '$.submissionWork.proposalRead.decisionSupport') END AS policy
+      FROM jobs INDEXED BY startup_jobs_submission_decision_support
+      WHERE json_type(payload, '$.submissionWork.proposalRead.decisionSupport') IS NOT NULL`).iterate() as Iterable<{ policy: string | null }>) {
+      z.enum(["named-conflict-originals-v1", "decision-lineage-v1"]).parse(row.policy);
+    }
+    for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.proposalRead.seedPolicy') AS BLOB)) <= 128
+      THEN json_extract(payload, '$.submissionWork.proposalRead.seedPolicy') END AS policy
+      FROM jobs INDEXED BY startup_jobs_submission_seed_policy
+      WHERE json_type(payload, '$.submissionWork.proposalRead.seedPolicy') IS NOT NULL`).iterate() as Iterable<{ policy: string | null }>) {
+      z.literal("linked-question-originals-v1").parse(row.policy);
+    }
+    for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.packetPolicy') AS BLOB)) <= 4096
+      THEN json_extract(payload, '$.submissionWork.packetPolicy') END AS policy
+      FROM jobs INDEXED BY startup_jobs_submission_packet_policy
+      WHERE json_type(payload, '$.submissionWork.packetPolicy') IS NOT NULL`).iterate() as Iterable<{ policy: string | null }>) {
+      if (!row.policy) throw new Error("Unsupported saved-response packet policy. Saved work was not overwritten.");
+      submissionWorkSchema.shape.packetPolicy.unwrap().parse(JSON.parse(row.policy));
     }
     for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.verification') AS BLOB)) <= 4194304
       THEN json_extract(payload, '$.submissionWork.verification') END AS verification FROM jobs
@@ -771,7 +828,8 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
         OR json_type(payload, '$.retrievalWork.epicStages.emptyCompletion') IS NOT NULL
          OR json_type(payload, '$.retrievalWork.epicStages.linkedEvidence') IS NOT NULL
           OR json_type(payload, '$.retrievalWork.epicStages.discoveryPolicy') IS NOT NULL
-         OR json_type(payload, '$.retrievalWork.epicStages.candidateAccess') IS NOT NULL
+          OR json_type(payload, '$.retrievalWork.epicStages.candidateAccess') IS NOT NULL
+          OR json_type(payload, '$.retrievalWork.epicStages.proposalWindowPolicy') IS NOT NULL
         OR json_type(payload, '$.retrievalWork.epicStages.citationCorrections') IS NOT NULL`).iterate() as Iterable<{ work: string | null }>) {
       if (!row.work) throw new Error("Unsupported empty-proposal checkpoint. Saved work was not overwritten.");
       epicStagesSchema.parse(JSON.parse(row.work));

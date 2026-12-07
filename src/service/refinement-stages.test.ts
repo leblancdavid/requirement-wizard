@@ -111,6 +111,60 @@ test("no-change refinement reads every batch once, skips empty-proposal verifica
     queue.resume(f.project.id, { refinementOnly: true }); await queue.wait(f.project.id); assert.equal(calls, w.batches.length, "Completed no-change check must not repeat");
   } finally { await queue.close(); f.store.close(); }
 });
+test("all-keep refinement retains its required checks and publishes an equivalent initial empty draft", async () => {
+  const f = fixture(); let calls = 0;
+  try {
+    const job = await new DiscoveryService(f.store, { async analyze(_p, { context }) {
+      calls++;
+      return context.manifest.refinementStage!.phase === "read" ? { refinementKeep: true }
+        : { refinementCheck: { valid: true, reason: "No changes; exact originals preserved" } };
+    } }).analyze(f.project.id, f.project.revision, { refinementOnly: true, recordIDs: [f.requirementID] });
+    assert.equal(job.status, "completed", job.diagnostic);
+    assert.equal(calls, job.refinementWork!.batches.length * 2);
+    assert.ok(!refinementNoChangeComplete(job.refinementWork!));
+    assert.deepEqual(f.store.get(f.project.id).requirements, f.project.requirements);
+    assert.equal(f.store.get(f.project.id).refinements.length, 0);
+  } finally { f.store.close(); }
+});
+
+test("paid all-keep reads and successful checks survive reopen and publish with zero inference despite initial-draft property order", async () => {
+  mkdirSync(resolve(".reqwizit-state/tests"), { recursive: true });
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/refinement-all-keep-")), file = join(directory, "state.sqlite");
+  const f = fixture(file); let store = f.store;
+  try {
+    const m = refinementMaterials(f.project, f.requirementID), w = planRefinementStages(m);
+    const old = store.beginJob(f.project.id, f.project.revision).job; store.claimJob(old.id, Date.now() + 60000);
+    let draft = replayRefinementStages(m, w).draft, context = refinementStageContext(m, w, draft);
+    while (refinementStep(w) < w.batches.length * 2) {
+      context = refinementStageContext(m, w, draft); w.attempts++;
+      draft = acceptRefinementStage(m, w, draft, context.manifest.refinementStage!.phase === "read"
+        ? { refinementKeep: true } : { refinementCheck: { valid: true, reason: "No proposed change; exact originals preserved" } }, old).draft;
+    }
+    context.manifest.includedIDs = m.evidenceIDs; context.manifest.omittedIDs = [];
+    context.manifest.refinementTarget = { requirementID: f.requirementID, fingerprint: reviewFingerprint(f.project.requirements[0]!) };
+    store.checkpointRefinement(old.id, w, context.manifest);
+    store.failJob(old.id, "failed", "Incomplete or changed refinement work cannot publish.");
+    const saved = store.getJob(old.id);
+    const ordered = Object.keys(draft);
+    assert.notDeepEqual(ordered, Object.keys((await import("../core/model.js")).analysisSchema.parse(draft)), "Reproduce the initial empty draft's different JSON property order");
+    for (let i = 0; i < 2; i++) {
+      store.close(); store = new ProjectStore(file);
+      assert.deepEqual(store.getJob(old.id), saved);
+      assert.deepEqual(replayRefinementStages(m, store.getJob(old.id).refinementWork!).draft, draft);
+    }
+    let calls = 0;
+    const completed = await new DiscoveryService(store, { async analyze() { calls++; throw new Error("Paid work must not repeat"); } })
+      .analyze(f.project.id, f.project.revision, { refinementOnly: true, recordIDs: [f.requirementID] });
+    assert.equal(completed.status, "completed", completed.diagnostic); assert.equal(calls, 0);
+    assert.deepEqual(completed.refinementWork!.receipts, saved.refinementWork!.receipts);
+    assert.deepEqual(store.getJob(old.id), saved);
+    assert.deepEqual(store.get(f.project.id).requirements, f.project.requirements);
+    assert.equal(store.get(f.project.id).refinements.length, 0);
+    const p = store.get(f.project.id), portable = decodePortable(renderWorkspace(p, undefined,
+      continuationState(p, store.jobs(p.id), [], revision => store.get(p.id, revision))), p.model);
+    assert.deepEqual(portable.continuation.jobs.find(j => j.id === completed.id)!.refinementWork, completed.refinementWork);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 test("a proposal discovered in the last evidence batch still requires every frozen-draft check", async () => {
   const f = fixture(), count = planRefinementStages(refinementMaterials(f.project, f.requirementID)).batches.length;
   let calls = 0;

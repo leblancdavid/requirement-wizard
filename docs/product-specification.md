@@ -183,6 +183,23 @@ three to five questions, prioritized by impact, uncertainty, and dependencies.
 - Re-evaluate outstanding questions after answers; retire irrelevant ones with a reason.
 - Avoid re-asking resolved questions unless new or conflicting information warrants it.
 
+The current manual OpenCode implementation now routes interpreted projects'
+Design Discover/Find more through whole-specification opportunity exploration.
+Updated explicit clicks collect toward the selected pending-question target through
+bounded new-area reviews, at most five new cards per review, then publish together.
+Stop and finite no-progress/time/round limits retain partial compatible work without
+inventing questions or retrying failed paid calls. Old one-review grants remain unchanged.
+Question publication validates complete-read citations and unambiguous feature
+ownership; these are structural guards, not semantic novelty proof. Empty reviews
+stop, and same-snapshot checkpoints can continue without resetting prior paid
+progress. Existing answer processing, direct routes, initial interpretation and
+saved coordinated grants remain unchanged. See
+[normal Design implementation and limits](specification-exploration.md#normal-design-discovery).
+Fresh reviews map intended activities and consequential unfinished choices before
+checking existing answers. They retain concrete topic memory rather than treating
+one scenario as a completed category; source-grounded thin features remain eligible.
+Useful-question yield still requires live qualification.
+
 **RW-009 — Scenario walkthroughs.** Explore happy paths, alternatives, and failures
 for important workflows.
 

@@ -2,21 +2,32 @@ import type { SnapshotTokens } from "../web/snapshot.js";
 
 // Keep equal sections referentially stable across JSON polling responses. Do not
 // compare only revisions: job/lease/workspace outcomes can change independently.
-const serialized = new WeakMap<object, string>();
-function signature(value: object) {
-  let text = serialized.get(value);
-  if (text === undefined) { text = JSON.stringify(value); serialized.set(value, text); }
-  return text;
+function equalJSON(before: unknown, after: unknown): boolean {
+  if (Object.is(before, after)) return true;
+  if (before === null || after === null || typeof before !== "object" || typeof after !== "object") return false;
+  if (Array.isArray(before) !== Array.isArray(after)) return false;
+  if (Array.isArray(before) && Array.isArray(after)) {
+    if (before.length !== after.length) return false;
+    for (let i = 0; i < before.length; i++) if (!equalJSON(before[i], after[i])) return false;
+    return true;
+  }
+  const left = before as Record<string, unknown>, right = after as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) if (!Object.hasOwn(right, key) || !equalJSON(left[key], right[key])) return false;
+  return true;
 }
 
-/** Inputs are immutable JSON snapshots; retained cache entries follow their lifetime. */
+/** Inputs are immutable JSON snapshots. Compare values without retaining a second
+ * serialized copy of every live project, submission history and execution section.
+ * Changed revisions/lengths short-circuit before reading large original bodies. */
 export function shareSnapshot<T extends object>(previous: T | null, next: T): T {
   if (!previous) return next;
   const result = { ...next };
   let unchanged = Object.keys(previous).length === Object.keys(next).length;
   for (const key of Object.keys(next) as (keyof T)[]) {
     const before = previous[key], after = next[key];
-    if (Object.is(before, after) || before !== null && after !== null && typeof before === "object" && typeof after === "object" && signature(before) === signature(after)) result[key] = before;
+    if (equalJSON(before, after)) result[key] = before;
     else unchanged = false;
   }
   return unchanged ? previous : result;

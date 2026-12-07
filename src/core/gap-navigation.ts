@@ -120,6 +120,42 @@ export function searchSavedEvidence(project: Project, context: ContextPack, raw:
   return savedEvidenceSearchSchema.parse(result);
 }
 
+/** Candidate-only ranked-literal-v2. One bounded scan, not one scan per term.
+ * Any literal term can match; count distinct matched terms, then preserve saved
+ * record order. Rankings/labels are navigation only, never semantic findings. */
+export function searchCandidateEvidence(project: Project, context: ContextPack, raw: unknown): SavedEvidenceSearch {
+  const { query, limit, cursor } = searchEvidenceSchema.parse(raw).searchEvidence;
+  if (cursor) throw new Error("Candidate pooling permits one bounded search, not cursor paging.");
+  const omitted = new Set(context.manifest.omittedIDs);
+  const terms = [...new Set(query.normalize("NFC").toLowerCase().split(/\s+/u))];
+  const result: SavedEvidenceSearch = { format: 1, query, records: [], scannedRecords: 0, unexaminedRecords: 0,
+    omittedMatches: 0, prefixLimitedRecords: 0,
+    limitation: "Navigation only, not evidence. Literal lexical matching of bounded saved-record prefixes; no exhaustive or semantic search claim. Load exact records before citing or changing anything." };
+  const best: { score: number; ordinal: number; record: SavedEvidenceSearch["records"][number] }[] = [];
+  let characters = 0, ordinal = 0, matches = 0;
+  for (const { record, text, kind } of savedRecords(project)) {
+    const position = ordinal++;
+    if (!omitted.has(record.id)) continue;
+    const length = Math.min(4096, text.length);
+    if (result.scannedRecords >= 5000 || characters + length > 1_000_000) {
+      result.unexaminedRecords++; continue;
+    }
+    const prefix = text.slice(0, length);
+    characters += length; result.scannedRecords++;
+    if (length < text.length) result.prefixLimitedRecords++;
+    const searchable = `${record.id} ${record.epicID} ${prefix}`.normalize("NFC").toLowerCase();
+    const score = terms.reduce((sum, term) => sum + Number(searchable.includes(term)), 0);
+    if (!score) continue;
+    matches++;
+    best.push({ score, ordinal: position, record: { id: record.id, epicID: record.epicID, kind, label: prefix.slice(0, 180) } });
+    best.sort((a, b) => b.score - a.score || a.ordinal - b.ordinal);
+    if (best.length > limit) best.pop();
+  }
+  result.records = best.map(item => item.record);
+  result.omittedMatches = matches - best.length;
+  return savedEvidenceSearchSchema.parse(result);
+}
+
 /** Results never enter includedIDs, even when their labels happen to be complete. */
 export function withSavedEvidenceSearch(context: ContextPack, result: SavedEvidenceSearch): ContextPack {
   const next = structuredClone(context);

@@ -97,7 +97,7 @@ try {
   await expect.poll(() => calls).toBe(2);
   await page.getByRole("tab", { name: /^Design/ }).click();
   await page.getByRole("complementary", { name: "Active specification review", exact: true })
-    .getByRole("button", { name: "Stop specification review", exact: true }).click();
+    .getByRole("button", { name: "Stop", exact: true }).click();
   await page.getByRole("tab", { name: /^Specification/ }).click();
   await expect(result).toContainText("cancelled", { timeout: 15000 });
   assert.equal(calls, 2);

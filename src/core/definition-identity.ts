@@ -53,6 +53,32 @@ export function definitionInputKey(project: Project, epicID: string, evidenceIDs
   return bytesToHex(sha256(JSON.stringify(definitionInputDocument(project, epicID, evidenceIDs))));
 }
 
+/** One immutable publication snapshot only. Cache exact scope identities, never
+ * evidence bodies. Eviction changes work, not which inputs reach the v1 digest. */
+export function definitionInputKeyIndex(project: Project) {
+  const entries = new Map<string, string>();
+  const profile = { computations: 0, hits: 0, entries: 0, keyCharacters: 0 };
+  return {
+    profile,
+    key(epicID: string, evidenceIDs: string[] = []) {
+      // Evidence IDs are a set in definitionInputs; record order is still the
+      // original v1 sort, not this cache-key ordering.
+      const scope = JSON.stringify([epicID, [...new Set(evidenceIDs)].sort()]);
+      const found = entries.get(scope);
+      if (found !== undefined) { profile.hits++; return found; }
+      const value = definitionInputKey(project, epicID, evidenceIDs); profile.computations++;
+      if (scope.length <= 32768) {
+        while (entries.size >= 256 || profile.keyCharacters + scope.length > 131072) {
+          const oldest = entries.keys().next().value!;
+          entries.delete(oldest); profile.keyCharacters -= oldest.length;
+        }
+        entries.set(scope, value); profile.keyCharacters += scope.length; profile.entries = entries.size;
+      }
+      return value;
+    },
+  };
+}
+
 /** App-owned exact reads may extend a review's freshness scope without inventing
  * model citations. Legacy assessments retain their identical evidence sequence. */
 export function definitionAssessmentEvidenceIDs(assessment: Project["assessments"][number]) {

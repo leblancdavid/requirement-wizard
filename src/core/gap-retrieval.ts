@@ -29,7 +29,7 @@ export const epicCollectionBaselineSchema = z.object({ format: z.literal(1), pol
   sourcePlanKey: z.string().regex(/^[a-f0-9]{64}$/), prefixKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export const epicVerificationSchema = z.object({ format: z.literal(1), policy: z.enum(["frozen-epic-verification-v1", "relevance-first-epic-verification-v2", "candidate-first-verification-v3"]), draft: analysisSchema,
   groups: z.array(z.array(z.string().min(1)).min(1).max(10000)).min(1).max(16) }).strict();
-export const epicCheckPolicySchema = z.literal("exact-epic-check-v1");
+export const epicCheckPolicySchema = z.enum(["exact-epic-check-v1", "explained-epic-check-v2"]);
 export const epicReusedCheckSchema = z.object({ format: z.literal(1), policy: z.literal("exact-completed-check-v1"),
   sourceJobID: z.string().min(1).max(200), sourceRevision: z.number().int().positive(),
   sourceReceipt: z.number().int().min(0).max(31), sourcePlanKey: z.string().regex(/^[a-f0-9]{64}$/),
@@ -44,6 +44,7 @@ export const epicStagesSchema = z.object({
   collectionBaseline: epicCollectionBaselineSchema.optional(),
   proposalPolicy: z.literal("independent-frontier-v1").optional(),
   discoveryPolicy: z.enum(["candidate-first-v1", "candidate-frontiers-v2", "candidate-pool-v3"]).optional(),
+  proposalWindowPolicy: z.literal("connected-seed-v1").optional(),
   candidateAccess: z.array(candidateAccessSchema).min(1).max(6).optional(),
   checkPolicy: epicCheckPolicySchema.optional(),
   verification: epicVerificationSchema.optional(),
@@ -73,6 +74,8 @@ export const epicStagesSchema = z.object({
   }).strict()).max(32),
 }).strict().superRefine((work, ctx) => {
   const empty = !!work.emptyCompletion;
+  if (work.proposalWindowPolicy && work.discoveryPolicy !== "candidate-pool-v3")
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Seeded comparison windows require candidate pooling." });
   if (work.checkPolicy && work.contextPolicy !== "staged-dense-records-v5"
     || new Set(work.receipts.flatMap(r => r.reusedFrom ? [r.reusedFrom.sourceJobID] : [])).size > 1
     || work.receipts.some(r => (r.attempts === 0) !== !!r.reusedFrom

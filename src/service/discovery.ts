@@ -843,7 +843,10 @@ export class DiscoveryService {
           const staged = work.epicStages ??= { format: 1, planKey: epicBatchKey(batches), batches: batches.length,
             ...(review.contextPolicy === "staged-headroom-v2" || review.contextPolicy === "staged-current-spec-v3" || review.contextPolicy === "staged-records-v4" || review.contextPolicy === "staged-dense-records-v5" ? { contextPolicy: review.contextPolicy } : {}),
             ...(!prior && review.contextPolicy === "staged-dense-records-v5" ? { proposalPolicy: "independent-frontier-v1" as const } : {}),
-            ...(!prior && review.contextPolicy === "staged-dense-records-v5" ? { checkPolicy: "exact-epic-check-v1" as const } : {}),
+            ...(!prior && review.contextPolicy === "staged-dense-records-v5" ? { checkPolicy: options.candidateFirst && options.candidatePool
+              ? "explained-epic-check-v2" as const : "exact-epic-check-v1" as const } : {}),
+            ...(!prior && options.candidateFirst && options.candidatePool && review.contextPolicy === "staged-dense-records-v5"
+              ? { proposalWindowPolicy: "connected-seed-v1" as const } : {}),
             ...(!prior && options.candidateFirst && review.contextPolicy === "staged-dense-records-v5"
               ? { discoveryPolicy: options.candidatePool ? "candidate-pool-v3" as const
                 : options.candidateFrontiers ? "candidate-frontiers-v2" as const : "candidate-first-v1" as const } : {}),
@@ -880,10 +883,24 @@ export class DiscoveryService {
           };
           prepareChecks();
           const activeBatch = () => staged.phase === "discover" ? batches[epicDiscoveryBatch(staged, staged.nextBatch)]! : checkBatches[staged.nextBatch]!;
+          // One active immutable packet only. Attempts/checkpoint writes do not
+          // alter its exact originals; new receipts, drafts or navigation do.
+          // Do not re-run up to 16 selection renders just to dispatch the same turn.
+          let cachedBase: { batch: ContextPack; phase: string; receipt: number; draft: typeof staged.candidates;
+            accesses: number; supports: number; context: ContextPack } | undefined;
+          const currentStageBase = (prepared?: ContextPack) => {
+            const batch = activeBatch(), accesses = staged.candidateAccess?.length ?? 0, supports = staged.linkedEvidence?.length ?? 0;
+            if (!prepared && cachedBase?.batch === batch && cachedBase.phase === staged.phase && cachedBase.receipt === staged.receipts.length
+              && cachedBase.draft === staged.candidates && cachedBase.accesses === accesses && cachedBase.supports === supports)
+              return cachedBase.context;
+            const context = prepared ?? linkedEvidenceStageBase(project, staged, batch, staged.receipts.length, staged.candidates);
+            cachedBase = { batch, phase: staged.phase, receipt: staged.receipts.length, draft: staged.candidates, accesses, supports, context };
+            return context;
+          };
           // Carry the validated paid ledger before progress callbacks/cancellation
           // can leave a newer matching job without its original saved stages.
           context = staged.phase === "complete" && (!staged.discoveryPolicy || staged.candidates.questions.length) ? epicStagePublicationContext(batches, staged)
-            : epicStageContext(linkedEvidenceStageBase(project, staged, activeBatch(), staged.receipts.length, staged.candidates), staged);
+            : epicStageContext(currentStageBase(), staged);
           checkpoint();
           const support = epicPlan.task.recoverLinkedEvidence
             ? planLinkedEvidenceRecovery(project, review, staged, work.attempts,
@@ -895,7 +912,7 @@ export class DiscoveryService {
           if (support) {
             (staged.linkedEvidence ??= []).push(support);
             validateEpicStages(project, review, staged, batches, proposalCounts, readCollectionSource);
-            context = epicStageContext(linkedEvidenceStageBase(project, staged, activeBatch(), staged.receipts.length, staged.candidates), staged);
+            context = epicStageContext(currentStageBase(), staged);
             checkpoint();
             report("Continuing the saved draft with its missing linked question/answer or pending-question evidence. Completed stages and spent attempts are retained; a new response and every remaining check are required before publication.");
           }
@@ -935,7 +952,7 @@ export class DiscoveryService {
           };
           while (staged.phase !== "complete") {
             controller.signal.throwIfAborted();
-            const stageBase = linkedEvidenceStageBase(project, staged, activeBatch(), staged.receipts.length, staged.candidates);
+            const stageBase = currentStageBase();
             context = epicCitationCorrectionContext(project, epicStageContext(stageBase, staged), staged,
               staged.receipts.length === prior?.retrievalWork?.epicStages?.receipts.length
                 && !!prior?.diagnostic && (prior.diagnostic.startsWith("Gap proposals require evidence in the current detailed working context")
@@ -982,7 +999,7 @@ export class DiscoveryService {
             controller.signal.throwIfAborted();
             if (JSON.stringify(raw)?.length > 12000) return block("Staged response exceeds the 12,000-character draft allowance; no proposals were published or truncated.", false, "response-limit");
             if (context.epicCandidatePool && raw && typeof raw === "object" && ("searchEvidence" in raw || "retrieveEvidence" in raw)) {
-              recordCandidateAccess(project, staged, activeBatch(), stageBase, work.attempts, raw);
+              currentStageBase(recordCandidateAccess(project, staged, activeBatch(), stageBase, work.attempts, raw));
               checkpoint();
               report("Saved candidate comparison navigation. No proposal or verification was credited; exact loading and final analysis use the same remaining stage attempts.");
               continue;
@@ -994,7 +1011,7 @@ export class DiscoveryService {
             try {
               staged.candidates = phase === "discover"
                 ? mergeEpicDraft(project, stageBase, staged.candidates, response as import("../core/model.js").Analysis, batch)
-                : applyGuardrailVerdict(staged.candidates, response);
+                : applyGuardrailVerdict(staged.candidates, response, context);
             } catch (error) {
               if (!(error instanceof GapCitationError) || phase !== "discover" || (staged.citationCorrections?.length ?? 0) >= 8) throw error;
               const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -1004,11 +1021,17 @@ export class DiscoveryService {
               trace("citation-rejected");
               checkpoint();
               report(`Citation validation rejected this response; the original draft and paid stages are unchanged. ${error.issues.join(" ")} Correction uses the same three-attempt stage allowance.`);
+              if (work.attempts >= 3)
+                return block(`Final proposal failed citation validation: ${error.issues.join(" ")} All three original stage attempts are spent; the rejected response is retained, not published or automatically retried.`, false, "attempt-limit");
               continue;
             }
-            if (phase === "validate") trace(beforeDraft.questions.length !== staged.candidates.questions.length
-              || beforeDraft.requirements.length !== staged.candidates.requirements.length ? "removed" : "kept",
-              beforeDraft, staged.candidates, response);
+            if (phase === "validate") {
+              trace(beforeDraft.questions.length !== staged.candidates.questions.length
+                || beforeDraft.requirements.length !== staged.candidates.requirements.length ? "removed" : "kept",
+                beforeDraft, staged.candidates, response);
+              for (const rejection of guardrailVerdictSchema.parse(response).guardrailVerdict.rejections ?? [])
+                report(`Verifier removed ${rejection.kind} ${rejection.index + 1} (${rejection.reason}): ${rejection.explanation}`);
+            }
             proposalCounts.draftedQuestions += Math.max(0, staged.candidates.questions.length - beforeDraft.questions.length);
             proposalCounts.draftedRequirements += Math.max(0, staged.candidates.requirements.length - beforeDraft.requirements.length);
             proposalCounts.removedQuestions += Math.max(0, beforeDraft.questions.length - staged.candidates.questions.length);
@@ -1028,8 +1051,12 @@ export class DiscoveryService {
             checkpoint();
           }
           validateEpicStages(project, review, staged, batches, proposalCounts, readCollectionSource);
-          if (staged.discoveryPolicy && !staged.candidates.questions.length)
-            return block("Candidate screening found no surviving questions in this frontier. This is not a completed scope review or proof that no gaps remain; try an independent frontier or resolve existing choices. No unrequested reads/checks were credited.", true, "empty-screen");
+          if (staged.discoveryPolicy && !staged.candidates.questions.length) {
+            const last = staged.receipts.at(-1)?.response;
+            const reasons = last && "guardrailVerdict" in last ? last.guardrailVerdict.rejections ?? [] : [];
+            const explanation = reasons.map(r => `${r.reason}: ${r.explanation}`).join(" ").slice(0, 700);
+            return block(`Candidate screening found no surviving questions in this frontier. ${explanation ? `Last check's model explanation: ${explanation} ` : ""}This is not a completed scope review or proof that no gaps remain. No unrequested reads/checks were credited.`, true, "empty-screen");
+          }
           context = epicStagePublicationContext(batches, staged);
           validateEpicReviewFinal(project, context, staged.candidates);
           work.final = { contextKey: retrievalContextKey(context), evidenceBasis: retrievalEvidenceBasis(context), revision: project.revision, output: staged.candidates };

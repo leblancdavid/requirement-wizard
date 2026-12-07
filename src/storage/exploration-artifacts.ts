@@ -6,6 +6,7 @@ import type { Project } from "../core/model.js";
 import { explorationWorkspace, explorationResponseV3Schema, validateExplorationResponse } from "../core/specification-exploration.js";
 import { findingReference, passStateSchema, type FindingReference } from "../core/exploration-pass.js";
 import { repairScopeCandidates } from "../core/exploration-repair-scope.js";
+import { designExplorationSchema } from "../core/design-exploration.js";
 
 /** Bound private caller-supplied artifacts before parsing. No directory/history scan. */
 export async function readExplorationArtifact(path: string) {
@@ -30,7 +31,7 @@ export function specificationSourceFromReport(raw: unknown) {
 }
 
 export function continuationFromReport(raw: unknown) {
-  const report = reportIdentity.extend({ pass: passStateSchema }).parse(raw);
+  const report = reportIdentity.extend({ pass: passStateSchema, design: designExplorationSchema.optional() }).parse(raw);
   if (report.pass.projectID !== report.projectID || report.pass.revision !== report.revision || report.pass.fingerprint !== report.fingerprint)
     throw new Error("Report and checkpoint identities disagree.");
   if (report.pass.assigned.length) throw new Error("Completed checkpoint still contains an unfinished assignment; it cannot authorize another call.");

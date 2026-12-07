@@ -85,6 +85,8 @@ import { completedDefinitionAssessment, definitionWorkSchema, definitionBlockedS
 import { definitionInterruptionSchema, definitionInterruptionMessage, type DefinitionInterruption } from "../core/definition-interruption.js";
 import { applySpecificationUpdates } from "../core/specification.js";
 import { applyExplorationRepair, explorationRepairSchema, type ExplorationRepair } from "../core/exploration-repair.js";
+import { designQuestionIDs, designQuestions, designReportSchema } from "../core/design-exploration.js";
+import { explorationWorkspace } from "../core/specification-exploration.js";
 import { resolveRequirementPair, type RequirementResolution } from "../core/requirement-resolution.js";
 import { specificationUpdatesSchema, stagedDefinitionAnalysisSchema } from "../core/model.js";
 import { wordingKey } from "../core/similarity.js";
@@ -111,12 +113,13 @@ import { readinessWorkSchema, validateReadinessStagePublication, type ReadinessW
 import { submissionWorkSchema, submissionAllowance, submissionMaterials, replaySubmissionStages, recoverSubmissionPermissions, submissionReconciliation, submissionDraftRepair, submissionCitationRepair, submissionScopedRepair, validateSubmissionPublication, type SubmissionWork } from "../core/submission-stages.js";
 import { submissionTransportRecoveryCandidate } from "../core/submission-stages.js";
 import { submissionSupportRecoveryCandidate, planSubmissionStages } from "../core/submission-stages.js";
-import { savedResponseConflict, savedResponseDecision, savedResponseResolutionSchema, resolutionKey, currentSavedResponseResolution, type SavedResponseChoice } from "../core/submission-resolution.js";
+import { savedResponseConflict, savedResponseDecision, savedResponseResolutionSchema, resolutionKey, currentSavedResponseResolution, savedResponseNeedsScopeDecision, type SavedResponseChoice } from "../core/submission-resolution.js";
 import { encodeRevision } from "./revision-storage.js";
 import { answerGroupWorkSchema, answerGroupStageSchema, validateAnswerGroupPublication, answerGroupMaterials, authorizeAnswerGroupRecovery, authorizeAnswerGroupPageRecovery, authorizeAnswerGroupVerification, authorizeAnswerGroupRuleRepair, adoptAnswerGroupPlay, replayAnswerGroup, answerGroupPlayLimits, adoptAnswerGroupResponseCapacity, answerGroupCompletedRecoveryCandidate, prepareAnswerGroupResponseRecovery, type AnswerGroupRuleRepairConsent, type AnswerGroupWork } from "../core/answer-group.js";
 import { adoptAnswerGroupRepairPolicy,prepareAnswerGroupLookupInspection,adoptAnswerGroupInputCapacity,prepareAnswerGroupBlockerReview,adoptAnswerGroupUnionPageCapacity } from "../core/answer-group.js";
 import { clarifyAnswerGroup, answerGroupClarifications } from "../core/answer-group.js";
 import { refinementStageSchema, refinementWorkSchema, validateRefinementPublication, sameRefinementTask, type RefinementWork } from "../core/refinement-stages.js";
+import { submissionDecisionCorrection } from "../core/submission-stages.js";
 import { prepareScanAnalysis } from "../core/scan.js";
 import { organize, type Organization } from "../core/epics.js";
 import { organizationCheckSchema, validateOrganizationJob, organizationMaterials, organizationStage, organizationOperations, recordOrganizationReply, organizationReviewCurrent, organizationSize, organizationSchedulingKey } from "../core/organization-check.js";
@@ -2471,6 +2474,7 @@ export class ProjectStore {
         !== canonicalJSON(work.epicStages?.linkedEvidence?.slice(0, originalStages.linkedEvidence.length)))
         throw new Error("Linked comparison checkpoints cannot replace or discard original supporting windows.");
       if (originalStages && (originalStages.proposalPolicy !== work.epicStages?.proposalPolicy || originalStages.discoveryPolicy !== work.epicStages?.discoveryPolicy
+        || originalStages.proposalWindowPolicy !== work.epicStages?.proposalWindowPolicy
         || originalStages.checkPolicy !== work.epicStages?.checkPolicy
         || (originalStages.verification || originalStages.phase === "validate" && job.retrievalWork!.attempts > 0 || originalStages.receipts.some(receipt => receipt.phase === "validate"))
           && JSON.stringify(originalStages.verification ?? null) !== JSON.stringify(work.epicStages?.verification ?? null)))
@@ -2897,8 +2901,14 @@ export class ProjectStore {
     const repair = work.draftRepair;
     if (!repair) return;
     const source = this.getJob(repair.sourceJobID), original = source.submissionWork;
+    if (repair.policy === "saved-decision-correction-v1" && canonicalJSON(original?.draftRepair) !== canonicalJSON(repair))
+      throw new Error("Saved-decision correction requires its explicitly authorized original grant.");
     const expected = source.projectID === project.id && original
-      && (repair.policy === "invalid-requirement-evidence-v1"
+      && (repair.policy === "saved-decision-correction-v1"
+        ? submissionDecisionCorrection(submissionMaterials(project, item, original.task, undefined, original.supportPolicy),
+          { ...original, draftRepair: undefined, attempts: original.draftRepair!.priorAttempts },
+          { ...source, submissionWork: { ...original, draftRepair: undefined, attempts: original.draftRepair!.priorAttempts } })
+        : repair.policy === "invalid-requirement-evidence-v1"
         ? submissionCitationRepair(submissionMaterials(project, item, original.task, undefined, original.supportPolicy), original, source)
         : repair.policy === "invalid-scoped-output-v1"
         ? submissionScopedRepair(submissionMaterials(project, item, original.task, undefined, original.supportPolicy), original, source)
@@ -3305,6 +3315,16 @@ export class ProjectStore {
   submissionAllowanceForJob(job: Job, project?: Project): NonNullable<Job["submissionAllowance"]> {
     if (!job.submissionWork) throw new Error("Saved-response work is missing.");
     const w = job.submissionWork;
+    const current = project ?? (job.status === "failed" && w.humanResolution && !w.draftRepair ? this.get(job.projectID) : undefined);
+    if (current && job.status === "failed" && job.expectedRevision === current.revision && w.humanResolution && !w.draftRepair
+      && w.attempts > 0 && w.attempts <= 8 && w.receipts.length + 1 + w.batches.length <= 512) {
+      const item = this.submissions(current.id).find(s => s.id === w.submissionID);
+      const decision = item && currentSavedResponseResolution(current, item);
+      const conflict = item && savedResponseConflict(current, item, job);
+      if (item && decision?.id === w.humanResolution.resolutionID && conflict
+        && !savedResponseNeedsScopeDecision(current, item, job, conflict))
+        return { ...submissionAllowance(w), canExtend: true, recovery: "saved-decision-correction-v1" };
+    }
     if (!w.supportPolicy && !w.supportRecovery && !w.receipts.length && w.attempts >= 4 && w.attempts <= 12
       && this.submissionSupportRecovery(job, project ?? this.get(job.projectID)))
       return { ...submissionAllowance(w), canExtend: true, recovery: "target-originals-v1" };
@@ -3313,10 +3333,11 @@ export class ProjectStore {
 
   /** Explicit extra allowance, never a reset or an automatic retry. Metadata-only
    * transaction binds consent to the latest exhausted task and current evidence. */
-  extendSubmissionAllowance(projectID: string, revision: number, submissionID: string, jobID: string) {
+  extendSubmissionAllowance(projectID: string, revision: number, submissionID: string, jobID: string, correctionPolicy?: "saved-decision-correction-v1") {
     this.db.transaction(() => {
       this.assertNoExecution(projectID);
       if (this.discoveryActive(projectID)) throw new OperationConflictError("Wait for the current task before extending its allowance.");
+      if (correctionPolicy && this.workflowBusy(projectID)) throw new OperationConflictError("Pause active work before authorizing draft correction.");
       const project = this.get(projectID);
       if (project.revision !== revision) throw new StaleRevisionError();
       const submissions = this.submissions(projectID), item = submissions.find((s) => s.id === submissionID), job = this.getJob(jobID);
@@ -3326,6 +3347,19 @@ export class ProjectStore {
         || !["failed", "interrupted", "cancelled"].includes(job.status) || !job.submissionWork || !this.submissionAllowanceForJob(job).canExtend)
         throw new OperationConflictError("This saved step cannot receive another allowance. Refresh its current state; no requests were granted.");
       const work = job.submissionWork, material = submissionMaterials(project, item, work.task, undefined, work.supportPolicy);
+      if (this.submissionAllowanceForJob(job, project).recovery === "saved-decision-correction-v1") {
+        if (correctionPolicy !== "saved-decision-correction-v1")
+          throw new OperationConflictError("Correcting a rejected draft requires explicit consent to one correction and all original evidence checks. No requests were granted.");
+        const repair = submissionDecisionCorrection(material, work, job);
+        if (!repair) throw new OperationConflictError("The exact saved decisions cannot support this correction. No requests were granted; original work is unchanged.");
+        work.draftRepair = repair;
+        // A separate, explicitly granted corrective phase. The original charged
+        // attempts remain in repair.priorAttempts and the immutable receipt prefix.
+        work.attempts = 0;
+        submissionWorkSchema.parse(work); this.saveJob(job);
+        return;
+      }
+      if (correctionPolicy) throw new OperationConflictError("This saved draft is not eligible for the requested correction. No requests were granted.");
       if (replaySubmissionStages(material, work).blocked) throw new OperationConflictError("Resolve the saved evidence conflict before requesting more allowance.");
       const supportRecovery = this.submissionSupportRecovery(job, project), failedJobID = this.submissionTransportFailure(job);
       if (supportRecovery) work.supportRecovery = supportRecovery;
@@ -3478,6 +3512,65 @@ export class ProjectStore {
       if (availability.state !== "ready") throw new OperationConflictError(availability.reason);
       applyExplorationRepair(project, input, randomUUID);
     });
+  }
+
+  /** Report-owned deterministic IDs make an acknowledgement loss idempotent.
+   * No model findings become requirements, evidence sources or assessment credit. */
+  publishDesignQuestions(id: string, revision: number, reportID: string, raw: unknown) {
+    return this.db.transaction(() => {
+      const report = designReportSchema.parse(raw);
+      if (report.projectID !== id || report.revision !== revision) throw new Error("Design publication identity differs from its original snapshot.");
+      const project = this.get(id), ids = designQuestionIDs(reportID, report);
+      const existing = new Set(project.questions.map(q => q.id));
+      if (ids.length && ids.every(id => existing.has(id))) return { revision: project.revision, questionIDs: ids, alreadyPublished: true };
+      if (ids.some(id => existing.has(id))) throw new Error("Design publication has incomplete existing identities; nothing was overwritten.");
+      if (project.revision !== revision) throw new StaleRevisionError();
+      const questions = designQuestions(project, reportID, report);
+      if (!questions.length) return { revision: project.revision, questionIDs: [], alreadyPublished: false };
+      const saved = this.mutate(id, revision, `AI Design questions from exploration report ${reportID}`, current => {
+        if (this.discoveryActive(id)) throw new OperationConflictError(discoveryBlockReason);
+        current.questions.push(...questions);
+        current.roundChanges = [`Added ${questions.length} AI-proposed Design questions from ${reportID}; specification and original decisions unchanged.`];
+      });
+      return { revision: saved.revision, questionIDs: ids, alreadyPublished: false };
+    })();
+  }
+
+  /** Independently revalidate all frozen reports, then publish once. Existing
+   * per-report IDs preserve recovery even after answers or a lost acknowledgement. */
+  publishDesignCollection(id: string, revision: number, entries: Array<{ reportID: string; report: unknown }>,
+    target: number, focusEpicID?: string) {
+    if (!Number.isInteger(target) || target < 1 || target > 50 || entries.length > 50) throw new Error("Invalid Design collection bounds.");
+    return this.db.transaction(() => {
+      const reports = entries.map(entry => ({ ...entry, report: designReportSchema.parse(entry.report) }));
+      if (new Set(reports.map(r => r.reportID)).size !== reports.length || reports.some(r => r.report.projectID !== id
+        || r.report.revision !== revision || r.report.design.format !== 3 || r.report.design.focusEpicID !== focusEpicID))
+        throw new Error("Design collection contains incompatible original reports.");
+      const ids = reports.flatMap(r => designQuestionIDs(r.reportID, r.report));
+      if (ids.length > 50 || new Set(ids).size !== ids.length) throw new Error("Design collection exceeds its unique question bound.");
+      const project = this.get(id), existing = new Set(project.questions.map(q => q.id));
+      if (ids.length && ids.every(id => existing.has(id))) return { revision: project.revision, questionIDs: ids, alreadyPublished: true };
+      if (ids.some(id => existing.has(id))) throw new Error("Design collection has incomplete existing identities; no cards were overwritten.");
+      if (project.revision !== revision) throw new StaleRevisionError();
+      if (!ids.length) return { revision: project.revision, questionIDs: [], alreadyPublished: false };
+      const workspace = explorationWorkspace(project, "feature-status-catalog-v3");
+      const questions = reports.flatMap(r => designQuestions(project, r.reportID, r.report, workspace));
+      const wording = new Set(project.questions.map(q => wordingKey(q.text)));
+      for (const question of questions) {
+        const key = wordingKey(question.text);
+        if (wording.has(key)) throw new Error("Design collection repeated an existing or drafted question.");
+        wording.add(key);
+      }
+      const pending = project.questions.filter(q => q.status === "pending" && (!focusEpicID || q.epicID === focusEpicID)).length;
+      if (pending + questions.length > target) throw new Error("Design collection exceeds its selected pending-question target.");
+      if (!questions.length) return { revision: project.revision, questionIDs: [], alreadyPublished: false };
+      const saved = this.mutate(id, revision, `AI Design question collection from ${reports.map(r => r.reportID).join(", ")}`, current => {
+        if (this.discoveryActive(id)) throw new OperationConflictError(discoveryBlockReason);
+        current.questions.push(...questions);
+        current.roundChanges = [`Added ${questions.length} AI-proposed Design questions from ${reports.length} saved reviews; original decisions unchanged.`];
+      });
+      return { revision: saved.revision, questionIDs: ids, alreadyPublished: false };
+    })();
   }
 
   /** Find the exact snapshots where this batch's immutable sources were first

@@ -1,5 +1,17 @@
 # Milestone backlog
 
+Fresh manual Design Discover/Find more for interpreted OpenCode projects now uses
+whole-specification opportunity exploration and creates standard evidence-linked
+pending question cards. Existing answers/old jobs retain their routes. One
+explicit collection is bounded and continues toward the selected question target,
+with Stop and finite no-progress/time/round safeguards; useful-question yield and
+production latency remain unqualified. No milestone exit is implied. See
+[Design integration](specification-exploration.md#normal-design-discovery).
+Fresh Design reviews prioritize concrete consequential design choices and
+thin/unvisited areas, retaining exact topic memory and old paid checkpoints.
+This replaces only normal Design's category scheduler, not the separate
+Specification scenario pilot; semantic question quality remains unqualified.
+
 The 2026-12-03 opt-in discovery pilot is now exposed in the browser Specification
 tab with consent, cancellation, saved-report loading, continuation and
 human repair preview/approval. It adds reviewed, digest-approved

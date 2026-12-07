@@ -212,6 +212,9 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.screenshot({ path: ".reqwizit-state/browser-definition-decision-mobile.png", fullPage: true });
   await finding.getByRole("button", { name: "Save clarification", exact: true }).click();
+  await expect(page.getByRole("tab", { name: /^Specification/ })).toHaveText("Specification0");
+  await expect(panel.getByRole("button", { name: /^Needs your decision/ })).toHaveText("Needs your decision 0");
+  await panel.getByText("Earlier findings and saved clarifications — not new decisions", { exact: true }).click();
   await expect(finding).toContainText("Your clarification is saved");
   await expect(finding).toContainText("Choose Continue to review your saved clarification");
   const correction = store.submissions(p.id).find((s) => s.input.type === "note" && s.input.text.includes(decision));
@@ -220,6 +223,8 @@ try {
   assert.equal(store.get(p.id).requirements[0]!.statement, "Save encrypted reports offline", "Saving a clarification does not choose or rewrite a requirement");
   await page.reload(); await page.getByRole("tab", { name: /^Specification/ }).click();
   await panel.getByRole("button", { name: /^Needs your decision/ }).click();
+  await expect(page.getByRole("tab", { name: /^Specification/ })).toHaveText("Specification0");
+  await panel.getByText("Earlier findings and saved clarifications — not new decisions", { exact: true }).click();
   await expect(finding).toContainText("Your clarification is saved");
   await expect(finding.getByRole("button", { name: "Save clarification", exact: true })).toHaveCount(0);
   // Category findings are not human tasks; AI turns an area into real Design choices.

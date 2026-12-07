@@ -18,12 +18,17 @@ const searchSchema = catalogFilters.extend({
 type Query = z.infer<typeof catalogFilters>;
 
 /** An immutable current-record catalog, never a history/paid-result cache.
- * Filtering uses metadata only. Each filtered body is normalized once, then
- * searched for at most eight distinct literal terms (not one combined scan). */
+ * Filtering uses metadata only. Normalization and pagination reuse have bounded
+ * catalog-local LRU caches, never citation/read authority. */
 export class ExplorationCatalog {
   readonly byRef = new Map<string, ExplorationDocument>();
   readonly byID = new Map<string, ExplorationDocument>();
   private readonly records: ExplorationDocument[] = [];
+  private readonly normalized = new Map<ExplorationDocument, string>();
+  private normalizedCharacters = 0;
+  private readonly queries = new Map<string, Array<{ document: ExplorationDocument; score: number; first: number; order: number }>>();
+  private queryRecords = 0;
+  readonly metrics = { scope: "catalog-lifetime" as const, normalizedCharacters: 0, normalizationHits: 0, queryHits: 0, cacheCharacters: 0 };
   constructor(workspace: ExplorationWorkspace) {
     for (const document of workspace.documents) if (document.recordID !== undefined) {
       const navigation = document.navigation;
@@ -64,18 +69,45 @@ export class ExplorationCatalog {
   search(args: unknown, scanned: (characters: number) => void) {
     const query = searchSchema.parse(args), records = this.select(query);
     const terms = [...new Set(query.terms.map(term => term.toLowerCase()))];
-    const matches: Array<{ document: ExplorationDocument; score: number; first: number; order: number }> = [];
-    for (const [order, document] of records.entries()) {
-      scanned(document.text.length);
-      const lower = document.text.toLowerCase();
-      let score = 0, first = -1;
-      for (const term of terms) {
-        const index = lower.indexOf(term);
-        if (index >= 0) { score++; if (first < 0 || index < first) first = index; }
+    const key = JSON.stringify([query.kind, this.feature(query.feature), query.status, query.mode, terms]);
+    let matches = this.queries.get(key);
+    if (matches) {
+      this.metrics.queryHits++;
+      this.queries.delete(key); this.queries.set(key, matches);
+    } else {
+      matches = [];
+      for (const [order, document] of records.entries()) {
+        scanned(document.text.length);
+        let lower = this.normalized.get(document);
+        if (lower !== undefined) {
+          this.metrics.normalizationHits++;
+          this.normalized.delete(document); this.normalized.set(document, lower);
+        } else {
+          lower = document.text.toLowerCase(); this.metrics.normalizedCharacters += document.text.length;
+          if (lower.length <= 4_000_000) {
+            while (this.normalizedCharacters + lower.length > 4_000_000) {
+              const oldest = this.normalized.keys().next().value!;
+              this.normalizedCharacters -= this.normalized.get(oldest)!.length; this.normalized.delete(oldest);
+            }
+            this.normalized.set(document, lower); this.normalizedCharacters += lower.length;
+            this.metrics.cacheCharacters = this.normalizedCharacters;
+          }
+        }
+        let score = 0, first = -1;
+        for (const term of terms) {
+          const index = lower.indexOf(term);
+          if (index >= 0) { score++; if (first < 0 || index < first) first = index; }
+        }
+        if (score && (query.mode === "any" || score === terms.length)) matches.push({ document, score, first, order });
       }
-      if (score && (query.mode === "any" || score === terms.length)) matches.push({ document, score, first, order });
+      matches.sort((a, b) => b.score - a.score || a.order - b.order);
+      while (this.queries.size >= 8 || this.queryRecords + matches.length > 20000) {
+        const oldest = this.queries.keys().next().value;
+        if (oldest === undefined) break;
+        this.queryRecords -= this.queries.get(oldest)!.length; this.queries.delete(oldest);
+      }
+      if (matches.length <= 20000) { this.queries.set(key, matches); this.queryRecords += matches.length; }
     }
-    matches.sort((a, b) => b.score - a.score || a.order - b.order);
     const selected = matches.slice(query.offset, query.offset + query.limit);
     return { matches: selected.map(({ document, score, first }) => ({ ...this.entry(document), matchedTerms: score,
       excerpt: document.text.slice(Math.max(0, first - 60), Math.max(0, first - 60) + 240) })),

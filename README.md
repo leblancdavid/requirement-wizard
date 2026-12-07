@@ -29,6 +29,33 @@ helper diagnostics remain collapsed unless you open them.
 
 ## Project status
 
+Fresh saved-answer proposals can preload bounded complete originals linked by
+their question, avoiding a redundant evidence lookup while retaining every
+mandatory verification check. Workspace publication also reuses exact freshness
+hashes across repeated selection scopes without caching evidence bodies.
+SQLite 120/conditional portable 86 preserve older paid plans unchanged.
+Synthetic work-count improvements are verified; live end-to-end speed gains
+remain unqualified. See [performance and limits](docs/discovery-performance.md#bounded-selection-reuse-and-linked-original-preloading-2026-12-07).
+
+**Design → Discover** and **Find more** now use whole-specification OpenCode
+exploration for interpreted OpenCode projects. Fresh Design reviews are now
+**opportunity-first**: map intended user activities, identify consequential
+unfinished choices, then check existing decisions before proposing questions.
+Concrete topic memory replaces broad scenario-category completion; thin features
+can use original human intent even without existing requirements.
+Discover now continues across bounded new-area reviews toward the selected pending
+question target, continuing past empty reviews and stopping at the target, Stop,
+50 reviews, 15 minutes, failure or stale input. Valid questions are published together
+to avoid repeated large workspace saves. Answers use the existing processing path.
+Export/verification use at most eight file operations; one owned collection reuses
+its frozen projection/export and bounded search caches. Old one-review requests
+and compatible paid checkpoints retain their original rights. Initial interpretation,
+direct-provider discovery and existing coordinated/saved jobs retain their routes.
+See [Design routing and safeguards](docs/specification-exploration.md#normal-design-discovery).
+The normal workspace shows questions and plain-language outcomes, not engine
+explanations or report controls. Provider details stay in Settings; diagnostic
+exports/checkpoint tools are available through Logs' technical controls.
+
 An opt-in [whole-specification discovery experiment](docs/specification-exploration.md)
 lets OpenCode navigate a frozen Markdown specification with bounded read-only
 tools instead of preselected evidence packets. Run `npm run experiment:discovery -- --help`.
@@ -43,11 +70,27 @@ repair packets require explicit review of related statements and acceptance exam
 from broad category credit, so a recovery pass need not choose an unrelated flow.
 The browser **Specification → Experimental specification exploration** panel
 now exposes opt-in review, cancellation, saved reports, continuation and exact
-repair preview/approval. Exploration never publishes questions or changes the
-database; the separate repair action writes only after explicit digest approval.
+repair preview/approval. That separate review panel remains read-only until a
+digest-approved repair; the new Design route publishes questions, never repairs.
 Terminal model work needs `--allow-inference`; browser model work needs the
 explicit allowance-consent checkbox. Useful yield and live permission enforcement
-remain unqualified; normal discovery is unchanged.
+remain unqualified. The new route does not guarantee questions or completeness.
+
+The updated installer still exposed discovery protocol failures and empty output.
+New ranked literal searches address repeated zero-match multi-topic queries;
+unavailable comparison requests remain explicitly unread instead of aborting the
+screen. Exact-ID schema guidance retains strict citation validation and original
+attempts. SQLite 116/conditional portable 82 preserve older paid replay. **373
+focused tests pass; useful-question yield and production latency remain
+unqualified.** See [latest failure reproduction and limits](docs/discovery-performance.md#updated-build-scope-and-citation-failures-2026-12-02).
+
+Fresh discovery now prepares bounded exact comparison evidence before paid
+search/load navigation and saves explanations for verifier removals. A synthetic
+comparison-dependent fixture uses seven requests instead of nine with the same
+four mandatory checks; live question yield and production latency remain
+unqualified. Old paid work is preserved by SQLite 115/conditional portable 81.
+Large-history saving and expensive catalog planning remain unresolved. See
+[current measurements and limits](docs/discovery-performance.md#seeded-comparisons-and-explained-removals-2026-12-02).
 
 New comparison loads now tolerate redundant or already-detailed IDs without
 failing the job, while retaining the exact paid request and original attempt

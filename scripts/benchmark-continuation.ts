@@ -8,6 +8,29 @@ import { projectSchema } from "../src/core/model.js";
 import { createPortableSnapshotReader, snapshotCacheProfile } from "../src/storage/portable-snapshots.js";
 import type { PortableSnapshotRecords } from "../src/storage/portable-records.js";
 import type { Project, Job } from "../src/core/model.js";
+import { definitionInputKey, definitionInputKeyIndex } from "../src/core/definition-identity.js";
+import { changeGuardKey } from "../src/core/definition-change-guard.js";
+import { createRevisionStorage } from "../src/storage/revision-storage.js";
+
+// Repeated selection scopes from saved change-review jobs; no user data or writes.
+{
+  const project = projectSchema.parse({ id: "selection-benchmark", name: "Repeated selection", revision: 400,
+    questions: [], requirements: [], summary: "Exact selection fixture", goals: [], actors: [], assumptions: [],
+    model: { providerID: "openai", modelID: "fixture" }, sources: Array.from({ length: 1000 }, (_, i) => ({
+      id: `selection-source-${i}`, kind: "note", epicID: "project", text: `Original ${i}: ${"Exact retained decision. ".repeat(20)}`,
+    })) });
+  const areas = [{ epicID: "project", evidenceIDs: ["selection-source-3", "selection-source-7"] }];
+  let expected = "", start = performance.now();
+  for (let i = 0; i < 400; i++) expected = changeGuardKey(project, areas);
+  const directMs = performance.now() - start, index = definitionInputKeyIndex(project);
+  start = performance.now();
+  for (let i = 0; i < 400; i++) assert.equal(changeGuardKey(project, areas, index.key), expected);
+  const reusedMs = performance.now() - start, profile = { ...index.profile };
+  assert.equal(index.profile.computations, 1); assert.equal(index.profile.hits, 399);
+  assert.equal(index.key("project", areas[0]!.evidenceIDs), definitionInputKey(project, "project", areas[0]!.evidenceIDs));
+  console.log(JSON.stringify({ fixtureOnly: true, benchmark: "continuation-selection-identity-v1", records: 1000, repeatedScopes: 400,
+    directMs, reusedMs, ...profile, limitation: "Exact selection identity work only, not end-to-end workspace publication or live latency." }));
+}
 
 // Disposable synthetic history. No user database, filesystem publication or inference.
 const store = new ProjectStore(":memory:");
@@ -60,14 +83,16 @@ try {
 // reference is the generation-1 implementation, independent of the optimized reader.
 const db = new Database(":memory:");
 try {
-  db.exec(`CREATE TABLE revisions (project_id TEXT, revision INTEGER, payload TEXT, PRIMARY KEY(project_id, revision));
+  db.exec(`CREATE TABLE revisions (project_id TEXT, revision INTEGER, payload TEXT, reason TEXT DEFAULT '', PRIMARY KEY(project_id, revision));
+    CREATE TABLE portable_source_digests (project_id TEXT, revision INTEGER, digest TEXT, PRIMARY KEY(project_id, revision));
     CREATE TABLE portable_snapshot_cache (project_id TEXT, revision INTEGER, generation INTEGER, source_digest TEXT, payload_digest TEXT, payload BLOB,
       PRIMARY KEY(project_id, revision));
     CREATE TABLE portable_record_cache (project_id TEXT, digest TEXT, payload BLOB, PRIMARY KEY(project_id, digest));`);
+  createRevisionStorage(db);
   const current = projectSchema.parse({ id: "snapshot-benchmark", name: "Synthetic snapshots", revision: 100, model: { providerID: "openai", modelID: "fixture" },
     questions: [], requirements: [], summary: "Exact synthetic evidence", goals: [], actors: [], assumptions: [],
     sources: Array.from({ length: 1600 }, (_, i) => ({ id: `s-${i}`, kind: "note", epicID: "project", text: `Original ${i}: ${"Exact original evidence. ".repeat(25)}` })) });
-  const insert = db.prepare("INSERT INTO revisions VALUES (?, ?, ?)");
+  const insert = db.prepare("INSERT INTO revisions (project_id, revision, payload) VALUES (?, ?, ?)");
   db.transaction(() => {
     for (let revision = 1; revision <= 64; revision++) insert.run(current.id, revision, JSON.stringify({ ...current, revision,
       sources: current.sources.map((s, i) => i === 0 || i === 1599 ? { ...s, text: `${s.text} Earlier ${revision}` } : s) }));

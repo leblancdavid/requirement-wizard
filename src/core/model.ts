@@ -408,7 +408,7 @@ export type Job = {
   refinementRequests?: number;
   refinementStageProgress?: { completed: number; total: number; phase: "read" | "check" | "complete" };
   /** Metadata-only browser projection; never a request grant by itself. */
-  submissionAllowance?: { step: number; attempts: number; limit: number; canExtend: boolean; recovery?: "headerless-sse-v1" | "target-originals-v1" };
+  submissionAllowance?: { step: number; attempts: number; limit: number; canExtend: boolean; recovery?: "headerless-sse-v1" | "target-originals-v1" | "saved-decision-correction-v1" };
   submissionProgress?: { completed: number; total: number; phase: "read" | "check" | "complete" };
   submissionConflict?: import("./submission-resolution.js").SavedResponseConflict;
   readinessProgress?: { completed: number; total: number; phase: "read" | "check" | "complete" };

@@ -48,7 +48,21 @@ export type EpicReviewReport = z.infer<typeof epicReviewReportSchema>;
 export const guardrailVerdictSchema = z.object({ guardrailVerdict: z.object({
   keepQuestions: z.array(z.number().int().min(0).max(4)).max(5),
   keepRequirements: z.array(z.number().int().min(0).max(9)).max(10),
+  rejections: z.array(z.object({
+    kind: z.enum(["question", "requirement"]), index: z.number().int().min(0).max(9),
+    reason: z.enum(["answered", "duplicate", "contradicted", "unsupported", "dependent"]),
+    explanation: z.string().min(1).max(400),
+    evidenceIDs: z.array(z.string().min(1).max(200)).max(8),
+  }).strict()).max(15).optional(),
 }).strict() }).strict();
+export const legacyGuardrailVerdictSchema = z.object({
+  guardrailVerdict: guardrailVerdictSchema.shape.guardrailVerdict.omit({ rejections: true }),
+}).strict();
+export const explainedGuardrailVerdictSchema = z.object({
+  guardrailVerdict: guardrailVerdictSchema.shape.guardrailVerdict.extend({
+    rejections: guardrailVerdictSchema.shape.guardrailVerdict.shape.rejections.unwrap(),
+  }),
+}).strict();
 
 /** Bound app-generated diagnostics, never requirement text or human evidence. */
 export function epicReviewDiagnostic(reason: string): string {

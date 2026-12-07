@@ -1,5 +1,36 @@
 # Processing improvement plan — 2026-11-28
 
+## Repeated selection hashes and answer navigation — 2026-12-07
+
+Implemented invocation-local reuse of exact definition freshness hashes during
+continuation selection, including repeated shared guards/assessment evidence.
+New saved-answer proposals may preload bounded complete question-linked originals
+instead of spending a model call to request records already known by exact link.
+The same mandatory checks and authorization restrictions remain. Older paid
+layouts are not replanned; SQLite 120/conditional portable 86 fence the additive
+seed marker. Synthetic request/work-count results and limits are in
+[discovery performance](discovery-performance.md#bounded-selection-reuse-and-linked-original-preloading-2026-12-07).
+Full incremental history/artifact publication and live latency gains remain
+unqualified; this does not replace the existing exact export.
+
+## Normal Design routing — 2026-12-03
+
+The supplied desktop capture still uses the old packet pipeline: twenty empty
+screens/144 requests, 1,048.0 seconds total including 221.5 seconds planning;
+three drafted questions are removed. The separate Specification panel did not
+address the normal Design workflow. The user approved connecting that workflow
+to whole-specification OpenCode exploration.
+
+Implemented fresh manual Discover/Find more routing, one explicit bounded review,
+ordinary pending question publication/options/evidence, and existing answer
+processing. Empty screens stop; later clicks continue exact current checkpoints.
+Publication is atomic/idempotent and does not edit requirements. Source-report
+adoption preserves compatible paid progress; failed/exhausted requests cannot
+silently reset it. A receipt-read race and active-file rename contention exposed
+by tests were fixed with in-memory active status and one bounded final reread.
+Live useful-question yield and the separate 22.9-second workspace publication
+remain unqualified/unresolved.
+
 ## Opt-in browser integration — 2026-12-03
 
 Implemented the approved integration in the Specification tab: separate allowance
@@ -73,6 +104,29 @@ No questions enter project state; no old paid work is reset or repeated.
 Export-only and deterministic tests make no model calls. Next qualification is
 same-revision useful-question/duplicate/conflict review, not question-count growth.
 See [commands, bounds and acceptance comparison](specification-exploration.md).
+
+## Post-installer failure follow-up — 2026-12-02
+
+The updated build still yields no questions and now exposes out-of-union loads
+and a rejected hybrid UUID after three attempts. New ranked literal searches
+address repeated zero-match multi-topic queries; unavailable loads stay explicitly
+unread rather than aborting all independent screening. Exact-ID schema guidance
+and specific citation diagnostics retain strict validation and original spend.
+An actual saved query changes 0→8 navigation matches in one bounded read-only scan.
+This is not useful-question or latency qualification. The expensive planner and
+workspace publication remain unresolved. See
+[reproduction, behavior and checks](discovery-performance.md#updated-build-scope-and-citation-failures-2026-12-02).
+
+## Seeded-comparison / explained-verifier slice — 2026-12-02
+
+The latest capture has 20 empty screens/155 requests and 227.9 seconds of local
+planning. Fresh pools now locally prepare related exact comparisons before paid
+navigation and require check-local removal explanations. One active packet is
+reused within dispatch, while durable replay/attempts/full verification remain.
+The comparison-dependent fixture saves two requests (9→7) with the same four
+mandatory checks. This is not live yield/latency qualification or a fix for the
+22.5-second history-heavy publication and expensive catalog packing; those remain
+next work. See [implementation and limits](discovery-performance.md#seeded-comparisons-and-explained-removals-2026-12-02).
 
 ## Implemented comparison-access/shared-pool slice — 2026-12-01
 

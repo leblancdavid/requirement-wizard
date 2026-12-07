@@ -35,6 +35,32 @@ test("new projects, added/removed sections and null values are not discarded", (
   assert.deepEqual(shareSnapshot({ project: { id: "a", revision: 1 } }, { project: { id: "b", revision: 1 } }), { project: { id: "b", revision: 1 } });
 });
 
+test("large repeated snapshot comparisons never serialize or retain comparison copies", () => {
+  const previous = { project: { revision: 1, sources: Array.from({ length: 1400 }, (_, i) => ({ id: `s${i}`, text: `${i}: ${"Original evidence ".repeat(700)}` })) },
+    submissions: Array.from({ length: 1000 }, (_, i) => ({ id: `input${i}`, decisionBasis: { contextKey: `${i}: ${"Saved context ".repeat(1000)}` } })) };
+  const next = structuredClone(previous);
+  const stringify = JSON.stringify;
+  let serializations = 0;
+  JSON.stringify = ((...args: Parameters<typeof JSON.stringify>) => { serializations++; return stringify(...args); }) as typeof JSON.stringify;
+  try {
+    for (let i = 0; i < 60; i++) assert.equal(shareSnapshot(previous, next), previous);
+    const changed = { ...next, project: { revision: 2, get sources(): typeof next.project.sources { throw new Error("Changed revision must short-circuit original-body comparison"); } } };
+    assert.equal(shareSnapshot(previous, changed).project, changed.project);
+    assert.equal(serializations, 0, "UI equality must not allocate project/history-sized JSON strings");
+  } finally { JSON.stringify = stringify; }
+});
+
+test("snapshot comparison preserves nested changes, arrays, missing keys and falsy values", () => {
+  const previous = { section: { items: [null, 0, false, "", { value: "original" }], missing: undefined } };
+  assert.equal(shareSnapshot(previous, structuredClone(previous)), previous);
+  for (const section of [
+    { items: [null, 0, false, "", { value: "changed" }], missing: undefined },
+    { items: [null, 0, false, ""] },
+    { items: { 0: null, 1: 0, 2: false, 3: "", 4: { value: "original" } }, missing: undefined },
+    { items: [null, 0, false, "", { value: "original" }], different: undefined },
+  ]) assert.notEqual(shareSnapshot<object>(previous, { section }), previous);
+});
+
 test("section polling omits large stable data, retains identities and detects same-version changes", () => {
   const encoder = new SnapshotEncoder();
   const snapshot = { project: { id: "large", revision: 7, requirements: Array.from({ length: 500 }, (_, id) => ({ id, statement: `Requirement ${id}` })) }, execution: { version: 3, status: "running" }, progress: ["Checking"], workspace: null, operation: "check" };

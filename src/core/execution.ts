@@ -110,18 +110,35 @@ export function eligibleRequirements(project: Project) {
 /** Reusable only while the immutable project and dependency configuration match. */
 export function createExecutionIndex(project: Project, state: ExecutionEvaluation) {
   const requirements = new Map(eligibleRequirements(project).map((r) => [r.id, r]));
-  const contexts = new Map<string, string | undefined>();
+  // Cache verdicts against existing saved fingerprints, never the newly expanded
+  // current context. A shared evidence closure can otherwise be copied into one
+  // multi-megabyte string per requirement, and again on each UI revision.
+  const contexts = new Map<string, Map<string, boolean>>();
   let compatibleFrom: number | null | undefined;
   return { requirements, matchesRevision(revision: number | undefined) {
     if (revision === project.revision) return true;
     if (compatibleFrom === undefined) compatibleFrom = implementationCompatibleFrom(project, state);
     return compatibleFrom !== null && revision !== undefined && revision >= compatibleFrom && revision <= project.revision;
-  }, context(id: string) {
-    if (!contexts.has(id)) {
-      try { contexts.set(id, assessmentContextFingerprint(project, id, state.config?.dependencies)); }
-      catch { contexts.set(id, undefined); }
+  }, matchesContext(id: string, fingerprint: string): boolean {
+    if (!requirements.has(id)) return false;
+    let matches = contexts.get(id);
+    if (matches?.has(fingerprint)) return matches.get(fingerprint)!;
+    const initialize = !matches;
+    if (!matches) {
+      matches = new Map();
+      for (const saved of [state.assessments[id]?.contextFingerprint, state.workspaceAssessments?.[id]?.contextFingerprint,
+        state.mainAssessments?.[id]?.contextFingerprint, state.delivered[id]?.contextFingerprint]) {
+        if (saved !== undefined) matches.set(saved, false);
+      }
+      contexts.set(id, matches);
     }
-    return contexts.get(id);
+    try {
+      const current = assessmentContextFingerprint(project, id, state.config?.dependencies);
+      if (initialize) for (const saved of matches.keys()) matches.set(saved, saved === current);
+      // Unknown caller-provided fingerprints are compared exactly, but never
+      // admitted into the bounded saved-state cache.
+      return current === fingerprint;
+    } catch { return false; }
   } };
 }
 export type ExecutionIndex = ReturnType<typeof createExecutionIndex>;
@@ -134,7 +151,7 @@ export function deliveredRequirement(project: Project, state: ExecutionEvaluatio
     && (!d.contextFingerprint || contextMatches(project, id, d.contextFingerprint, state.config?.dependencies, index));
 }
 function contextMatches(project: Project, id: string, fingerprint: string, dependencies?: Record<string, string[]>, index?: ExecutionIndex) {
-  if (index) return fingerprint === index.context(id);
+  if (index) return index.matchesContext(id, fingerprint);
   try { return fingerprint === assessmentContextFingerprint(project, id, dependencies); }
   catch { return false; } // Removed/unapproved targets or unresolved dependencies cannot be current.
 }

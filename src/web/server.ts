@@ -59,14 +59,14 @@ import { definitionMixedDiscoveryAdapter } from "../service/definition-mixed-ada
 import { definitionMixedReviewRequestSchema, definitionMixedReviewStartSchema, definitionMixedReviewInspectSchema } from "../core/definition-mixed-review.js";
 import { definitionMixedCatalogQuerySchema, definitionMixedStatusQuerySchema } from "../core/definition-mixed-view.js";
 import { definitionMixedPublicationPreviewQuerySchema, definitionMixedSaveReviewSchema, definitionMixedHistoryQuerySchema, definitionMixedApplyQuerySchema, definitionMixedApplySchema } from "../core/definition-mixed-publication.js";
-import { BrowserSpecificationExploration } from "../service/browser-specification-exploration.js";
+import { BrowserSpecificationExploration, designStartSchema } from "../service/browser-specification-exploration.js";
 import type { ExplorationAdapter } from "../runtime/specification-exploration.js";
 import { explorationSourceSchema } from "../storage/exploration-artifacts.js";
 
 const revision = z.number().int().positive();
 const text = z.string().min(1).max(12000);
 
-export async function startApp(options: { store: ProjectStore; adapter: DiscoveryAdapter; executionAdapter?: ExecutionAdapter; connections?: Connections; helper?: AppHelper; catalog?: CatalogSource; port?: number; staticDir?: string; explorationAdapter?: ExplorationAdapter; explorationRoot?: string }) {
+export async function startApp(options: { store: ProjectStore; adapter: DiscoveryAdapter; executionAdapter?: ExecutionAdapter; connections?: Connections; helper?: AppHelper; catalog?: CatalogSource; port?: number; staticDir?: string; explorationAdapter?: ExplorationAdapter; explorationRoot?: string; designDiscovery?: boolean }) {
   options.store.enableBackgroundWorkspacePublication();
   const token = randomBytes(32).toString("hex");
   const service = new DiscoveryService(options.store, options.adapter);
@@ -78,6 +78,9 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
   const exploration = new BrowserSpecificationExploration(options.store, options.explorationRoot
     ?? (options.store.databaseFile === ":memory:" ? join(tmpdir(), `reqwizit-exploration-${randomUUID()}`)
       : join(dirname(resolve(options.store.databaseFile)), "experiments")), options.explorationAdapter);
+  // Production entry points register the new capability explicitly. Embedded
+  // legacy adapter harnesses do not accidentally invoke a real OpenCode runtime.
+  const designDiscovery = options.designDiscovery ?? !!options.explorationAdapter;
   const snapshotEncoder = new SnapshotEncoder();
   // Portable adoption can replace equal-numbered local history. Reuse computed
   // coverage only when the actual projected project payload still matches.
@@ -338,6 +341,23 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         if (queue.isActive(id) || implementation.isActive(id) || workflow.active(id)) throw new OperationConflictError("Stop active work before applying reviewed definition findings.");
         json(res, 200, options.store.applyDefinitionCombination(id, input)); return;
       }
+      if (action === "design-discovery") {
+        if (!designDiscovery) throw new Error("Whole-specification Design discovery is not configured in this backend.");
+        options.store.projectRevision(id);
+        if (req.method === "GET") {
+          const input = z.object({ requestID: z.string().uuid().optional() }).strict().parse(Object.fromEntries(url.searchParams));
+          json(res, 200, input.requestID ? await exploration.status(id, input.requestID) : await exploration.latestDesign(id)); return;
+        }
+        if (req.method !== "POST") { json(res, 405, { error: "Method not allowed." }); return; }
+        const raw = z.discriminatedUnion("operation", [
+          z.object({ operation: z.literal("start"), input: designStartSchema }).strict(),
+          z.object({ operation: z.literal("publish-saved"), input: z.object({ requestID: z.string().uuid() }).strict() }).strict(),
+        ]).parse(await body(req));
+        if (queue.isActive(id) || implementation.isActive(id) || workflow.active(id))
+          throw new OperationConflictError("Stop active project processing before discovering or publishing Design questions.");
+        json(res, raw.operation === "start" ? 202 : 200, raw.operation === "start"
+          ? await exploration.startDesign(id, raw.input) : await exploration.publishSavedDesign(id, raw.input.requestID)); return;
+      }
       if (action === "specification-exploration") {
         options.store.projectRevision(id);
         if (req.method === "GET") {
@@ -366,7 +386,7 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         const rawTokens = req.headers["x-reqwizit-snapshot"];
         if (rawTokens !== undefined && typeof rawTokens !== "string") throw new Error("Invalid snapshot tokens.");
         const known = rawTokens === undefined ? undefined : parseSnapshotTokens(rawTokens);
-        const current = { ...revisionSnapshot(project), specificationExploration: exploration.view(id) };
+        const current = { ...revisionSnapshot(project), specificationExploration: exploration.view(id), designDiscovery };
         const recent = options.store.workspaceJobs(id);
         const jobs = recent.jobs.map(({ result: _, researchEvidence: __, scan, scanWork, retrievalWork, readinessWork, submissionWork, answerGroupWork, refinementWork, organizationCheck, ...job }) => ({ ...job,
           ...(organizationCheck ? { diagnostic: job.diagnostic ?? organizationCheck.checks.find(c => !c.valid)?.reason ?? organizationCheck.decision?.reason } : {}),
@@ -550,9 +570,10 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         if (queue.isActive(id)) throw new OperationConflictError("Wait for the current task before processing saved responses.");
         const input = z.object({ revision, submissionIDs: z.array(z.string().uuid()).min(1).max(128)
           .refine((ids) => new Set(ids).size === ids.length, "Choose each saved response once."), research: z.boolean().optional(),
-          additionalRequests: z.literal(4).optional(), confirmAdditionalRequests: z.literal(true).optional(), resumeJobID: z.string().uuid().optional() }).strict()
+          additionalRequests: z.literal(4).optional(), confirmAdditionalRequests: z.literal(true).optional(), resumeJobID: z.string().uuid().optional(),
+          correctionPolicy: z.literal("saved-decision-correction-v1").optional() }).strict()
           .refine((value) => value.additionalRequests ? value.confirmAdditionalRequests && value.resumeJobID && value.submissionIDs.length === 1 && value.research !== true
-            : !value.confirmAdditionalRequests && !value.resumeJobID, "Additional requests require explicit confirmation, one saved response and its exact job; research must be disabled.").parse(raw);
+            : !value.confirmAdditionalRequests && !value.resumeJobID && !value.correctionPolicy, "Additional requests require explicit confirmation, one saved response and its exact job; research must be disabled.").parse(raw);
         if (project.revision !== input.revision) throw new StaleRevisionError();
         const saved = options.store.submissions(id);
         const resolved = resolvedReviewAttempts(project, saved);
@@ -560,7 +581,7 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         if (selected.some((s) => !s)) throw new Error("Choose saved responses from this project only.");
         if (selected.some((s) => s!.archivedAt || s!.conflict || resolved.has(s!.id) || !["queued", "saved", "needs-attention"].includes(s!.status)))
           throw new OperationConflictError("Selected responses changed or need an explicit human decision. Refresh before processing.");
-        if (input.additionalRequests) options.store.extendSubmissionAllowance(id, input.revision, input.submissionIDs[0]!, input.resumeJobID!);
+        if (input.additionalRequests) options.store.extendSubmissionAllowance(id, input.revision, input.submissionIDs[0]!, input.resumeJobID!, input.correctionPolicy);
         queue.resume(id, { processOnly: true, submissionIDs: input.submissionIDs, research: input.research ?? false });
         json(res, 202, { started: true }); return;
       }
@@ -754,7 +775,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     store.recoverExpiredJobs();
     try {
       const connections = new ConnectionManager(new CredentialStore(join(directory, "providers")));
-      const app = await startApp({ store, connections, helper: createAppHelper(directory, resolve("dist/embedded-helper")), catalog: new OpenCodeCatalog(join(directory, "runtime")), adapter: new ConnectedDiscovery(connections, new OpenCodeDiscovery(join(directory, "runtime"))), port });
+      const app = await startApp({ store, connections, helper: createAppHelper(directory, resolve("dist/embedded-helper")), catalog: new OpenCodeCatalog(join(directory, "runtime")), adapter: new ConnectedDiscovery(connections, new OpenCodeDiscovery(join(directory, "runtime"))), port, designDiscovery: true });
       console.log(`\nReqwizit is ready: ${app.origin}\nOpen this address in your browser. Existing CLI projects are available. Ctrl+C stops the app.\n`);
       let closing = false;
       const close = () => { if (closing) return; closing = true; void app.close().finally(() => store.close()); };

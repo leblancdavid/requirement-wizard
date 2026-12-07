@@ -60,6 +60,30 @@ delivery permission.
 
 ## Compatibility and verification
 
+### Staged answer authoring correction (2026-12-04)
+
+Read-only inspection of the two reported completed answer jobs found new
+requirements with exact answer citations and successful compatibility checks, but
+no `specificationUpdates` activation. The staged authoring prompt described the
+envelope without the ordinary path's explicit no-second-approval guidance.
+Both authoring paths now share that guidance, including the required new-record
+alias/activation pairing. A requirement declaration alone remains a proposal:
+conflict checks do not establish automatic-recording authority.
+
+This corrects authoring instructions, not storage authorization. Existing target,
+source, unresolved-choice and transaction gates remain unchanged. Frozen check
+requests never receive instructions to rewrite their draft. Saved paid drafts,
+completed jobs and prior human approvals are not retroactively changed or replayed;
+no schema migration, additional inference step or startup sweep is introduced.
+Live-model adherence to the corrected prompt has not been verified.
+
+Verification: `npm run check`, all 138 saved-response stage tests (including two
+new staged automatic-recording regressions), all 28 specification tests and
+`git diff --check` passed. The specification render test still reports its
+existing React list-key warning. The large-history staged fixtures retain one
+authoring read and multiple complete-evidence checks: no extra model step is
+introduced by this guidance. No live inference or real-data writes were performed.
+
 See the [migration ledger](migrations.md#continuous-specification-dec-030) for additive
 format compatibility, original evidence preservation and recovery. Deterministic
 fixtures exercise the real service, queue, storage and portable boundary; they do not

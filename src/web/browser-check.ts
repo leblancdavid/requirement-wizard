@@ -561,8 +561,9 @@ try {
   await expect(page.locator(".gap-controls").getByRole("button", { name: "Discover", exact: true })).toBeHidden();
   assert.equal(store.get(store.list()[0]!.id).model.connectionID, undefined);
   await page.getByRole("button", { name: "Back to workspace" }).click();
-  await expect(page.locator(".topbar")).toContainText("Active connection: OpenCode");
-  await expect(page.getByText(/Connection changes are not saved/)).toContainText("OpenCode");
+  await expect(page.locator(".topbar")).toContainText("Local workspace");
+  await expect(page.locator(".topbar")).not.toContainText("OpenCode");
+  await expect(page.getByText(/Connection changes are not saved/)).toContainText("Your current settings are still in use");
   await discoveryActions(page);
   await expect(page.locator(".gap-controls").getByRole("button", { name: "Discover", exact: true })).toBeDisabled();
    await expect(page.locator(".queue-header").getByRole("button", { name: /^(Continue|Process saved responses)/ })).toHaveCount(0);

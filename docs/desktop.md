@@ -1,5 +1,188 @@
 # Electron desktop application
 
+## Answer-publication execution-cache retention (2026-12-05)
+
+A second production UI failure at `2026-12-05T16:39:06.998Z` again reports `oom`,
+exit `-536870904`, after about 18.5 hours. The latest saved answer-processing
+task finished at `16:38:53.733Z`, about 13 seconds earlier. Renderer private
+memory rose from roughly 2.27 GiB to 3.57 GiB in the final minutes. The owner
+finished cleanup at `16:39:17.533Z`. These are native process counters, not heap
+measurements. They support the reported processing timing, not proof that the
+model or database write failed.
+
+The first synthetic polling fixtures had no saved code assessments. A bounded
+read-only inspection found another 33 million JSON characters in execution
+state. An isolated browser, using current project/submission/execution data read
+through a read-only SQLite connection, exposed a concrete retention defect:
+`createExecutionIndex` cached the full expanded current decision-context string
+for each assessed requirement. Shared human evidence could thus be copied
+hundreds of times. The always-on progress calculation runs even in Design;
+publishing answers replaces the project/index while React can still retain its
+previous state.
+
+The index now retains only exact-match booleans keyed by the existing saved
+aggregate/workspace/main/delivery fingerprint strings (at most four per eligible
+requirement). The expanded current context is compared once with all known saved
+contexts, then released. Unknown caller fingerprints are compared without cache
+admission. Missing evidence remains stale, including cached failed comparisons.
+There is no shortened fingerprint, digest substitution, evidence omission or
+change to saved assessment semantics. Computation still expands a complete
+context per target; CPU cost for large evidence closures remains a limit.
+
+In the isolated read-only-data check, the initial retained-heap sample reached
+919 MiB before the correction; that owned test was stopped near its 1-GiB heap
+cap. Afterward, the same initial sample was 133 MiB; subsequent refresh samples
+were 185–186 MiB and opening Specification measured 190 MiB. Only numeric
+measurements were logged; original data was not exported or committed, the user
+store was not opened through ProjectStore/upgraded, and no inference or
+user-project writes occurred. This reproduces excessive retention, not the full
+18.5-hour crash or a universal peak-memory ceiling.
+
+Verification: 99 focused execution/context/progress/recovery/assessment/snapshot
+tests, application and desktop type checks, the UI build, and independently
+staged native startup/crashed-renderer checks passed. A child
+process capped at 128 MiB holds three 96-requirement indexes across publications
+with over 2 MiB of exact shared evidence per target; old saved results remain
+byte-for-byte unchanged. The synthetic assessed-publication browser check
+(`npm run test:browser:renderer-memory -- --assessment-publication`) covers
+12 changed-revision polls with processing/completed transitions: retained heap
+stays at 12 MiB after warmup with stable DOM/listener counts. Restart a newly
+built source app with `npm run desktop` to load this correction; an existing
+running/installed app is not updated automatically.
+
+The complete `npm run test:browser` run and all chained posttests also passed,
+including answer processing, saved-response conflicts, draft/reload retention,
+assessment recovery, publication and workflow checks. These use deterministic
+fixtures, not live inference or an 18.5-hour production endurance check.
+
+## Renderer out-of-memory investigation (2026-12-04)
+
+The production lifecycle log records renderer loss at `2026-12-04T20:31:22.354Z`
+after about 75 minutes, Electron reason `oom`, exit code `-536870904`. The shell
+then requested `renderer-gone` shutdown and completed cleanup about 25 seconds
+later with owner exit code zero. That zero is the shell's cleanup exit, not evidence
+of a healthy renderer. This confirms renderer memory exhaustion, not its allocation
+source or whole-machine RAM exhaustion.
+
+Read-only size/count queries (not ProjectStore startup or an upgrade) found a
+16,470,447-character current project with 539 requirements, 545 questions and
+1,419 sources. Its refinements occupied about 11.7 million characters; 1,060 saved
+responses totalled about 17.2 million characters. Original bodies and credentials
+were not copied into diagnostics or test fixtures.
+
+The UI snapshot equality path previously cached full JSON strings for live data
+sections, in addition to the parsed objects. It now compares immutable JSON values
+directly, short-circuiting differences and preserving equal section identities
+without serialized comparison copies. Poll tokens, stale/cancelled response
+rejection, saved-answer acknowledgements and persisted evidence are unchanged.
+This removes demonstrated memory pressure; it does not establish the original
+allocation failure's full cause.
+
+Native memory counters are now logged on interface readiness and once per minute
+for the owned main/backend process and current UI process. `memory` rows contain
+allowlisted role, process ID, working set and Windows private memory in KiB. These
+are process counters, not JavaScript heap measurements. They use the same two
+32-KiB diagnostic files, with no heap dump, debug port, renderer evaluation,
+project read or new privileged renderer API. Sampling stops on shutdown; sampling
+failure does not affect app behavior. Older format-1 rows remain valid, unchanged.
+
+Measured with isolated Playwright Chromium and synthetic text: the same
+17,647,672-character project over 60 changed-revision polls retained 107 MiB of
+JavaScript heap before this change and 56 MiB afterward, measured after explicit
+test-only garbage collection. A second history-heavy fixture (15,387,778 project
+characters plus 17,340,391 response characters) retained 66 MiB across the
+post-warmup samples, with stable DOM/listener counts. These are short synthetic
+retained-heap checks, not peak/process memory, a production speedup, or a
+75-minute reproduction. Production sampling does not force garbage collection.
+
+Application/desktop type checks, 20 focused snapshot/backend tests, 97 UI
+regressions and the isolated native startup/crashed-renderer suite passed,
+including native memory records. The running app/installed executable were not replaced and no model
+calls or user-project writes were made. Close and restart with `npm run desktop`
+to load updated source code.
+
+Broader browser verification: the first full run exceeded its 120-second command
+limit. A longer retry passed workspace layout, model selection, assessment tools,
+main browser/large-project, portable, specification, draft and historical-recovery
+checks, then stopped in the definition-source runner with “Execution context was
+destroyed” from its failure-diagnostic capture. That runner passed independently
+on retry. The original failure is not attributed and the later chained runners
+and posttests did not run; the full browser suite is not claimed passing.
+
+## Persistent shutdown diagnostics (2026-12-04)
+
+The desktop owner now writes best-effort format-1 JSON lines to
+`<data-dir>/desktop/lifecycle.jsonl`, rotating to `lifecycle.previous.jsonl`.
+Each file is capped at 32 KiB; writes inspect only file size, never growing history.
+Records contain timestamp, process ID, elapsed time, allowlisted event/reason and
+integer exit code when available. They exclude raw errors, project content,
+credentials, URLs and paths. Existing backend-failure diagnostics remain unchanged.
+
+Startup, window/menu/app quit, signals, renderer loss, child-process loss, backend
+failure, startup/cleanup failure, uncaught-exception observation and final Node exit
+are recorded. Renderer loss still shuts down the shell, but now preserves Electron's
+reason and exit code. The uncaught-exception observer does not suppress fatal errors.
+Log failure cannot prevent cleanup. Native fatal aborts, forced kills or power loss
+may skip final callbacks: a startup with no exit record is evidence of an incomplete
+log, not proof of a particular crash cause. Rotation can remove older sessions.
+
+This is additive diagnostics only; saved projects/jobs and old diagnostic files are
+not migrated or replayed. Restart a rebuilt source app to enable it; the already
+running process and installed executable are not updated automatically.
+
+Verification: application and desktop type checks, ten focused lifecycle/backend
+tests (including 1,200 events across repeated rotations, redaction, reopening and
+write failure), and diff checking passed. The native startup suite passed from an
+independently compiled stage with isolated fixture data: normal/close-during-startup
+exits and a deliberately crashed renderer produced the expected durable records,
+with saved project continuity. The running app was not rebuilt/replaced, no user
+store was opened, and no model calls were made. The intermittent reported exit is
+still not reproduced or attributed; native whole-process fatal-abort logging remains
+unqualified.
+
+## Plain-language Design build (2026-12-03)
+
+The latest installer replaces the exposed engine/control panel with normal
+questions, concise outcomes and Finding questions/Stop. Account details stay in
+Settings; report/export/checkpoint tools are in Logs' technical controls. Saved
+questions, receipts and data paths are unchanged; no reset or reassessment is
+needed for this UI update.
+
+Current `dist/installers/Reqwizit-0.1.0-x64-setup.exe` fingerprint:
+`02e3e035a611e4e55078995f45d41e5dc92e4c620ceabb2c280b5efea60d0289`.
+Packaging, embedded-identity/current-renderer inspection and native desktop
+checks with an isolated store pass. This supersedes the earlier `5743ac00…`
+Design-routing build documented below. It is not installed automatically.
+
+## Whole-specification Design routing (2026-12-03)
+
+The desktop owner now explicitly enables whole-specification manual Design
+discovery, as does the source-browser bootstrap. For interpreted OpenCode projects,
+normal Discover/Find more creates validated pending question cards rather than
+calling the old packet collector. Initial interpretation, direct accounts, existing
+saved jobs/continuous grants and answer processing are unchanged. No data reset,
+model switch or paid reassessment is required merely to upgrade.
+
+Source changes/commits do not update an already installed executable. Rebuild the
+Windows installer with `npm run package:desktop`, close the older desktop process,
+and explicitly install the resulting `dist/installers/Reqwizit-0.1.0-x64-setup.exe`.
+Packaging does not install it or authorize inference. Version/dirty commit alone
+cannot establish the running source; Design report downloads now include build
+identification as well as selected model and publication IDs. Use the reported
+source-input fingerprint to distinguish builds. Normal Design has its own
+**Download Design discovery report** button; older legacy-only discovery diagnostics
+must not be represented as measuring this new route.
+
+See [Design safeguards and current checks](specification-exploration.md#normal-design-discovery).
+The rebuilt installer embeds fingerprint
+`5743ac001050cd9ce83a606c845c6f9d8fd7a6f53cc911b7c533a56045a9e911`;
+its source identity, current renderer entry and new Design publisher/route were
+verified inside the actual ASAR. Native desktop checks passed using the unpacked
+packaged executable and an isolated fixture database, including the advertised
+Design capability. The existing geometry fixture was corrected to account for
+the current action bar between header/content. No live model call, automatic
+installation or user-store access was made.
+
 ## Build identification in discovery exports (2026-11-29)
 
 `npm run build:desktop` stamps `build-identification.json` in the desktop app root;

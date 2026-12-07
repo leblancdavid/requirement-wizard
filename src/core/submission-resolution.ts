@@ -157,6 +157,34 @@ export function currentSavedResponseResolution(project: Project, item: Submissio
   return activeSavedResponseResolutions(project, item).at(-1);
 }
 
+/** Exact scoped-decision ancestry, never a merged rule or inferred precedence.
+ * Supersession selects the latest amendment; it does not erase unrelated clauses. */
+export function savedResponseDecisionLineage(project: Project, item: Submission) {
+  const current = currentSavedResponseResolution(project, item);
+  if (!current) return [];
+  const resolutions = new Map((item.resolutions ?? []).map(r => [r.id, r]));
+  const ids = new Set([...resolutions.values()].map(r => r.sourceID));
+  const sources = new Map(project.sources.filter(s => ids.has(s.id)).map(s => [s.id, s]));
+  const seen = new Set<string>(), result: SavedResponseResolution[] = [];
+  let next: SavedResponseResolution | undefined = current;
+  while (next) {
+    const source = sources.get(next.sourceID);
+    if (seen.has(next.id) || result.length >= 64 || next.atRevision > project.revision || source?.kind !== "note"
+      || source.text !== next.text || source.savedResponseResolution?.id !== next.id
+      || source.savedResponseResolution.submissionID !== item.id || source.savedResponseResolution.blockedJobID !== next.blockedJobID
+      || canonicalJSON(source.savedResponseResolution.requirementIDs) !== canonicalJSON(next.requirementIDs)
+      || canonicalJSON(source.savedResponseResolution.supersededRecordIDs) !== canonicalJSON(next.supersededRecordIDs))
+      throw new Error("Saved conflict-decision ancestry changed. Original decisions were retained.");
+    seen.add(next.id); result.push(next);
+    if (!next.supersedesResolutionID) break;
+    const prior = resolutions.get(next.supersedesResolutionID);
+    if (!prior || prior.atRevision >= next.atRevision || source.supersedes !== prior.sourceID)
+      throw new Error("Saved conflict-decision ancestry is missing its exact predecessor.");
+    next = prior;
+  }
+  return result.reverse();
+}
+
 /** A failed draft already used this saved decision, but the exact cited conflict
  * also involves a rule the human has not authorized it to reconcile. Retrying
  * or a no-question model verdict cannot manufacture that missing scope. */

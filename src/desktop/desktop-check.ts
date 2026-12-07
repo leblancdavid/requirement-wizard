@@ -29,6 +29,11 @@ try {
   desktop = await launch();
   let page = await desktop.firstWindow();
   await expect(page.getByRole("heading", { name: project.name, exact: true })).toBeVisible();
+  assert.equal(await page.evaluate(async projectID => {
+    const token = document.querySelector<HTMLMetaElement>('meta[name="reqwizit-token"]')!.content;
+    const snapshot = await (await fetch(`/api/projects/${projectID}`, { headers: { "X-Reqwizit-Token": token } })).json();
+    return snapshot.designDiscovery;
+  }, project.id), true, "The actual desktop backend must advertise whole-specification Design routing");
   assert.equal(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require), "undefined");
   assert.equal(await page.evaluate(() => typeof window.reqwizitDesktop?.chooseDirectory), "function");
   assert.equal(await page.evaluate(() => typeof window.reqwizitDesktop?.quit), "function");
@@ -62,11 +67,17 @@ try {
     assert.equal(await page.locator(".desktop-titlebar").evaluate((element) => getComputedStyle(element).getPropertyValue("app-region")), "drag");
     const checkHeader = async () => {
       const geometry = await page.evaluate(() => {
-        const title = document.querySelector(".desktop-titlebar")!.getBoundingClientRect(), header = document.querySelector(".topbar")!.getBoundingClientRect(), content = document.querySelector(".tab-content")!.getBoundingClientRect();
-        return { titleBottom: title.bottom, headerTop: header.top, headerBottom: header.bottom, contentTop: content.top };
+       const title = document.querySelector(".desktop-titlebar")!.getBoundingClientRect(), header = document.querySelector(".topbar")!.getBoundingClientRect(), content = document.querySelector(".tab-content")!.getBoundingClientRect();
+        const actions = document.querySelector<HTMLElement>(".design-footer");
+        const actionBox = actions?.getClientRects().length ? actions.getBoundingClientRect() : undefined;
+        return { titleBottom: title.bottom, headerTop: header.top, headerBottom: header.bottom, contentTop: content.top,
+          actionsTop: actionBox?.top, actionsBottom: actionBox?.bottom };
       });
       assert.ok(Math.abs(geometry.headerTop - geometry.titleBottom) < 1, `Header meets native title bar without a second gap: ${JSON.stringify(geometry)}`);
-      assert.ok(Math.abs(geometry.contentTop - geometry.headerBottom) < 1, `Header does not overlap workspace content: ${JSON.stringify(geometry)}`);
+      if (geometry.actionsTop !== undefined) assert.ok(Math.abs(geometry.actionsTop - geometry.headerBottom) < 1,
+        `Actions sit directly below tabs: ${JSON.stringify(geometry)}`);
+      assert.ok(Math.abs(geometry.contentTop - (geometry.actionsBottom ?? geometry.headerBottom)) < 1,
+        `Content starts below the header and any action bar without overlap or an extra gap: ${JSON.stringify(geometry)}`);
     };
     await checkHeader();
     // Keep native resizing/maximize/minimize available with the hidden title bar.

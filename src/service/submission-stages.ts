@@ -1,6 +1,6 @@
 import { StaleRevisionError, questionUpdateTargetsErrorMessage, type Job, type Project, type Submission } from "../core/model.js";
 import type { ContextTask } from "../core/working-set.js";
-import type { ContextBudgetError } from "../core/context.js";
+import { ContextBudgetError } from "../core/context.js";
 import { acceptSubmissionStage, planSubmissionStages, recoverSubmissionPermissions, recoverSubmissionCheckScope, recoverSubmissionLegacyStyle, replaySubmissionStages, submissionDraftRepair, submissionMaterials, submissionStageContext, submissionStep, submissionTotalSteps, submissionRequestLimit, submissionReconciliation, submissionPublicationDraft } from "../core/submission-stages.js";
 import type { ProjectStore } from "../storage/store.js";
 import type { DiscoveryAdapter } from "./discovery.js";
@@ -11,6 +11,7 @@ import { submissionCitationRepair, submissionScopedRepair } from "../core/submis
 import { replanUnansweredSubmission } from "../core/submission-stages.js";
 import { submissionOriginalSupportGap } from "../core/submission-stages.js";
 import { currentSavedResponseResolution, resolutionKey } from "../core/submission-resolution.js";
+import { compactSubmissionLookupInventory } from "../core/submission-stages.js";
 import type { SubmissionPlanningDiagnostic } from "../core/submission-planning-diagnostics.js";
 
 export async function runSubmissionStages(store: ProjectStore, adapter: DiscoveryAdapter, project: Project, job: Job, item: Submission, task: ContextTask,
@@ -19,7 +20,8 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
   if (options.research) throw new Error("Large saved-response follow-up requires research disabled. No permission was silently changed and no request was made.");
   const local = <T>(phase: Parameters<DiscoveryMeasurement["submissionLocal"]>[0], run: () => T): T => options.measurement ? options.measurement.submissionLocal(phase, run) : run();
   const recordPlan = (value: SubmissionPlanningDiagnostic) => { if (options.measurement) options.measurement.value.submissionPlanning = value; };
-  const freshPlan = (material: Parameters<typeof planSubmissionStages>[0]) => planSubmissionStages(material, { proposalFirst: true, answerFirst: true, onPlanning: recordPlan });
+  const freshPlan = (material: Parameters<typeof planSubmissionStages>[0]) => planSubmissionStages(material, {
+    proposalFirst: true, answerFirst: true, linkedQuestionSupport: true, onPlanning: recordPlan });
   const previous = local("history", () => store.latestSubmissionWorkJob(project.id, item.id, job.id));
   // Browsing another feature does not redefine an unfinished saved submission.
   // Reconstruct its original scope, then revalidate all current mandatory evidence.
@@ -96,6 +98,8 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
         : "Correcting invalid requirement citations in the retained checked draft. Original reads, checks and paid attempts remain saved. One bounded correction must pass every original evidence check; nothing publishes automatically.");
     }
   }
+  if (w.draftRepair?.policy === "saved-decision-correction-v1" && w.receipts.length === w.draftRepair.fromReceipt)
+    options.onProgress?.("Your explicit correction permission is saved. Reviewing the exact saved decision history without asking you to restate settled intent. Original paid replies and attempts remain recorded; the changed draft must pass every original evidence check. This single correction cannot renew and may still block for a genuine unresolved choice.");
   local("validation", () => store.assertSubmissionDraftRepair(project, item, w));
   local("validation", () => store.assertSubmissionResolution(project, item, w));
   const limits = options.limits ?? { requests: 32, durationMs: 900000 }, deadline = Date.now() + limits.durationMs;
@@ -141,7 +145,14 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
         } finally { signal.removeEventListener("abort", abort); }
       }
     }
-    const context = local("context", () => done ? submissionStageContext(m, { ...w, receipts: w.receipts.slice(0, -1) }, draft) : submissionStageContext(m, w, draft, !!options.measurement));
+    const context = local("context", () => {
+      try { return done ? submissionStageContext(m, { ...w, receipts: w.receipts.slice(0, -1) }, draft) : submissionStageContext(m, w, draft, !!options.measurement); }
+      catch (error) {
+        if (done || !(error instanceof ContextBudgetError) || !compactSubmissionLookupInventory(m, w, draft)) throw error;
+        progress("Removed a duplicate navigation-ID list already supplied by the exact response schema. Every original, supplemental comparison and the complete draft remain together; earlier paid receipts, attempts and checks are unchanged.");
+        return submissionStageContext(m, w, draft, !!options.measurement);
+      }
+    });
     if (lookupCorrection) context.submissionLookupCorrection = lookupCorrection;
     if (previous?.diagnostic === questionUpdateTargetsErrorMessage && context.manifest.submissionStage?.phase === "read")
       context.submissionQuestionTargetCorrection = true;
@@ -159,6 +170,7 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
       return local("publication", () => store.finishJob(job.id, publication));
     }
     if (blocked) throw new Error(`Saved-response follow-up blocked: ${blocked} Original input and completed steps remain saved.`);
+    if (w.receipts.length >= 512) throw new Error("Saved-response review reached its 512-receipt safety bound. Original replies and spent attempts remain saved; no further request was dispatched.");
     if (!options.continuous && (calls >= limits.requests || Date.now() >= deadline)) return store.pauseSubmission(job.id,
       `Saved-response follow-up paused: ${submissionStep(w)} / ${submissionTotalSteps(w)} steps saved. Continue processing explicitly; completed requests will not repeat.`);
     if (w.attempts >= submissionRequestLimit(w)) throw new Error(w.draftRepair

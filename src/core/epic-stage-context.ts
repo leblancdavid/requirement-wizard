@@ -10,7 +10,7 @@ export const emptyEpicDraft = (): Analysis => analysisSchema.parse({ summary: "T
   questions: [], requirements: [], retireQuestions: [], organization: [], assessments: [],
   scopeAssessment: { confidence: "low", explanation: "Global scope unchanged." } });
 
-type StageInput = Pick<EpicStages, "phase" | "nextBatch" | "batches" | "candidates" | "verification" | "proposalPolicy" | "discoveryPolicy" | "checkPolicy">;
+type StageInput = Pick<EpicStages, "phase" | "nextBatch" | "batches" | "candidates" | "verification" | "proposalPolicy" | "discoveryPolicy" | "checkPolicy" | "proposalWindowPolicy">;
 function stageReview(base: ContextPack, work: StageInput) {
   const batches = work.phase === "discover" ? epicCandidateFrontiers(work).length : work.verification?.groups.length ?? work.batches;
   return {

@@ -1,5 +1,389 @@
 # Data migrations and upgrade compatibility
 
+## Linked-original proposal seeds and publication identity reuse (2026-12-07)
+
+SQLite **119 → 120** adds a partial metadata index and reader fence for
+`submissionWork.proposalRead.seedPolicy: linked-question-originals-v1`.
+New saved-answer plans can load the answered question's exact linked evidence
+and record-owned support before the first proposal. The complete seed must be
+available in the existing mandatory inventory, add at most 64 records, remain
+within the 512-record proposal bound, add at most 12,000 encoded characters and
+fit the unchanged 96,000-character request limit with its full draft reserve.
+Otherwise the plan keeps the original minimal proposal, without partial read credit.
+This changes evidence ordering only, never the answer's saved write targets.
+
+Old unmarked plans retain their exact record lists, plan/context keys, receipts,
+attempts and explicit grants. Startup does not replan/repeat calls or rewrite job
+payloads. Unsupported seed markers roll back the transactional upgrade; restoring
+supported original bytes permits retry and repeated reopen.
+Portable exports use **format 86 only when seeded jobs are retained**; older
+unseeded exports keep their existing versions. Readers reject downgrades or
+unsupported future formats without replacing evidence. A retained paid seeded
+proposal resumes only its unfinished verification, including after portable decoding.
+
+Publication selection separately memoizes the unchanged `definition-inputs-v1`
+digest by exact feature/evidence-ID set within one immutable invocation. It retains
+at most 256 scope keys/131,072 UTF-16 key characters, no evidence bodies, and
+recomputes evicted/oversized scopes. Guard order and all original digest bytes
+remain unchanged. No persistent cache, schema or assessment fingerprint migration
+is needed for this ephemeral reuse; no result becomes current merely by upgrading.
+
+
+## Sustained Design collection grants (2026-12-07)
+
+New explicit `target-collection-v2` requests retain browser receipt format 3,
+collection format 1, and the same 50-review/900,000-ms bound, but omit the optional
+`limits.maxEmptyRounds` field. Absence means successful empty reviews do not end
+collection. Existing `target-collection-v1` requests still write and obey
+`maxEmptyRounds: 3`; saved receipts are never rewritten or automatically resumed.
+Omitted-policy callers still authorize one review. Unknown policies and invalid
+limits reject. Older readers reject the new absent-field grant rather than
+silently interpreting it as old consent.
+
+This is an additive artifact-reader projection, not a SQLite/project/portable or
+fingerprint change. No evidence, finding identity, paid checkpoint or stable card
+ID changes. Recovery uses the same exact reserved reports without inference;
+repeated recovery acknowledges committed IDs. New deterministic tests cover
+consecutive empty reviews before/between yields reaching ten cards in one
+revision, no-call recovery, and fifty empty reviews stopping with no revision.
+
+
+## Execution-context comparison cache retention (2026-12-05)
+
+No persisted representation or fingerprint changes. The ephemeral calculation
+index stops retaining fully expanded current contexts per requirement and caches
+only exact comparisons against already-saved aggregate/workspace/main/delivery
+fingerprints. The original `decisions-v1` bytes, ordering/canonicalization,
+compatibility markers, assessment/checkpoint IDs and dated evidence remain
+unchanged. No SQLite, execution-state, project or portable migration is required;
+no saved result is made stale/current merely because the cache implementation
+changed, and no assessment/model call is repeated for upgrading.
+
+Unknown/missing evidence still fails closed. Existing upgrade/recovery tests and
+indexed-versus-direct freshness tests pass; the capped-heap repeated-publication
+fixture asserts exact preservation of all saved assessment JSON. Cache entries
+follow one immutable project/dependency configuration and are rebuilt, not
+persisted or recovered. See [reproduction and measurements](desktop.md#answer-publication-execution-cache-retention-2026-12-05).
+
+## Renderer comparison memory and process counters (2026-12-04)
+
+Only disposable UI equality caches change: no SQLite, project, portable,
+settings, job, assessment, checkpoint, fingerprint or content-token format changes.
+Direct immutable-value equality preserves originals and stale-result rejection;
+it does not invalidate saved approvals or repeat inference. No forward data
+migration is required. Existing format-1 lifecycle rows are retained as-is;
+new `memory` rows add only allowlisted native process counters and keep the same
+bounded diagnostic rotation policy. Startup never uses these diagnostics as
+saved-work authority. See [measurements and crash qualification](desktop.md#renderer-out-of-memory-investigation-2026-12-04).
+
+## Scoped decision ancestry and explicit draft correction (2026-12-04)
+
+SQLite **118 → 119** adds a reader fence and a partial metadata index for saved
+draft-repair checkpoints. It does not rewrite project snapshots, decision text,
+paid replies, historical packet hashes or existing batch plans. Unsupported future
+repair metadata rolls startup back without replacing the original row; supported
+data can be restored and the upgrade retried.
+
+Fresh decision proposals use `proposalRead.decisionSupport: decision-lineage-v1`.
+The app authenticates the bounded (at most 64) explicit
+`supersedesResolutionID` / source-`supersedes` chain, includes its exact original
+decision bodies and named comparisons before drafting, and supplies chronological
+scope metadata rather than synthesizing a merged rule. A scoped amendment changes
+only its explicitly conflicting outcome: compatible earlier conditions are not
+discarded, and explicitly replaced old outcomes must not be revived. Earlier
+unmarked and `named-conflict-originals-v1` packets keep their exact historical
+rendering and hashes. Missing, changed or cyclic ancestry rejects rather than
+manufacturing provenance. No old decisions are reclassified or flattened at startup.
+
+The updated renderer offers **Correct draft using saved decisions · uses AI** for
+an eligible same-scope rejected decision draft. The existing process-responses API
+requires a separate `correctionPolicy: saved-decision-correction-v1` alongside its
+exact job/single-submission/four-request confirmation. Older clients' generic
+additional-request consent cannot grant this correction. Rendering, polling,
+startup and normal blocked continuation grant nothing and make no inference calls.
+
+On that explicit action only, the source job records one
+`draftRepair.policy: saved-decision-correction-v1` boundary with its original
+receipt count, charged `priorAttempts`, rejected verdict and exact corrective
+evidence IDs. The current `attempts` counter starts a distinct corrective phase
+at zero; original charged attempts remain in the boundary and paid receipt prefix,
+not refunded or deleted. Source status, original decisions, plan identity and all
+original replies remain saved. Resume/publication authenticate the exact retained
+parent grant, evidence, material and prefix.
+
+One corrective draft pass has up to four requests. The complete corrected draft
+must then pass **every original evidence batch**, each with its existing four-request
+limit. Changed wording cannot reuse old positive checks; original reads do not
+repeat. The app does not infer that the checker was right or that a human choice
+is missing. Genuine ambiguity can still block, and a rejected/exhausted correction
+cannot receive another correction grant. Cancellation, malformed replies and
+reopen retain spent corrective attempts. A 512-receipt bound stops dispatch before
+an accepted reply could exceed storage capacity.
+
+Conditional portable **85** retains the new lineage policy or correction grant,
+its original parent and exact paid prefix. Formats through 84 reject those markers;
+unaffected work keeps its previous format. Deterministic tests cover explicit vs
+legacy consent, same-scope eligibility, stale revisions, cancellation, malformed
+attempt exhaustion, rejection without automatic retries, ancestry integrity and
+bounded traversals, old named-policy replay, transactional upgrade rollback,
+repeated reopen and empty-store portable continuation.
+
+The user's exact revision-4404 failure was inspected read-only: its original
+three replies still replay as blocked. Preparing a correction in memory retains
+all three decisions, both charged attempts at the rejected step and all receipts,
+with a **60,249 / 96,000-character** corrective packet containing 15 originals.
+No permission was granted in the user's database and no live model request ran;
+this is local packet/replay qualification, not a completed semantic correction.
+
+## Clarification packing, named decision evidence and refinement publication (2026-12-04)
+
+SQLite **117 → 118** adds a reader fence and two partial startup indexes for:
+
+- Optional `readinessWork.lookupPolicy: schema-lookup-inventory-v1`. Only fresh,
+  unstarted clarification whose raw layout exceeds 32 batches uses measured
+  lossless packing with this policy. Its exact missing-ID inventory moves to the
+  actual response schema; no original evidence/finding is removed. The policy
+  participates in the plan hash. Existing paid layouts and receipt hashes never
+  change, and the 32-batch / 96,000-character / 12,000-character draft limits remain.
+- Optional `submissionWork.proposalRead.decisionSupport:
+  named-conflict-originals-v1`. Fresh decision proposals include the exact originals
+  named by the authenticated human decision's `supersededRecordIDs`, supporting
+  evidence for named requirements and enclosing source questions before drafting.
+  These are read-only comparisons, not additional write targets. Missing/oversized
+  support falls back to the existing full-read plan, not an incomplete proposal.
+  Older unmarked proposal inventories reconstruct exactly as before.
+
+Startup validates only indexed policy metadata and never rewrites saved job bytes,
+evidence, drafts, receipts, attempts or optimistic revisions. Unsupported policies
+roll the migration back and permit retry after supported data is restored.
+Conditional portable **84** carries either new policy; earlier labels reject them.
+Unchanged work retains its older portable format. Tests cover future-policy
+rollback for both markers, repeated reopening, old paid proposal replay, failed
+pre-planning preservation and portable continuation from a paid read boundary.
+
+Refinement publication now compares the validated result and replayed draft using
+canonical object-key ordering, preserving exact values, arrays and optional-field
+distinctions. No historical packet, hash or original JSON is rewritten. In
+particular, the initial empty draft retained by all-keep replies can now publish
+after its original successful checks instead of failing only on property order.
+This adds no new saved representation or allowance. The explicit-empty-proposal
+shortcut remains unchanged: implicit keep replies still require all checks.
+Publication errors now identify the mismatched validation component without
+including private evidence. Other stale, incomplete, blocked or changed work still
+rejects.
+
+Exact historical, read-only checks reproduce the reported 30-reply refinement's
+old unequal JSON comparison and pass the corrected publication validation without
+inference or changing the source store. The reported clarification's 957 originals
+pack into 19 batches (largest measured indexed-read body 83,853 characters plus
+the complete draft reserve). The latest decision proposal grows from 12 to 14
+originals by including its named competing source and enclosing question. Its old
+seven-receipt rejected ledger still replays unchanged. These checks do not clear
+that semantic rejection, qualify a future AI draft, or repeat any model calls.
+
+## Supplemental saved-response packet recovery (2026-12-04)
+
+SQLite **116 → 117** adds a reader fence and partial metadata index for optional
+format-1 `submissionWork.packetPolicy` (`schema-lookup-inventory-v1`). Startup
+validates indexed metadata without rewriting jobs, project revisions, paid
+receipts, batches, drafts or attempts. Unsupported metadata rolls the upgrade back;
+restoring supported input permits retry. Other workers' live leases stay intact.
+
+On explicit processing/continuation, an oversized packet following an accepted
+same-step lookup can remove only the generated task-ID list duplicated by the
+actual response schema's exact missing-ID enum. All original bodies, supplemental
+comparisons, manifests and frozen draft remain together. Recovery activates only
+if that representation fits the existing 96,000-character limit. Otherwise the
+original safe failure remains; no evidence paging, truncation or extra allowance
+is inferred.
+
+The marker binds the paid receipt prefix, draft, step, spent attempts, original
+oversized packet hash and character count. Replay uses historical rendering before
+that boundary and validates its exact original packet before using the new
+representation. Already completed work is neither rewritten nor repeated.
+Conditional portable **83** preserves the marker and original receipt provenance;
+unaffected exports retain their previous formats. Older portable labels cannot
+carry it. Portable continuation still excludes unrelated activity archives.
+
+Deterministic tests cover upgrade/repeated reopen, transactional future-format
+failure/retry, exact originals and draft, tampered boundaries, spent unanswered
+attempts, cancellation, malformed output, stale evidence and empty-store portable
+adoption. A 564-original fixture shrinks 103,149 → 84,228 packet characters with
+four receipts unchanged and zero model calls for local recovery. This is not an
+exact reconstruction of the user's exported packet or live-provider qualification.
+
+## Desktop lifecycle diagnostics (2026-12-04)
+
+Adds independent format-1 `desktop/lifecycle.jsonl` and one bounded rotated file.
+No SQLite, project, portable, settings, assessment or fingerprint changes; no
+forward data migration is required. Existing backend-failure records are preserved,
+and startup never reads or interprets lifecycle logs as saved-work authority.
+Missing logs are created on the next updated launch. Diagnostic write failures
+are ignored without resetting data or repeating work. Rotation discards only this
+bounded diagnostic history, never user evidence or prior backend-failure records.
+See [event coverage and abrupt-exit limits](desktop.md#persistent-shutdown-diagnostics-2026-12-04).
+
+## Staged answer automatic-recording guidance (2026-12-04)
+
+The staged saved-answer authoring prompt now shares the ordinary path's continuous
+specification guidance, explicitly pairing faithful new requirement declarations
+with source-authorized activation. This is an authoring-only correction, with no
+SQLite, project, portable, assessment/fingerprint or checkpoint format change.
+Existing validation and publication authority are unchanged. Saved responses lacking
+activation retain their original proposal semantics; no inferred authority is
+backfilled from a successful conflict check. Completed approvals, receipts, attempts,
+frozen drafts and history remain unchanged. Checks never rewrite a frozen draft;
+reopen/recovery does not repeat paid work or sweep the proposal backlog.
+See [the correction and live-verification limit](continuous-specification.md#staged-answer-authoring-correction-2026-12-04).
+
+## Target collection and owned preparation reuse (2026-12-04)
+
+Normal updated-renderer discovery sends explicit `collectionPolicy:
+target-collection-v1`. Requests without it retain one-review Design format 2;
+old paid jobs, receipts and saved continuous grants are never widened.
+New requests reserve **browser receipt format 3**, containing original target,
+pending-at-start count, start time, fixed limits (50 reviews/15 minutes/three
+consecutive empty reviews), at most 50 report reservations, found count, stop
+reason, elapsed time and aggregate publication IDs (up to 50).
+Reservations are saved before dispatch. Restart/status never continue inference;
+explicit recovery reads only those exact completed reports.
+
+Each new review uses independent **Design metadata format 3** inside the existing
+format-3 specification report. Opportunity shapes/checkpoints, original export
+bytes/fingerprints and `reqwizit-design-question-v1` IDs are unchanged. Design-3
+tools reserve four of 60 calls for finish-required responses without cancelling
+the final model reply or granting unread evidence credit. Design-1/2 validation,
+exhaustion and saved-result recovery retain their old semantics.
+
+No SQLite/project/portable schema or assessment fingerprint change. Final
+publication validates every compatible completed report against one current
+snapshot, checks aggregate scope/duplicates/target, and inserts all cards in one
+normal expected-revision transaction. Stop/failure can publish earlier valid
+completed batches, never failed/cancelled/stale proposals. A stale current project
+prevents publication. Lost acknowledgements recover the same per-report IDs
+without overwriting later human answers. Partial existing identities reject.
+The last successful checkpoint survives a later failure; all paid replies and
+round reservations remain dated evidence.
+
+The format-1 Design head is unchanged. Forward compatibility uses ordered
+versioned receipt/report parsing rather than a database migration; future receipt,
+collection, limit or Design versions reject without overwrite. Explicit old
+checkpoint adoption preserves previous findings/progress and uses the new
+protocol only for newly authorized collection batches. Nothing is backfilled
+as current across revisions.
+
+Export/verification concurrency and bounded ephemeral search/preparation caches
+do not change persisted authority. Owner reuse skips only redundant disk
+verification within an already validated frozen run; new owners verify source
+artifacts again. Failures await all owned IO. New timing/cache metadata is
+additive and absent historical measurements remain unknown. Tests cover legacy
+recovery, current collection acknowledgement loss, exact export preservation,
+repeated continuation, future formats and partial failure/cancellation.
+
+## Opportunity-first Design exploration (2026-12-03)
+
+New normal Design requests use **Design metadata format 2** inside the existing
+format-2 browser receipt / format-3 report. The independent Design format is not a
+project revision or assessment schema. Reports gain `opportunityFocus` and
+`opportunityReviews` instead of `scenarioReviews`. The format-1 scenario checkpoint
+gains optional **format-1 `opportunities` / `opportunity-first-v1`** navigation
+memory. Unknown Design/memory versions reject. Old readers reject new Design
+metadata instead of silently interpreting it as legacy publication authority.
+
+No SQLite/project/portable schema, original export bytes/fingerprint, assessment
+freshness, question fields or existing publication-ID algorithm changes. Legacy
+Design-format-1 reports still use their exact original scenario ownership when
+deriving IDs and validating saved-result publication. Their original paid files,
+receipts, human answers and recovery rights are not rewritten.
+
+On explicit same-snapshot continuation, a matching old checkpoint is projected
+forward in memory: keep broad reviews, blockers, findings and target receipts;
+copy the selected old report's at most two exact concrete explanations into
+topic/report references. Older explanations absent from that one report remain
+unknown; no directory scan or broad-to-concrete completion backfill occurs.
+Repeated continuation sees existing topic memory and does not import it again.
+New completed reports persist the augmented checkpoint by existing atomic file
+replacement. Failure/cancellation/staleness cannot advance the current Design
+head or replay a paid request. An exhausted old category inventory does not block
+new concrete opportunities; it is preserved, not reset. The 200-reference memory
+bound stops new dispatch rather than discarding evidence.
+
+Upgrade tests cover old checkpoint preservation/reuse, repeated continuation,
+legacy paid-result publication recovery and malformed/future memory rejection.
+Cross-revision semantic reuse remains unsupported; no incompatible old evidence
+is called current and no new model call is required merely to read/recover it.
+
+## Plain-language Design presentation (2026-12-03)
+
+No project/SQLite, workspace artifact, receipt, head, question-ID or specification/
+assessment fingerprint change. The same saved results are rendered without engine
+instructions, debug buttons or a permanent successful-result panel. Technical
+checkpoint/report controls move into a lazy Logs disclosure; their APIs, paid
+permissions and prior receipts remain unchanged. **Show saved questions** invokes
+the same explicit no-inference publication recovery, not a new processing grant.
+
+The existing bounded, redacted loaded-log buffer gains a **Question search** entry
+keyed by the original request ID when a finished result is read. It uses original
+recorded time/duration when present, preserves unknown values, deduplicates by ID,
+and does not rewrite the authoritative report or persist extra project evidence.
+Full details remain in the original artifact if the existing 64,000-character log
+preview limit applies. Old job-only diagnostic archives are not backfilled.
+UI source-build identification changes normally; it does not make existing
+specification checkpoints or paid results stale or require another model call.
+
+## Whole-specification Design question publication (2026-12-03)
+
+No SQLite table/project schema or portable format change is needed: generated
+cards use existing pending question fields (stable ID, epic, text, why-it-matters,
+options and up to eight evidence IDs). Original requirements, human evidence,
+existing jobs, assessments and old optimistic revisions are not reclassified.
+Publication is one normal expected-revision transaction; empty results do not
+advance the project. Duplicate report publication acknowledges deterministic
+`reqwizit-design-question-v1` IDs without overwriting later human responses,
+retiring cards or writing another revision. Partial existing identities reject.
+The activity/revision reason names the originating saved report; its paid text,
+prior-decision explanation and complete-read audit remain in that original
+machine-local artifact rather than being copied into every question.
+
+Exploration report format 3 gains optional independent **Design format 1**
+metadata (scope and maximum new questions). The response schema and original
+export/fingerprint formats are unchanged. Non-Design reports are not implicitly
+promoted. Older paid terminal/Specification checkpoints may be explicitly adopted
+as navigation/progress only when the exact snapshot still matches; no old report
+is rewritten or revalidated as a newly published Design result.
+
+New Design browser requests use **receipt format 2**, with original Design
+metadata, optional source report and optional publication revision/question IDs.
+Existing read-only **format-1** receipts retain their behavior; old readers reject
+format 2 rather than treating it as a read-only grant. Unknown future receipts
+reject without overwrite. The independent **format-1 Design head** under
+`experiments/design-heads/` references the latest request and last completed
+checkpoint. Failures/exhaustion retain that checkpoint instead of resetting paid
+progress. A stale checkpoint stays dated; there is no semantic cross-revision
+backfill. These operational artifacts remain machine-local, not portable project
+history. Portable projects retain published normal question IDs/options/evidence
+and later answers through the existing representation.
+
+Design report downloads include additive build/publication metadata without
+changing the original report file or frozen content identity. Old job-only
+diagnostic exports do not implicitly acquire exploration history. Desktop packaging
+and the isolated native smoke do not open, migrate or reset the user's real store.
+
+A report is linked durably before inference. If interruption separates report,
+project publication and final receipt/head saves, no model call is repeated.
+Explicit saved-question recovery either publishes the still-current completed
+Design report or acknowledges already-committed IDs, even after later answers.
+Unpublished stale/cancelled/failed or malformed results remain inspectable but
+cannot create cards. Active status reads owner memory; after ownership ends one
+bounded local reread handles an accepted→finished receipt replacement race.
+
+Production browser/desktop bootstraps explicitly register the capability. Legacy
+embedded-adapter harnesses and saved ordinary/continuous jobs keep their routes;
+no app upgrade starts model calls or changes old attempts/permissions. Tests cover
+old checkpoint adoption, atomic/idempotent publication, unchanged originals/jobs,
+later human answers, stale replies, malformed citations, scoped targets, exhausted
+progress retention, restart/lost-ack recovery and the status replacement race.
+
 ## Browser specification exploration receipts (2026-12-03)
 
 No SQLite schema, project payload, original export/report fingerprint or portable
@@ -247,6 +631,15 @@ refusal and original/session/returned-response preservation. See
 
 ## Conflict guidance comparison context (2026-12-03)
 
+Follow-up: oversized fresh advisory packets now try existing lossless shared-text,
+identifier and record-table encodings before rejecting. Complete encoded packet
+size, including dictionaries and legends, must fit the unchanged limit. The
+existing optional manifest compaction measurements describe the wire encoding;
+no new persisted schema or paid replay policy is introduced. Completed help
+reuse and historical failed manifests remain unchanged. Original IDs, evidence,
+provenance and decision scope round-trip exactly; no data backfill, startup scan,
+model call or historical rewrite is required.
+
 No schema migration is required. Fresh advisory conflict-guide requests now load
 current competing requirements named by exact ID in the blocker, with their direct
 original sources and enclosing questions, within the existing 96,000-character
@@ -257,6 +650,66 @@ outside detailed context. Existing completed guidance remains reusable and is no
 invalidated or regenerated. Failed guidance is not automatically retried or
 recovered from missing response wires. No project data reset or paid reassessment
 is needed solely for this request-packing correction.
+
+## Ranked search and explicit unavailable comparisons (2026-12-02)
+
+SQLite **115 → 116** is an ordered transactional reader fence for new
+`candidateAccess.searchPolicy: ranked-literal-v2` and
+`candidateAccess.loadPolicy: unavailable-scoped-v6`. No saved payload, evidence
+identity, paid request, response, attempt, human input or completed work is
+rewritten. Existing v5 strict loads and unmarked ALL-term searches reproduce
+their original results/hashes; new policies apply only to newly dispatched work.
+Forward upgrade does not backfill missing failed response wires or rescreen
+completed empty work.
+
+New loads preserve the original ordered request, including duplicates and
+unavailable IDs. Reconstructed admission explicitly distinguishes
+`requested-original-outside-frozen-union` from missing required support and
+packing limits. Unavailable bodies remain unread/uncitable and cannot affect
+optional comparison ranking. Only the remaining original final-analysis attempt
+is allowed; paid prefixes and exhausted stages cannot gain another allowance.
+New ranked searches preserve their exact query/result and reproduce one bounded
+ANY-term scan; labels are not evidence. Unsupported future policy markers reject
+without overwrite, transactionally rolling back the fence and permitting retry
+after repair.
+
+Portable **1–81 remain readable**. Format **82** is selected only when retained
+jobs contain either new entry policy; lower declarations carrying those policies
+reject before adoption. Tests preserve older v5 jobs byte-for-byte over repeated
+115→116 startup and retain mixed unavailable/valid requests through format-82
+clone continuation without repeating a load or bypassing mandatory verification.
+Ranked-search clone/reopen and old ALL-term paid replay remain distinct.
+
+Exact-ID enum guidance and more specific final-citation diagnostics do not change
+saved record IDs or relax citation validation. No speculative UUID correction,
+data reset, reassessment or automatic model call is performed. Existing three-
+attempt failures stay exhausted, with dated rejected output retained.
+
+## Seeded comparisons and explained checks (2026-12-02)
+
+SQLite **114 → 115** is an ordered transactional reader fence. Only fresh
+candidate pools opt into `proposalWindowPolicy: connected-seed-v1` and
+`checkPolicy: explained-epic-check-v2`. Verdicts may retain bounded per-proposal
+`rejections` with category, explanation and exact detailed witness IDs.
+The check-identity domain includes its policy, so old silent checks cannot stand
+in for an explained check. Old v1 instructions, exact evidence keys, receipts,
+spent attempts, completed results, assessments and optimistic revisions remain
+unchanged. No payload backfill, reassessment, model call or reset is required.
+Missing old rejection reasons are never manufactured.
+
+Portable **1–80 remain readable**. Format **81** is selected only when retained
+continuation jobs carry seeded windows, v2 checks or explanation-bearing verdicts.
+Earlier declarations carrying these fields reject before adoption. The full
+mandatory plan and durable navigation still replay independently after cloning;
+in-process packet reuse is disposable and exports no cache.
+
+Tests cover byte-for-byte preservation of old paid work through repeated
+114→115 startup, transactional rollback/retry for an unknown seed policy, and
+format-81 navigation continuation/downgrade refusal with no repeated paid load
+or search. Existing older-policy upgrade/replay tests remain applicable.
+Interrupted/exhausted old tasks retain their original policies and allowances:
+upgrading does not silently rescreen completed empty work. Explanation prose is
+retained in ordinary project logs/receipts, not metadata-only diagnostic exports.
 
 ## Idempotent scoped loads (2026-12-02)
 

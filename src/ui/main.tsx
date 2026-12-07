@@ -38,6 +38,7 @@ import { queueActivities, executionContinuation, latestExecutionTask } from "./q
 import { ImplementationTab } from "./implementation.js";
 import { ProjectProgress, openAssessmentTools } from "./project-progress.js";
 import { definitionDecisions } from "../core/definition-decisions.js";
+import { pendingDefinitionDecision } from "./definition-decisions.js";
 import type { ReadinessQuestionTask } from "../core/readiness-questions.js";
 import { ProjectActivityFeed } from "./project-activity.js";
 import { LazyDetails } from "./lazy-details.js";
@@ -50,6 +51,7 @@ import type { SnapshotTokens } from "../web/snapshot.js";
 import { questionReviewFingerprint } from "../core/model.js";
 import { ReviewUpdateNotice, SpecificationChanges } from "./review-update.js";
 import { SpecificationExploration } from "./specification-exploration.js";
+import { DesignDiscovery } from "./design-discovery.js";
 import { AppearanceSettings } from "./appearance-settings.js";
 import { AnnotatedText, QuestionHelp, type HelpControls } from "./question-help.js";
 import { AIConnections } from "./connections.js";
@@ -71,7 +73,7 @@ import { automaticInputPermission, type ProcessingPolicy } from "../core/process
 import { closeLogs, LogLink, LogProject, openLogs, recordLog, useLogs } from "./log-access.js";
 import { additionalReview, ProjectReviewPermission, savedResponseReviewRequest } from "./project-review-permission.js";
 
-type Snapshot = { specificationExploration?: { requestID: string; progress: string } | null; project: Project; workspace: Workspace | null; coverage: ReturnType<typeof coverage>; exploration?: ExplorationProgress; previousCoverage: number | null; jobs: (Job & { gapContinuationAvailable?: boolean })[]; helpJobs: Job[]; active: boolean; progress: string[]; refinementProgress?: import("../core/refinement.js").RefinementProgress | null; processingPolicy?: ProcessingPolicy; maintenance: MaintenanceView; workflow?: WorkflowView; submissions: Submission[]; queuePaused: boolean; execution: ExecutionState; implementationActive: boolean; implementationOperation?: string };
+type Snapshot = { designDiscovery?: boolean; specificationExploration?: { requestID: string; progress: string } | null; project: Project; workspace: Workspace | null; coverage: ReturnType<typeof coverage>; exploration?: ExplorationProgress; previousCoverage: number | null; jobs: (Job & { gapContinuationAvailable?: boolean })[]; helpJobs: Job[]; active: boolean; progress: string[]; refinementProgress?: import("../core/refinement.js").RefinementProgress | null; processingPolicy?: ProcessingPolicy; maintenance: MaintenanceView; workflow?: WorkflowView; submissions: Submission[]; queuePaused: boolean; execution: ExecutionState; implementationActive: boolean; implementationOperation?: string };
 type Item = { id: string; name: string; revision: number };
 type Draft = { kind: "answer" | "delegation" | "deferral"; text: string; fingerprint?: string };
 // Carry pre-rename browser preferences forward once, without replacing newer values.
@@ -143,6 +145,10 @@ function App() {
   const [research, setResearch] = useState(localStorage.getItem("reqwizit-research") !== "false");
   const [evidencePilot, setEvidencePilot] = useState(false);
   const [questionTarget, setQuestionTarget] = useState(5);
+  const [designRequest, setDesignRequest] = useState<{ projectID: string; id: string }>();
+  const [inspectDesignReport, setInspectDesignReport] = useState<{ projectID: string; id: string }>();
+  const [designSource, setDesignSource] = useState<{ projectID: string; reportID: string }>();
+  const [designEmpty, setDesignEmpty] = useState<{ projectID: string; empty: boolean }>();
   useEffect(() => {
     const saved = Number(localStorage.getItem(`reqwizit-question-target:${id}`));
     setQuestionTarget(Number.isInteger(saved) && saved >= 1 && saved <= 50 ? saved : 5);
@@ -263,6 +269,8 @@ function App() {
   const activeConnection = project ? `${project.model.connectionID ? "Direct ChatGPT plan" : `OpenCode · ${project.model.providerID}`} · ${project.model.modelID}` : "";
   const lastScan = data?.jobs.filter((job) => job.kind === "scan").at(-1);
   const needsInitialization = !!project && !project.scans.length && (!!project.origin || !!lastScan);
+  const wholeSpecDesign = !!data?.designDiscovery && !!project && !project.model.connectionID && project.analysisRevision !== null
+    && project.requirements.some(r => r.status !== "rejected");
   const busyReason = pending ? "A workspace request is being saved. Wait for it to finish." : data?.implementationActive ? executionBlockReason : data?.active ? discoveryBlockReason : "";
   const discoveryReason = busyReason || (connectionChanged ? "Save or revert your AI connection selection in Settings first." : needsInitialization ? "Complete the folder scan before exploring gaps." : "");
   const help: HelpControls = {
@@ -365,10 +373,23 @@ function App() {
     if (connectionChanged && !creating) throw new Error("Save your connection and model selection in Settings before exploring.");
     if (project) await api(`projects/${project.id}/analyze`, { revision: project.revision, ...(target === undefined ? {} : { questionTarget: target }), research: project.model.connectionID ? false : research, savedEvidencePolicy: evidencePilot ? "prefix-aux-v1" : "prefix", ...(epicID !== "all" ? { focusEpicID: epicID } : {}) });
   }
-  async function reviewEpic() {
+  async function reviewEpic(target = questionTarget) {
     if (data && focusSavedConflict(data.submissions.map(s => s.id))) return;
     if (connectionChanged && !creating) throw new Error("Save your connection and model selection in Settings before reviewing.");
-    if (project) await api(`projects/${project.id}/analyze`, { revision: project.revision, gapMode: "epic", questionTarget, collectQuestionBatch: true,
+    if (project && wholeSpecDesign) {
+      setDesignEmpty({ projectID: project.id, empty: false });
+      const requestID = crypto.randomUUID();
+      try {
+        await api(`projects/${project.id}/design-discovery`, { operation: "start", input: {
+           requestID, revision: project.revision, consent: true, questionTarget: target, collectionPolicy: "target-collection-v2",
+          ...(epicID !== "all" ? { focusEpicID: epicID } : {}),
+          ...(designSource?.projectID === project.id && designSource.reportID.trim() ? { previousReport: designSource.reportID.trim() } : {}),
+        } });
+        setDesignSource(undefined);
+      } finally { setDesignRequest({ projectID: project.id, id: requestID }); }
+      return;
+    }
+    if (project) await api(`projects/${project.id}/analyze`, { revision: project.revision, gapMode: "epic", questionTarget: target, collectQuestionBatch: true,
       research: project.model.connectionID ? false : research, ...(epicID !== "all" ? { focusEpicID: epicID } : {}) });
   }
   async function resumeDiscovery() {
@@ -454,7 +475,7 @@ function App() {
   const selectedEpic = epics.find((item) => item.id === epicID);
   const queuedQuestionIDs = useMemo(() => new Set(data?.submissions.flatMap((item) => item.input.type === "answer" && ["queued", "processing"].includes(item.status) ? [item.input.questionID] : []) ?? []), [data?.submissions]);
   const protectedQuestionIDs = useMemo(() => new Set(data?.submissions.flatMap((item) => item.input.type === "answer" && ["queued", "processing", "saved", "needs-attention"].includes(item.status) ? [item.input.questionID] : []) ?? []), [data?.submissions]);
-  const pendingReviewCount = useMemo(() => project && data ? reviewItems(project, data.submissions, "pending").length + definitionDecisions(project, data.jobs).filter((finding) => !finding.evidenceIssue).length : 0, [project, data?.submissions, data?.jobs]);
+  const pendingReviewCount = useMemo(() => project && data ? reviewItems(project, data.submissions, "pending").length + definitionDecisions(project, data.jobs).filter((finding) => pendingDefinitionDecision(finding, data.submissions)).length : 0, [project, data?.submissions, data?.jobs]);
   const sharedConflicts = project && data ? currentSharedConflicts(project, data.jobs, data.submissions) : [];
   const designAttention = project && data ? attentionGroups(project, data.submissions).map(group => group.latest)
     .filter(item => item.input.type !== "review" && !sharedConflicts.some(conflict => conflict.jobID === item.jobID)) : [];
@@ -561,8 +582,10 @@ function App() {
     if (!project) return;
     if (connectionChanged) throw new Error("Save your connection and model selection in Settings before processing.");
     await api(`projects/${project.id}/process-responses`, { revision: project.revision, submissionIDs: [submissionID], research: false,
-      resumeJobID, additionalRequests: 4, confirmAdditionalRequests: true });
-  }, "Reviewing the saved response with up to four additional requests…");
+      resumeJobID, additionalRequests: 4, confirmAdditionalRequests: true,
+      ...(data?.jobs.find(j => j.id === resumeJobID)?.submissionAllowance?.recovery === "saved-decision-correction-v1"
+        ? { correctionPolicy: "saved-decision-correction-v1" } : {}) });
+  }, "Reviewing the saved response with its explicit bounded allowance…");
   const renderClarification = (question: Project["questions"][number]) => {
     if (!project || !data) return null;
     const submission = [...data.submissions].reverse().find((s) => s.input.type === "answer" && s.input.questionID === question.id && !s.conflict && ["queued", "saved", "processing", "needs-attention"].includes(s.status)
@@ -701,6 +724,14 @@ function App() {
     });
   }} request={api} project={creating ? undefined : project} jobs={creating ? [] : [...(data?.jobs ?? []), ...(data?.helpJobs ?? [])]} submissions={creating ? [] : data?.submissions} execution={creating ? undefined : data?.execution} progress={pending ? [actionLabel, ...(data?.progress ?? [])] : data?.progress} workflowMessage={data?.workflow?.message} workspaceDiagnostic={data?.workspace?.diagnostic ?? undefined} exportDiagnostics={project && !creating ? (jobIDs) => api(`projects/${project.id}/discovery-diagnostics`, { jobIDs }) : undefined}
       technicalControls={project && data && !creating ? <>{processingControls(true)}
+        {wholeSpecDesign && <LazyDetails summary="Question discovery diagnostics">{() =>
+          <DesignDiscovery technical key={`technical:${project.id}`} projectID={project.id}
+            requestID={designRequest?.projectID === project.id ? designRequest.id : ""} request={api}
+            sourceReport={designSource?.projectID === project.id ? designSource.reportID : ""}
+            setSourceReport={reportID => setDesignSource({ projectID: project.id, reportID })}
+            changed={async () => { await load(); await list(); }}
+            inspect={reportID => { setInspectDesignReport({ projectID: project.id, id: reportID }); closeLogs(); setTab("review"); }} />
+        }</LazyDetails>}
         <ProcessingPreferences policy={data.processingPolicy} configurePolicy={async change => { let saved = false; await act(async () => { await api(`projects/${project.id}/processing-policy`, { revision: project.revision, ...change }); saved = true; }); return saved; }} workflow={data.workflow} maintenance={data.maintenance} auto={auto} setAuto={setAuto} disabled={busy || connectionChanged || needsInitialization} pending={pending} configureWorkflow={configureWorkflow} configureMaintenance={configureMaintenance} openQueue={openProcessingQueue} />
         {data.workflow && <LegacyWorkflowControls workflow={data.workflow} disabled={busy || connectionChanged || needsInitialization} pending={pending} configure={configureWorkflow} openDecision={openWorkflowDecision} />}
         {evaluation && executionIndex && <ImplementationTab technical project={project} state={data.execution} evaluation={evaluation} executionIndex={executionIndex} active={data.implementationActive} disabled={pending || data.active} discoveryActive={data.active} connected={!!data.workspace} workspaceID={data.workspace?.bindingID} epicID={epicID} inspectRepository={inspectRepository} action={implementationAction} />}
@@ -713,10 +744,11 @@ function App() {
   return <LogProject.Provider value={creating ? undefined : project?.id}><ActionScope reason={discoveryReason || "Wait for the current save to finish."}><div className="app">
     <DesktopTitleBar />
     {project && data?.specificationExploration && tab !== "review" && <aside className="specification-review-running" aria-label="Active specification review">
-      <strong>Specification review running</strong><p>{data.specificationExploration.progress}</p>
+       <strong><Spinner />Finding questions…</strong>
+       <span>{data.specificationExploration.progress}</span>
       <button disabled={pending} onClick={() => void act(async () => {
         await api(`projects/${project.id}/specification-exploration`, { operation: "stop", input: {} });
-      }, "Stopping specification review…")}>Stop specification review</button>
+      }, "Stopping question search…")}>Stop</button>
     </aside>}
     {issue && issue.projectID === project?.id && data && <IssueDialog key={project.id} close={() => setIssue(undefined)}>
       <p>{issue.historyOnly ? "Saved history and recovery only. Archiving retains original notes; it does not approve requirements or resolve product choices." : "Current saved information · Actions use the same checks as Review. Closing returns you to your previous view."}</p>
@@ -745,28 +777,36 @@ function App() {
         openProject={() => { setTab("discover"); setOpening(true); setCreating(true); setInitializeFolder(false); setCreateDirectory(false); navigate("workspace"); }}
         selectProject={(projectID) => { setTab("discover"); setID(projectID); setCreating(false); navigate("workspace"); }}
         settings={() => navigate("settings")} logs={() => openLogs()} reportError={setError} />
-        <div className="app-header-title"><div className="app-header-title-row"><h1 ref={pageHeading} tabIndex={-1}>{showSettings ? "Settings" : creating ? opening ? "Open Reqwizit project" : "New project" : project?.name ?? "Your next idea starts here."}</h1><HeaderActivity /></div><small>{showSettings ? project && !creating ? `Settings for ${project.name} · Active connection: ${activeConnection}` : "AI connections and workspace preferences" : project && !creating ? `Active connection: ${activeConnection}` : "Local workspace"}</small></div></div>
+        <div className="app-header-title"><div className="app-header-title-row"><h1 ref={pageHeading} tabIndex={-1}>{showSettings ? "Settings" : creating ? opening ? "Open Reqwizit project" : "New project" : project?.name ?? "Your next idea starts here."}</h1><HeaderActivity /></div><small>{showSettings ? project && !creating ? `Settings for ${project.name} · Active connection: ${activeConnection}` : "Connections and workspace preferences" : "Local workspace"}</small></div></div>
         {!showSettings && project && summary && data && !creating && <div className="tabs main-tabs" role="tablist" aria-label="Workspace">{([ ["discover", "Design"], ["review", "Specification"], ["implementation", "Implement"], ["progress", `Progress (${mapProgress!.percent}%)`], ["history", "Activity & logs"] ] as const).map(([key, label]) => {
           const active = logState.open ? key === "history" : tab === key || key === "history" && tab === "research";
-          return <button key={key} role="tab" aria-selected={active} className={active ? "active" : ""} onClick={() => setTab(key)}>{label}{key === "discover" && <span title="Questions and reviews needing attention">{designItems.size}</span>}{key === "review" && <span title="Requirements and conflicts needing a decision">{specificationAttention}</span>}{key === "implementation" && <span>{implementationRemaining}</span>}</button>;
+          return <button key={key} role="tab" aria-selected={active} className={active ? "active" : ""} onClick={() => {
+            if (key === "review" && specificationAttention > 0) {
+              setEpicID("all");
+              setReviewNavigation(previous => ({ itemID: "", request: (previous?.request ?? 0) + 1 }));
+            }
+            setTab(key);
+          }}>{label}{key === "discover" && <span title="Questions and reviews needing attention">{designItems.size}</span>}{key === "review" && <span title="Requirements and conflicts needing a decision">{specificationAttention}</span>}{key === "implementation" && <span>{implementationRemaining}</span>}</button>;
         })}</div>}
       </header>
       {processingControls()}
       {!showSettings && !logState.open && !creating && project && summary && data && (tab === "discover" || tab === "review") && <footer className="design-footer" role="contentinfo" aria-label={tab === "discover" ? "Discovery controls" : "Refinement controls"}>
         <div className="design-footer-inner gap-controls">
           <label className="area-filter">Epic<select aria-label={tab === "discover" ? "Filter by feature" : "Refinement scope"} value={epicID} onChange={event => setEpicID(event.target.value)}><option value="all">All epics</option>{epics.map(epic => <option key={epic.id} value={epic.id}>{areaTitle(epic)}</option>)}</select></label>
-          {tab === "discover" && !answersToProcess.length && <label className="area-filter question-target" title="Soft target for Discover and the next Continue specification action. Discover respects the selected epic. Coordinated collection covers all epics, up to 64 requests/four work windows; Find more grants only one additional window. Selecting a target starts no work. Blockers may yield fewer questions.">Questions<select aria-label="Question batch target" value={questionTarget} disabled={busy} onChange={event => {
+          {tab === "discover" && !answersToProcess.length && <label className="area-filter question-target" title="How many unanswered questions you would like ready. Changing this starts no work.">Questions<select aria-label="Question batch target" value={questionTarget} disabled={busy} onChange={event => {
             const value = Number(event.target.value); setQuestionTarget(value); localStorage.setItem(`reqwizit-question-target:${project.id}`, String(value));
           }}>{[...new Set([1, 5, 10, questionTarget])].sort((a, b) => a - b).map(value => <option key={value} value={value}>{value}</option>)}</select></label>}
           {tab === "discover" && answersToProcess.length > 0 ? <ActionButton className="primary" reason={discoveryReason}
-            tooltip={`Process saved answers across all epics, up to 128 at a time. Uses your AI plan; no new discovery, web research or coding.${answerAllowance ? " Continuing this saved step includes up to four additional AI requests; previous usage is retained." : ""}`}
+            tooltip={`Update requirements using up to 128 saved answers across all features. Uses your connected account.${answerAllowance ? " Continuing this saved step includes up to four additional requests; previous usage is retained." : ""}`}
             disabled={busy || connectionChanged || needsInitialization || !answerIDsToProcess.length}
             onClick={() => processBlocking(answerIDsToProcess, false)}>Process answers</ActionButton>
-            : tab === "discover" ? <ActionButton className="primary" reason={discoveryReason} tooltip={`Find missing decisions for ${selectedEpic ? areaTitle(selectedEpic) : "all epics"}. Uses your AI plan. Soft target: ${questionTarget} pending questions; up to ten work windows or 15 minutes. Blockers can yield fewer questions.`} tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={() => void act(reviewEpic, "Finding questions…")}>Discover</ActionButton>
-            : <ActionButton className="primary" reason={discoveryReason} tooltip="Improve requirements for review in the selected epics: check wording, duplicates and conflicting choices. Uses your AI plan; no coding." tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={refineRequirements}>Refine</ActionButton>}
+             : tab === "discover" ? <ActionButton className="primary" reason={discoveryReason} tooltip={`Find unanswered decisions for ${selectedEpic ? areaTitle(selectedEpic) : "your project"} toward the selected target. Uses your connected account for successive reviews until the target or a safety limit; Stop is available.`} tooltipDelay={2000} disabled={busy || !!data.specificationExploration || connectionChanged || needsInitialization} onClick={() => void act(() => reviewEpic(), "Finding questions…")}>Discover</ActionButton>
+            : <ActionButton className="primary" reason={discoveryReason} tooltip="Suggest clearer wording and flag conflicting requirements. You review changes before applying them. Uses your connected account." tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={refineRequirements}>Refine</ActionButton>}
           {tab === "discover" && !answersToProcess.length && epicID === "all" && data.workflow?.canCollectMore && <ActionButton className="secondary" disabled={busy || connectionChanged || needsInitialization}
-            tooltip="Find more independent questions across project areas in one additional work window, using your AI plan. Existing questions remain; no answers or assessments are processed."
-            onClick={() => configureWorkflow("collect-more")}>Find more before processing answers</ActionButton>}
+            tooltip="Look for more questions without processing your saved answers. Uses your connected account."
+            onClick={() => project && wholeSpecDesign
+              ? void act(() => reviewEpic(Math.min(50, Math.max(questionTarget, project.questions.filter(q => q.status === "pending" && (epicID === "all" || q.epicID === epicID)).length + 5))), "Finding more Design questions…")
+              : configureWorkflow("collect-more")}>Find more before processing answers</ActionButton>}
         </div>
       </footer>}
       {!showSettings && !logState.open && !creating && project && summary && data && tab === "implementation" && <footer className="design-footer" role="contentinfo" aria-label="Planning and implementation controls"><div className="design-footer-inner gap-controls" ref={setImplementationFooter} /></footer>}
@@ -844,7 +884,7 @@ function App() {
         {project && !creating && <WorkspaceConnection project={project} scanJob={lastScan} workspace={data?.workspace ?? null} request={api} disabled={busy} run={act} />}
       </section>}
       <div hidden={showSettings || logState.open}>
-      {project && !creating && connectionChanged && <div className="connection-notice" role="status">Connection changes are not saved. This project still uses {activeConnection}. <button className="secondary" onClick={() => navigate("settings")}>Review connection settings</button></div>}
+      {project && !creating && connectionChanged && <div className="connection-notice" role="status">Connection changes are not saved. Your current settings are still in use. <button className="secondary" onClick={() => navigate("settings")}>Review connection settings</button></div>}
       {(creating || projectsLoaded && !id && !project && !projects.length) ? <section className="welcome">
         <div className="welcome-art">✦</div><span className="eyebrow">LET’S MAKE IT CONCRETE</span><h2>Big ideas begin<br />with a little clarity.</h2><p>Tell us what you have in mind. Your AI partner will organize the possibilities, ask useful questions, and help fill in the gaps.</p>
         {opening && <form onSubmit={(event) => void openProject(event)} aria-label="Open Reqwizit project">
@@ -869,6 +909,12 @@ function App() {
          {(tab !== "discover" || data.workspace && ["conflict", "unavailable"].includes(data.workspace.status)) && <div className="workspace-status" role="status"><span>{data.workspace ? data.workspace.status === "saved" ? "Saved to project folder" : data.workspace.status === "pending" ? "Saving project files…" : data.workspace.status === "conflict" ? "Different saved changes need review" : "Project folder unavailable" : "No project folder connected"}</span><button className="quiet" onClick={() => navigate("settings")}>{data.workspace ? "Workspace settings" : "Connect workspace"}</button>{data.workspace?.diagnostic && <span>Open Workspace settings to review the folder issue.</span>}</div>}
         <section className="workspace">
           <div className="discovery-column">
+          {tab === "discover" && wholeSpecDesign
+            && <DesignDiscovery key={project.id} projectID={project.id} requestID={designRequest?.projectID === project.id ? designRequest.id : ""} request={api}
+              sourceReport={designSource?.projectID === project.id ? designSource.reportID : ""} setSourceReport={reportID => setDesignSource({ projectID: project.id, reportID })}
+              hasQuestions={openQuestions.length > 0} reviewRequirements={() => setTab("review")}
+              onEmpty={empty => setDesignEmpty({ projectID: project.id, empty })}
+              changed={async () => { await load(); await list(); }} inspect={reportID => { setInspectDesignReport({ projectID: project.id, id: reportID }); setTab("review"); }} />}
           {tab === "discover" && otherSavedNotes.length > 0 && <section className="save-notice" aria-label="Other saved notes"><h3>Other saved notes</h3><PagedList items={otherSavedNotes} itemID={item => item.id} label="Other saved notes">{item => <button className="secondary" onClick={() => openIssue(item.id)}>{item.input.type === "note" ? item.input.text.slice(0, 120) : "Review saved note"}</button>}</PagedList></section>}
           {tab === "discover" && noteReview?.input.type === "note" && noteReview.id !== reviewPermission?.item.id && <section className="save-notice" aria-label="Saved information review"><h3>Review your saved information</h3><p className="source-excerpt">{noteReview.input.text}</p><ItemProcessingNotice submission={noteReview} resume={() => processBlocking([noteReview.id])} disabled={busy || connectionChanged} />{noteReview.status !== "needs-attention" && <p>Your information is saved. Continue when you are ready to update the specification.</p>}</section>}
           {tab === "review" && sharedReviewCards(project, data.jobs, data.submissions).map(({ jobID }) => {
@@ -902,7 +948,7 @@ function App() {
               <div className="filter-row" aria-label="Question filters">{([ ["open", "To answer"], ["answered", "Previous answers"], ["later", "Deferred / delegated"], ["submitted", "Submitted"] ] as const).map(([key, label]) => <button key={key} aria-pressed={questionFilter === key} className={questionFilter === key ? "active" : ""} onClick={() => { setQuestionFilter(key); setExpandedQuestion(null); }}>{label} <span>{scopedQuestions.filter((q) => key === "submitted" ? queuedQuestionIDs.has(q.id) : !queuedQuestionIDs.has(q.id) && (key === "open" ? q.status === "pending" : key === "answered" ? q.status === "answered" : ["deferred", "delegated"].includes(q.status))).length}</span></button>)}{(attentionQuestions.length > 0 || questionFilter === "attention") && <button aria-pressed={questionFilter === "attention"} className={questionFilter === "attention" ? "active" : ""} onClick={() => { setQuestionFilter("attention"); setExpandedQuestion(null); }}>Needs attention <span>{attentionQuestions.length}</span></button>}</div>
               {questionFilter === "attention" && <p>Saved answers needing review across all epics. Open a question below to review its saved response.</p>}
               {savedMessage && <div className="save-notice" role="status">{savedMessage.text} <button className="quiet" onClick={() => { const q = project.questions.find((q) => q.id === savedMessage.id); setQuestionFilter(queuedQuestionIDs.has(savedMessage.id) ? "submitted" : q?.status === "answered" ? "answered" : "later"); setExpandedQuestion(savedMessage.id); }}>Edit answer</button><button className="quiet" aria-label="Dismiss saved message" onClick={() => setSavedMessage(null)}>×</button></div>}
-              {visibleQuestions.length === 0 && <div className="empty-card"><h3>{questionFilter !== "open" ? "No responses in this view yet." : attentionQuestions.length ? "A saved answer needs your attention." : queuedQuestionIDs.size ? "Your responses are in the queue." : "Ready for the next questions?"}</h3><p>{questionFilter === "open" ? attentionQuestions.length ? "Choose Needs attention above to review your saved answers. You do not need to enter them again." : "Choose an epic above and Discover to find more questions. No open questions does not mean the specification is complete." : "Use the filters above to answer questions or revisit a saved response."}</p></div>}
+              {visibleQuestions.length === 0 && <div className="empty-card"><h3>{questionFilter !== "open" ? "No responses in this view yet." : attentionQuestions.length ? "A saved answer needs your attention." : queuedQuestionIDs.size ? "Your responses are in the queue." : designEmpty?.projectID === project.id && designEmpty.empty ? "No new questions found in this review." : "Ready for the next questions?"}</h3><p>{questionFilter === "open" ? attentionQuestions.length ? "Choose Needs attention above to review your saved answers. You do not need to enter them again." : designEmpty?.projectID === project.id && designEmpty.empty ? "You can add more detail to your idea or choose another feature." : "Choose a feature above, then Discover to find questions." : "Use the filters above to answer questions or revisit a saved response."}</p></div>}
               {project.questions.filter((question) => question.status === "retired" && drafts.current.get(question.id)?.text.trim()).map((question) => <article className="question-card" key={question.id}><h3>Draft retained: {question.text}</h3><p>This question was retired during discovery. Your draft is still here; you can save it as a project note.</p><p className="source-excerpt">{drafts.current.get(question.id)!.text}</p><button className="secondary" disabled={sending.includes(question.id)} onClick={() => void submit({ type: "note", text: drafts.current.get(question.id)!.text, epicID: "project" }, question.id).then((saved) => { if (saved) { drafts.current.delete(question.id); void load(); } })}>Save draft as note</button></article>)}
               <Pagination paging={questionPaging} label="Design" onNavigate={() => setExpandedQuestion(null)} />
               {pagedQuestions.some((q) => captureAnswerScope(project, q.id)) && <aside className="save-notice" aria-label="Targeted answer scope"><p>Some questions here explicitly link to requirements. Their queued follow-up is limited to those linked records; broader feature/shared constraints belong in Add information.</p><details><summary>Which answers are targeted?</summary>{pagedQuestions.filter((q) => captureAnswerScope(project, q.id)).map((q) => <p key={q.id}>{q.text} · {captureAnswerScope(project, q.id)!.requirementIDs.length} linked requirements</p>)}</details></aside>}
@@ -924,7 +970,7 @@ function App() {
               <details className="add-information"><summary>Add information</summary><form className="note-card" onSubmit={(event) => { event.preventDefault(); const submitted = note; void submit({ type: "note", text: submitted, epicID: epicID === "all" ? "project" : epicID }, "note").then((saved) => { if (saved) setNote((current) => current === submitted ? "" : current); }); }}><label>Add an idea, correction, or constraint<textarea rows={3} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Something else the project should consider…" maxLength={12000} required /></label><button className="secondary" title={sending.includes("note") ? "Your note is being saved." : !note.trim() ? "Write an idea, correction or constraint first." : undefined} disabled={sending.includes("note") || !note.trim()}>{sending.includes("note") ? "Saving…" : "Add to project →"}</button></form></details>
             </>}
               <div hidden={tab !== "review"}><SpecificationChanges project={project} inspect={() => setTab("review")} />
-                <SpecificationExploration key={project.id} project={project} request={api} changed={async () => { await load(); await list(); }} />
+                <SpecificationExploration key={project.id} project={project} request={api} inspectReport={inspectDesignReport?.projectID === project.id ? inspectDesignReport.id : undefined} changed={async () => { await load(); await list(); }} />
                 {renderReview()}</div>
              {tab === "review" && <details className="project-overview"><summary>Organize features</summary>
               <p>Manage feature names, purposes and requirement placement. Read and review requirements in the specification above; progress estimates are in Progress.</p>

@@ -40,10 +40,26 @@ export function mergeEpicDraft(project: Project, context: ContextPack, draft: An
   return analysisSchema.parse(next);
 }
 
-export function applyGuardrailVerdict(draft: Analysis, raw: unknown): Analysis {
+export function applyGuardrailVerdict(draft: Analysis, raw: unknown, context?: ContextPack): Analysis {
   const verdict = guardrailVerdictSchema.parse(raw).guardrailVerdict;
   for (const [indexes, length] of [[verdict.keepQuestions, draft.questions.length], [verdict.keepRequirements, draft.requirements.length]] as const) {
     if (new Set(indexes).size !== indexes.length || indexes.some((i) => i >= length)) throw new Error("Guardrail verdict contains duplicate or unavailable proposal indexes.");
+  }
+  if (context?.epicExactCheck === "explained-epic-check-v2" || verdict.rejections) {
+    const removed = new Set([
+      ...draft.questions.flatMap((_, i) => verdict.keepQuestions.includes(i) ? [] : [`question:${i}`]),
+      ...draft.requirements.flatMap((_, i) => verdict.keepRequirements.includes(i) ? [] : [`requirement:${i}`]),
+    ]);
+    for (const rejection of verdict.rejections ?? []) {
+      if (!removed.delete(`${rejection.kind}:${rejection.index}`))
+        throw new Error("Verifier explanation names a kept, unavailable or duplicate proposal.");
+      if (new Set(rejection.evidenceIDs).size !== rejection.evidenceIDs.length
+        || context && rejection.evidenceIDs.some(id => !context.manifest.includedIDs.includes(id)))
+        throw new Error("Verifier explanation cites unavailable detailed evidence.");
+      if (["answered", "contradicted"].includes(rejection.reason) && !rejection.evidenceIDs.length)
+        throw new Error("Answered or contradicted removals require exact detailed evidence.");
+    }
+    if (removed.size) throw new Error("Every removed proposal requires a check-local explanation.");
   }
   // Keep original order and exact text/evidence. A checking call cannot invent or rewrite proposals.
   return { ...draft, questions: draft.questions.filter((_, i) => verdict.keepQuestions.includes(i)),
@@ -120,7 +136,7 @@ export function validateEpicStages(project: Project, review: EpicReview, work: E
     const before = draft;
     draft = receipt.phase === "discover"
       ? mergeEpicDraft(project, base, draft, analysisSchema.parse(receipt.response), receipt.batch)
-      : applyGuardrailVerdict(draft, receipt.response);
+      : applyGuardrailVerdict(draft, receipt.response, { ...base, epicExactCheck: work.checkPolicy });
     if (counts) {
       counts.draftedQuestions += Math.max(0, draft.questions.length - before.questions.length);
       counts.draftedRequirements += Math.max(0, draft.requirements.length - before.requirements.length);

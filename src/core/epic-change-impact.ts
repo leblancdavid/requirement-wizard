@@ -20,9 +20,9 @@ export type ExactEpicCheck = { contextKey: string; response: { guardrailVerdict:
 /** Equality of the complete decoded standalone check contract, not a graph-based
  * independence guess. Ignore ONLY the top-level bookkeeping revision. */
 export function exactEpicCheckKey(context: ContextPack): string {
-  if (context.epicExactCheck !== "exact-epic-check-v1") throw new Error("Exact check identity requires its versioned standalone contract.");
+  if (!context.epicExactCheck) throw new Error("Exact check identity requires its versioned standalone contract.");
   const { revision: _revision, ...data } = expandedEvidence(context.data);
-  return digest(["exact-epic-check-v1", data, context.manifest.includedIDs, context.manifest.epicIDs,
+  return digest([context.epicExactCheck, data, context.manifest.includedIDs, context.manifest.epicIDs,
     context.manifest.focusEpicID, context.manifest.taskRecordIDs, context.manifest.epicReview?.contextPolicy]);
 }
 

@@ -19,7 +19,7 @@ import { coverage } from "../core/coverage.js";
 import { EpicRequirements, matchesRequirementSearch } from "./epic-requirements.js";
 import { definitionDecisionPrefix, definitionDecisions } from "../core/definition-decisions.js";
 import { definitionInputKey } from "../core/definition-identity.js";
-import { DefinitionDecisionCard } from "./definition-decisions.js";
+import { DefinitionDecisionCard, pendingDefinitionDecision } from "./definition-decisions.js";
 import { dimensions } from "../core/epics.js";
 import { currentSharedConflicts, sharedReviewCards, sharedAnswerDecision, sharedConflictJob } from "./shared-answer-decision.js";
 import { SharedConflictNotice } from "./shared-conflict-notice.js";
@@ -203,6 +203,42 @@ test("saved blocked assessments appear in Specification without manufacturing a 
   assert.match(pending, /Choose Continue to review your saved clarification and update the specification/);
   assert.equal(saved.status, "saved", "Rendering a saved clarification does not complete its review");
   assert.doesNotMatch(pending, /<textarea/);
+});
+
+test("decision counts exclude six stale findings and saved clarifications without discarding recovery evidence", () => {
+  const p = fixture();
+  p.refinements = []; p.requirements.forEach(r => { r.status = "accepted"; });
+  const template = p.epics.find(e => e.id === "inbox")!;
+  p.epics = Array.from({ length: 6 }, (_, i) => ({ ...template, id: `area-${i}`, title: `Area ${i}` }));
+  const jobs = p.epics.map(area => ({
+    id: `blocked-${area.id}`, projectID: p.id, expectedRevision: p.revision, model: p.model, status: "failed", leaseUntil: null,
+    context: { revision: p.revision, focusEpicID: area.id, includedIDs: ["idea"], omittedIDs: [], characters: 0, budget: 48000,
+      definitionAssessment: { format: 1, epicID: area.id, inputKey: definitionInputKey(p, area.id) } },
+    definitionBlock: { format: 1, reason: `Which behavior governs ${area.title}?` },
+  } as Job));
+  const findings = definitionDecisions(p, jobs);
+  assert.equal(findings.filter(f => pendingDefinitionDecision(f, [])).length, 6);
+  const props = { project: p, jobs, submissions: [] as Submission[], epicID: "all", sending: [], disabled: false,
+    refine() { assert.fail("No inference"); }, submit: async () => true, reviewRefinement: async () => true };
+  for (const status of ["saved", "queued", "processing", "needs-attention", "completed"] as const) {
+    const submissions: Submission[] = findings.map(finding => ({
+      id: `clarification-${finding.id}`, projectID: p.id, status, applied: false, conflict: false, auto: false, research: false,
+      submittedAt: "2026-12-04T00:00:00Z", input: { type: "note", epicID: finding.epicID, text: definitionDecisionPrefix(finding) + "Use the saved rule." },
+    }));
+    assert.equal(findings.filter(f => pendingDefinitionDecision(f, submissions)).length, 0, status);
+    const html = renderToStaticMarkup(createElement(ReviewQueue, { ...props, submissions }));
+    assert.match(html, /Needs your decision <span>0/);
+    assert.match(html, /Earlier findings and saved clarifications/);
+    assert.equal((html.match(/Your clarification is saved/g) ?? []).length, 6);
+    assert.equal(findings.filter(f => pendingDefinitionDecision(f, submissions.map(s => ({ ...s, status: "superseded" })))).length, 6);
+  }
+  p.sources.push({ id: "new-note", kind: "note", epicID: "project", text: "New shared behavior" });
+  const before = structuredClone({ p, jobs });
+  assert.equal(definitionDecisions(p, jobs).filter(f => pendingDefinitionDecision(f, [])).length, 0);
+  const staleHTML = renderToStaticMarkup(createElement(ReviewQueue, props));
+  assert.match(staleHTML, /Needs your decision <span>0/);
+  assert.equal((staleHTML.match(/Refresh definition coverage before making a decision/g) ?? []).length, 6);
+  assert.deepEqual({ p, jobs }, before);
 });
 
 test("technical blockers stay neutral; partial assessment categories are not human input tasks", () => {

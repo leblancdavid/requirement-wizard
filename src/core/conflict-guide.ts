@@ -3,6 +3,7 @@ import type { SavedResponseConflict } from "./submission-resolution.js";
 import { currentSavedResponseResolution } from "./submission-resolution.js";
 import { refinementEvidenceRecords } from "./refinement-context.js";
 import { ContextBudgetError, type ContextPack } from "./context.js";
+import { shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure } from "./working-set.js";
 
 
 /** Advisory, local evidence only. No whole-project review or frozen plan change.
@@ -35,10 +36,38 @@ export function conflictGuideContext(project: Project, item: Submission, view: S
     characters: JSON.stringify(data).length, focusEpicID: null, includedIDs: records.filter(r => ids.has(r.id)).map(r => r.id),
     omittedIDs: records.filter(r => !ids.has(r.id)).map(r => r.id), taskRecordIDs: view.requirements.map(r => r.id),
     selectionReason: "One explicit advisory request; exact affected rules and original support, no archive or staged rereview." };
+  // Preserve small packets verbatim. Larger packets use only existing lossless
+  // wire encodings, measuring the complete dictionaries/legends as well as data.
+  // No evidence selection, truncation, extra requests or changed write scope.
+  let packed: unknown = data;
+  if (manifest.characters > budget) {
+    const shared = shareRepeatedText(packed);
+    const characters = JSON.stringify(shared.data).length;
+    if (characters < manifest.characters) {
+      manifest.losslessCompaction = { originalCharacters: manifest.characters, sharedTexts: shared.sharedTexts, references: shared.references };
+      packed = shared.data; manifest.characters = characters;
+    }
+  }
+  if (manifest.characters > budget) {
+    const shared = shareRepeatedIdentifiers(packed);
+    const characters = JSON.stringify(shared.data).length;
+    if (characters < manifest.characters) {
+      manifest.identifierCompaction = { originalCharacters: manifest.characters, identifiers: shared.identifiers, references: shared.references };
+      packed = shared.data; manifest.characters = characters;
+    }
+  }
+  if (manifest.characters > budget) {
+    const shared = shareRecordStructure(packed);
+    const characters = JSON.stringify(shared.data).length;
+    if (characters < manifest.characters) {
+      manifest.structureCompaction = { originalCharacters: manifest.characters, tables: shared.tables, rows: shared.rows };
+      packed = shared.data; manifest.characters = characters;
+    }
+  }
   if (manifest.characters > budget) {
     const error = new ContextBudgetError(manifest);
-    error.message = "The exact evidence for this decision is too large for one guidance request. No AI call was made. Original records and advanced editing remain available.";
+    error.message = "The exact evidence for this decision is too large for one guidance request after lossless packing. No AI call was made. Original records and advanced editing remain available.";
     throw error;
   }
-  return { data, manifest };
+  return { data: packed, manifest };
 }
