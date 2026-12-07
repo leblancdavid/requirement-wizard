@@ -62,7 +62,7 @@ try {
   await expect(overview).toContainText("No overall time or area-count cutoff");
   await expect(overview).toContainText("64 evidence partitions and 64 linked-answer pages");
   await expect(overview).toContainText("2,304 steps under the compatible continuation policy—not unlimited retries");
-  await overview.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   await expect.poll(() => waiting).toBe(true);
   await page.getByRole("tab", { name: /^Design/ }).click();
   await expect(page.locator(".queue-header")).toContainText(`Checking how clearly “${project.epics.find((area) => area.id === "project")!.title}” is defined…`);
@@ -85,15 +85,15 @@ try {
   assert.equal(paused.definitionInterruption!.cause, "user-stop"); assert.equal(store.get(project.id).assessments.length, 0);
   await page.reload(); assert.equal(calls, 4, "Reload must not automatically resume calls");
   await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
-  await overview.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   await expect.poll(() => coverage(store.get(project.id)).stale, { timeout: 60000 }).toBe(false);
   assert.equal(store.get(project.id).assessments.length, 13, "All areas complete beyond the old ten-area limit");
   assert.ok(store.get(project.id).assessments.every((a) => a.checks.every((c) => c.evidenceIDs.every((id) => !/^E\d+$/.test(id)))), "Published evidence uses canonical IDs, not request labels");
   assert.equal(contexts.filter((key) => key === paused.definitionWork!.receipts[0]!.contextKey).length, 1, "Completed first request never repeats");
   assert.deepEqual(store.getJob(paused.id), paused);
-  await overview.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   const before = calls;
-  await expect(overview.getByRole("button", { name: "Refresh definition coverage", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Refresh definition coverage", exact: true })).toBeEnabled();
   assert.equal(calls, before, "Already-current areas consume no new requests");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

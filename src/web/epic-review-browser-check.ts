@@ -202,8 +202,8 @@ try {
   await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
   await expect(overview.locator('details[aria-label="Discovery review status"]')).toContainText("No new questions does not mean no gaps remain");
-  await expect(overview.getByRole("region", { name: "Definition assessment refresh", exact: true })).toContainText("does not change requirements or start coding");
-  const refreshCoverage = overview.getByRole("button", { name: "Refresh definition coverage", exact: true });
+  const refreshCoverage = page.getByRole("contentinfo", { name: "Project progress controls" }).getByRole("button", { name: "Refresh definition coverage", exact: true });
+  await expect(refreshCoverage).toHaveAccessibleDescription(/does not change requirements or start coding/);
   await expect(refreshCoverage).toBeEnabled();
   const refreshAppearance = await refreshCoverage.evaluate((button) => {
     const style = getComputedStyle(button);
@@ -221,8 +221,8 @@ try {
   await expect(refreshCoverage).toBeEnabled();
   const completedClarifications = clarificationCalls;
   assert.deepEqual(store.get(project.id).requirements, before.requirements); assert.deepEqual(store.get(project.id).sources, before.sources);
-  await overview.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
-  await expect(overview.getByRole("button", { name: "Refresh definition coverage", exact: true })).toBeEnabled();
+  await refreshCoverage.click();
+  await expect(refreshCoverage).toBeEnabled();
   assert.equal(assessmentCalls, 3, "Current areas do not repeat model calls");
   assert.equal(clarificationCalls, completedClarifications, "Current refresh does not replay completed question preparation");
   await page.setViewportSize({ width: 390, height: 844 });

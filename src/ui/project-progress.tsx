@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ActionButton } from "./action-button.js";
 import { Modal } from "./modal.js";
 import type { coverage } from "../core/coverage.js";
 import { localAssessmentDetail, progressLabel, type projectProgress, type LocalAssessmentCounts } from "../core/progress.js";
@@ -33,7 +35,7 @@ function LocalCodeProgress({ counts, epic }: { counts: LocalAssessmentCounts; ep
 
 export const ProjectProgress = React.memo(ProjectProgressView);
 export const openAssessmentTools = () => window.dispatchEvent(new Event("reqwizit:assessment-tools"));
-function ProjectProgressView({ progress, definition, project, jobs = [], refreshDefinition, assessmentHistory, inspectDefinitionImpact, definitionSources, definitionJoint, definitionScope, definitionMixed, disabled, disabledReason, visible, children }: { progress: ReturnType<typeof projectProgress>; definition: ReturnType<typeof coverage>; project: Project; jobs?: Job[]; refreshDefinition?: (epicID?: string, additionalRequests?: DefinitionAdditionalRequest[]) => void; assessmentHistory?: AssessmentHistoryActions; inspectDefinitionImpact?: InspectDefinitionImpact; definitionSources?: DefinitionSourceActions; definitionJoint?: DefinitionJointActions; definitionScope?: DefinitionScopeActions; definitionMixed?: DefinitionMixedActions; disabled?: boolean; disabledReason?: string; visible: boolean; children?: React.ReactNode }) {
+function ProjectProgressView({ progress, definition, project, jobs = [], refreshDefinition, assessmentHistory, inspectDefinitionImpact, definitionSources, definitionJoint, definitionScope, definitionMixed, disabled, disabledReason, visible, footerTarget, children }: { progress: ReturnType<typeof projectProgress>; definition: ReturnType<typeof coverage>; project: Project; jobs?: Job[]; refreshDefinition?: (epicID?: string, additionalRequests?: DefinitionAdditionalRequest[]) => void; assessmentHistory?: AssessmentHistoryActions; inspectDefinitionImpact?: InspectDefinitionImpact; definitionSources?: DefinitionSourceActions; definitionJoint?: DefinitionJointActions; definitionScope?: DefinitionScopeActions; definitionMixed?: DefinitionMixedActions; disabled?: boolean; disabledReason?: string; visible: boolean; footerTarget?: HTMLElement | null; children?: React.ReactNode }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   useEffect(() => {
     const show = () => { setToolsOpen(true); };
@@ -72,27 +74,30 @@ function ProjectProgressView({ progress, definition, project, jobs = [], refresh
   const discovery = jobs.filter((j) => j.epicReviewReport).at(-1);
   const assessment = jobs.filter((j) => j.context?.definitionAssessment).at(-1);
   const stages = visible ? progress.stages.map((stage) => <details className="progress-stage" key={stage.id}>
-    <summary><span><strong>{stage.title}</strong><small>{stage.status} · {stage.detail}</small></span><strong>{progressLabel(stage)}</strong></summary>
+    <summary><span className="progress-stage-heading"><strong>{stage.title}</strong><small>{stage.status} · {stage.detail}</small></span><strong className="progress-stage-score">{progressLabel(stage)}</strong></summary>
     {(!stage.assessmentState || stage.assessmentState === "current") && <ProgressMeter value={stage.percent} label={`${stage.title} progress`} />}<p>{stage.explanation}</p>
     <ul className="progress-epics">{stage.epics.map((epic) => {
       const area = stage.id === "definition" ? definition.epics.find((a) => a.epicID === epic.epicID) : undefined;
       return <li key={epic.epicID}><div><strong>{epic.title}</strong><span>{progressLabel(epic)}</span></div>{(!epic.assessmentState || epic.assessmentState === "current") && <ProgressMeter value={epic.percent} label={`${stage.title}: ${epic.title}`} />}<small>{epic.status} · {epic.detail}</small>{area && <DefinitionAssessment area={area} project={project} />}{area && refreshDefinition && epic.assessmentState !== "current" && <><button type="button" className="secondary definition-refresh" disabled={disabled} title={disabledReason} aria-expanded={!!refreshScope && refreshScope.epicID === epic.epicID && confirmation.length > 0} aria-controls={refreshScope?.epicID === epic.epicID && confirmation.length > 0 ? confirmationID : undefined} onClick={(event) => refresh(event.currentTarget, epic.epicID)}>Refresh definition: {epic.title}</button>{refreshConfirmation(epic.epicID)}</>}{epic.localAssessment && <LocalCodeProgress counts={epic.localAssessment} epic={epic.title} />}</li>;
     })}</ul>
   </details>) : null;
+  const controls = <>
+    {refreshDefinition && <ActionButton type="button" className="primary" disabled={disabled} reason={disabledReason}
+      tooltip="Review how clearly your project is defined and prepare questions for Design. Uses your connected account. Reuses current assessments and resumes saved work; does not change requirements or start coding."
+      tooltipDelay={2000} aria-expanded={!!refreshScope && !refreshScope.epicID && confirmation.length > 0}
+      aria-controls={refreshScope && !refreshScope.epicID && confirmation.length > 0 ? confirmationID : undefined}
+      onClick={(event) => refresh(event.currentTarget)}>Refresh definition coverage</ActionButton>}
+    <ActionButton type="button" className="secondary" onClick={() => { setRefreshScope(null); openLogs(); }}>View logs</ActionButton>
+  </>;
   return <>
+    {visible && footerTarget && createPortal(controls, footerTarget)}
     {visible && <section className="progress-dialog progress-panel" aria-label="Project progress">
       <div className="progress-overview"><h2>Project progress <strong>{progress.percent}%</strong></h2><p>{progress.status}</p><ProgressMeter value={progress.percent} label="Overall progress" /></div>
+      {!footerTarget && <div className="progress-actions">{controls}</div>}
+      {refreshConfirmation()}
+      {assessment && <p className="progress-review-status" role="status">{["pending", "running"].includes(assessment.status) ? "Reviewing how clearly your product is defined…" : assessment.status === "completed" ? "The latest definition review is saved." : "The latest definition review paused before finishing. Your completed work is saved."}<LogLink target={assessment.id} /></p>}
       <details><summary>How the score works</summary><p>Three equally weighted steps: definition coverage, specification decisions and verified delivery to main. Unchecked areas count as zero; outdated checks retain their saved score until refreshed. New scope can lower the score. Even 100% does not guarantee readiness.</p></details>
       <div className="progress-stages">{stages}</div>
-      <section className="progress-stage" aria-label="Definition assessment refresh"><h3>Update definition coverage</h3>
-        <p>Review the latest evidence and prepare Design questions using your AI allowance. Current assessments and paused work are reused. This does not change requirements or start coding.</p>
-        <div className="progress-actions">
-          {refreshDefinition && <button type="button" className="primary progress-action" disabled={disabled} title={disabledReason || "Resume saved work and assess pending areas, using your AI allowance. Current assessments are reused; evidence-blocked areas are reported, not endlessly retried. No specification changes."} aria-expanded={!!refreshScope && !refreshScope.epicID && confirmation.length > 0} aria-controls={refreshScope && !refreshScope.epicID && confirmation.length > 0 ? confirmationID : undefined} onClick={(event) => refresh(event.currentTarget)}>Refresh definition coverage</button>}
-          <button type="button" className="secondary progress-action" onClick={() => { setRefreshScope(null); openLogs(); }}>View logs</button>
-        </div>
-        {refreshConfirmation()}
-        {assessment && <p role="status">{["pending", "running"].includes(assessment.status) ? "Reviewing how clearly your product is defined…" : assessment.status === "completed" ? "The latest definition review is saved." : "The latest definition review paused before finishing. Your completed work is saved."}<LogLink target={assessment.id} /></p>}
-      </section>
       <h3>Supporting indicators</h3><p>Exploration, answers and local code are tracked separately; they do not establish completeness or verified delivery.</p>
       {children}
       <details className="progress-stage" aria-label="Discovery review status"><summary>Last discovery review</summary><p>Saved results describe the last review, not a continuous completeness check. No new questions does not mean no gaps remain.</p>{discovery ? <GapExplorationStatus job={discovery} project={project} /> : <p>No review for missing decisions has been saved yet.</p>}</details>

@@ -263,7 +263,60 @@ try {
   await page.getByText("Organize features", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Current processing", exact: true })).toHaveCount(0);
   await expect(page.locator(".queue-trigger")).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Progress/ }).click();
+  const progressControls = page.getByRole("contentinfo", { name: "Project progress controls", exact: true });
+  const progressPanel = page.getByRole("region", { name: "Project progress", exact: true });
+  const refreshDefinition = progressControls.getByRole("button", { name: "Refresh definition coverage", exact: true });
+  await expect(progressControls).toBeInViewport();
+  await assertActionBarPosition();
+  await expect(progressPanel.getByRole("button", { name: "Refresh definition coverage", exact: true })).toHaveCount(0);
+  await expect(refreshDefinition).toHaveAccessibleDescription(/Uses your connected account.*Reuses current assessments.*does not change requirements or start coding/);
+  await refreshDefinition.focus();
+  await expect(page.getByRole("tooltip")).toContainText("Review how clearly your project is defined");
+  await refreshDefinition.press("Escape");
+  const progressStages = progressPanel.locator(".progress-stages > details");
+  await expect(progressStages).toHaveCount(3);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 960 });
+    await assertActionBarPosition();
+    await expect(progressControls).toBeInViewport();
+    const boxes = await progressStages.evaluateAll(elements => elements.map(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+    for (let index = 1; index < boxes.length; index++) {
+      assert.equal(boxes[index]!.x, boxes[0]!.x, "Status breakdowns share a column");
+      assert.equal(boxes[index]!.width, boxes[0]!.width);
+      assert.ok(boxes[index]!.y >= boxes[index - 1]!.y + boxes[index - 1]!.height, "Status breakdowns never overlap");
+    }
+    const heading = (await progressStages.first().locator(".progress-stage-heading").boundingBox())!;
+    assert.ok(heading.width > boxes[0]!.width / 2, "Definition status keeps room for readable text");
+    await progressStages.first().locator("summary").click();
+    await expect(progressStages.first()).toHaveAttribute("open", "");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await progressStages.first().locator("summary").click();
+    await page.screenshot({ path: `.reqwizit-state/browser-progress-${width}.png`, fullPage: true });
+  }
+  const refreshRequests: Record<string, unknown>[] = [];
+  const refreshRoute = `**/api/projects/${p.id}/refresh-definition`;
+  await page.route(refreshRoute, async route => { refreshRequests.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
+  assert.equal(refreshRequests.length, 0);
+  await refreshDefinition.click();
+  await expect.poll(() => refreshRequests.length).toBe(1);
+  assert.equal(refreshRequests[0]!.revision, store.get(p.id).revision);
+  assert.equal(refreshRequests[0]!.focusEpicID, undefined);
+  for (let visit = 0; visit < 3; visit++) {
+    await page.getByRole("tab", { name: /^Design/ }).click();
+    await expect(progressControls).toHaveCount(0);
+    await page.getByRole("tab", { name: /^Progress/ }).click();
+    await expect(refreshDefinition).toHaveCount(1);
+    await expect(progressPanel.getByRole("button", { name: "Refresh definition coverage", exact: true })).toHaveCount(0);
+  }
+  assert.equal(refreshRequests.length, 1, "Repeated tab visits do not refresh or duplicate work");
+  await page.unroute(refreshRoute);
+  await page.setViewportSize({ width: 1280, height: 960 });
   await page.getByRole("tab", { name: /^Implement/ }).click();
+  await expect(progressControls).toHaveCount(0);
   const buildFooter = page.getByRole("contentinfo", { name: "Planning and implementation controls", exact: true });
   await expect(buildFooter).toBeInViewport();
   await assertActionBarPosition();

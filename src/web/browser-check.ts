@@ -507,11 +507,11 @@ try {
   const projectCoverage = await progressDialog.getByRole("meter", { name: "Overall progress", exact: true }).getAttribute("aria-valuenow");
   await expect(headerProgress).toHaveText(`Progress (${projectCoverage}%)`);
   await expect(progressDialog).toBeVisible();
-   await expect(progressDialog.locator(".progress-stage")).toHaveCount(7);
+   await expect(progressDialog.locator(".progress-stage")).toHaveCount(6);
    await expect(progressDialog.getByText("Inspect original finding sources", { exact: true })).toHaveCount(0);
    await expect(progressDialog.getByText("Inspect changes since a definition review", { exact: true })).toHaveCount(0);
    await expect(progressDialog.getByText("Recover missing saved assessments", { exact: true })).toHaveCount(0);
-  await expect(progressDialog.getByRole("region", { name: "Definition assessment refresh", exact: true })).toBeVisible();
+  await expect(page.getByRole("contentinfo", { name: "Project progress controls", exact: true }).getByRole("button", { name: "Refresh definition coverage", exact: true })).toBeVisible();
   await expect(progressDialog.getByText("Last discovery review", { exact: true })).toBeVisible();
   await expect(progressDialog.getByRole("region", { name: "Questions answered", exact: true })).toContainText("0 / 3 (0%)");
   await expect(progressDialog.getByRole("region", { name: "Local implementation", exact: true })).toBeVisible();

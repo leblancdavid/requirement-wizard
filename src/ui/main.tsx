@@ -110,6 +110,7 @@ function QuestionCleanup({ project, queuedIDs, disabled, replaceDisabled, retire
 }
 function App() {
   const [implementationFooter, setImplementationFooter] = useState<HTMLDivElement | null>(null);
+  const [progressFooter, setProgressFooter] = useState<HTMLDivElement | null>(null);
   const [projects, setProjects] = useState<Item[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [id, setID] = useState<string | null>(() => workspaceHistory().lastProjectID);
@@ -769,6 +770,7 @@ function App() {
         </div>
       </footer>}
       {!showSettings && !logState.open && !creating && project && summary && data && tab === "implementation" && <footer className="design-footer" role="contentinfo" aria-label="Planning and implementation controls"><div className="design-footer-inner gap-controls" ref={setImplementationFooter} /></footer>}
+      {!showSettings && !logState.open && !creating && project && summary && data && tab === "progress" && <footer className="design-footer" role="contentinfo" aria-label="Project progress controls"><div className="design-footer-inner gap-controls" ref={setProgressFooter} /></footer>}
       <div className="tab-content">
       <div className="workspace-content">
       {!showSettings && (tab === "history" || tab === "research" || logState.open) && <div className="activity-workspace">
@@ -780,6 +782,7 @@ function App() {
       </div>}
       {logsPanel}
       {project && summary && data && !creating && <ProjectProgress visible={!showSettings && !logState.open && tab === "progress"} key={`progress:${project.id}`} progress={mapProgress!} definition={summary} project={project} jobs={data.jobs} disabled={busy || connectionChanged || needsInitialization} disabledReason={discoveryReason || (connectionChanged ? "Save your connection and model selection first." : undefined)}
+           footerTarget={progressFooter}
            inspectDefinitionImpact={(epicID, revision) => api(`projects/${project.id}/definition-impact`, { revision, epicID })}
            definitionScope={{ start: (request) => api(`projects/${project.id}/definition-scope-start`, { request, confirmAIUsage: true }),
              inspect: (query) => api(`projects/${project.id}/definition-scope-status`, query), stop: (jobID) => api(`projects/${project.id}/definition-scope-stop`, { jobID }) }}

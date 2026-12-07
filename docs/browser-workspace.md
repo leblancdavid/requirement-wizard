@@ -1,5 +1,26 @@
 # Browser workspace, epics, and estimated completeness
 
+## Progress layout and header controls (2026-12-07)
+
+Progress shows its three status breakdowns in one full-width column at every
+screen size, with a highlighted overall score and wrapped status labels on small
+screens. **Refresh definition coverage** and **View logs** use the shared action
+bar below the tabs instead of a separate content card. The refresh tooltip
+explains connected-account usage, reuse of current assessments/saved work, and
+that requirements and code are not changed. Existing per-area refresh and
+additional-request confirmation remain available.
+
+This is presentation-only: no persisted formats, assessment semantics,
+fingerprints, polling or automatic model calls change; no migration is needed.
+The workspace layout browser check covers column alignment, expansion,
+desktop/mobile controls, tooltip accessibility and explicit refresh dispatch.
+It also checks repeated tab visits for duplicate controls or unintended refreshes.
+Type checking, the UI build, 48 progress/review unit tests and the focused
+workspace layout browser check passed without live inference. Separate legacy
+recovery/continuous/epic-review browser checks remain unqualified: they stopped
+at reload navigation, removed review-limit copy and discovery-call-count
+expectations respectively.
+
 The opt-in [specification exploration pilot](specification-exploration.md#browser-integration) now has a
 **Specification → Experimental specification exploration** browser panel with
 allowance consent, progress/stop, existing report loading, continuation and
