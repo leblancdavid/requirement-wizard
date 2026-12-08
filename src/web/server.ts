@@ -381,6 +381,14 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         json(res, 200, raw.operation === "preview" ? await exploration.preview(id, input.packetID, input.packet)
           : await exploration.apply(id, input.packetID, input.packet, z.string().parse(input.digest))); return;
       }
+      if (action === "progress-insights") {
+        if (req.method !== "GET") { json(res, 405, { error: "Method not allowed." }); return; }
+        const input = z.object({ revision: z.coerce.number().int().positive() }).strict().parse(Object.fromEntries(url.searchParams));
+        const comparison = options.store.progressComparison(id, input.revision);
+        const design = designDiscovery ? await exploration.designProgress(id) : null;
+        if (options.store.projectRevision(id) !== input.revision) throw new StaleRevisionError();
+        json(res, 200, { ...comparison, design }); return;
+      }
       const project = options.store.get(id);
       if (req.method === "GET" && !action) {
         const rawTokens = req.headers["x-reqwizit-snapshot"];
@@ -526,7 +534,9 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         json(res, 200, options.store.setImplementation(id, input.revision, input.requirementID, { status: input.status, notes: input.notes, evidence: input.evidence })); return;
       }
       if (action === "question-help") {
-        const input = z.object({ revision, request: questionHelpRequestSchema }).strict().parse(raw);
+        const input = z.object({ revision, request: questionHelpRequestSchema,
+          preparation: z.literal("automatic-once-v1").optional() }).strict()
+          .refine(input => !input.preparation || !!input.request.conflictGuide, "Automatic preparation requires conflict guidance.").parse(raw);
         if (input.request.conflictGuide) {
           const project = options.store.get(id);
           if (project.revision !== input.revision) throw new StaleRevisionError();
@@ -536,9 +546,14 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         }
         const controller = new AbortController();
         let job: Job | undefined;
-        const promise = service.clarify(id, input.revision, input.request, { signal: controller.signal, onJob: (created) => { job = created; } });
+        const promise = service.clarify(id, input.revision, input.request, { signal: controller.signal,
+          helpPreparation: input.preparation, onJob: (created) => { job = created; } });
         // beginJob and onJob run synchronously before the first inference await.
-        if (!job) { await promise; throw new Error("Question help could not start."); }
+        if (!job) {
+          const retained = await promise;
+          if (input.preparation) { json(res, 200, { jobID: retained.id, reused: true }); return; }
+          throw new Error("Question help could not start.");
+        }
         const jobID = job.id;
         helpWork.set(jobID, { controller, promise });
         void promise.finally(() => helpWork.delete(jobID)).catch(() => {});
@@ -656,7 +671,7 @@ export async function startApp(options: { store: ProjectStore; adapter: Discover
         json(res, 202, { started: true }); return;
       }
       if (action === "cancel") { z.object({}).strict().parse(raw); if (workflow.active(id)) workflow.stop(id); else queue.stop(id); json(res, 200, { cancelled: queue.isActive(id) }); return; }
-      if (action === "submit") { json(res, 202, queue.submit(id, raw)); return; }
+      if (action === "submit") { json(res, 202, queue.submit(id, raw, { processWhenComplete: true })); return; }
       if (action === "archive-review-attempt") {
         const input = z.object({ revision, submissionID: z.string().min(1).max(200) }).strict().parse(raw);
         json(res, 200, options.store.archiveReviewAttempt(id, input.revision, input.submissionID)); return;

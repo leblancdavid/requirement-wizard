@@ -102,6 +102,8 @@ async analyze(project, { context }) {
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const guideRequests: { preparation?: string; request?: unknown }[] = [];
+  page.on("request", request => { if (request.url().endsWith("/question-help")) guideRequests.push(request.postDataJSON()); });
   await page.goto(app.origin);
   const card = page.getByRole("region", { name: "Resolve saved-response conflict", exact: true });
   await expect(card).toBeVisible(); await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
@@ -145,14 +147,16 @@ try {
     const guidance = card.getByRole("region", { name: "Guided decision", exact: true });
     await expect(guidance).toContainText("Offline saving and return do not require a network.");
     await expect(card.getByRole("textbox")).toHaveCount(0);
-    assert.equal(helpCalls, 0); assert.equal(calls, 0);
-    const response = page.waitForRequest(r => r.url().endsWith("/question-help"));
-    await guidance.getByRole("button", { name: "Show decision choices · uses AI", exact: true }).click();
-    const helpBody = (await response).postDataJSON();
+    await expect.poll(() => helpCalls).toBe(1); assert.equal(calls, 0);
+    await expect.poll(() => guideRequests.length).toBe(1);
+    const helpBody = guideRequests[0]!;
+    assert.equal(helpBody.preparation, "automatic-once-v1");
     await expect(guidance).toContainText("Should reports save while there is no network?");
     await expect(guidance.getByRole("region", { name: "Suggested approach" })).toContainText("earlier offline goal");
     await expect(guidance.getByRole("radio", { checked: true })).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Confirm & continue", exact: true })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Save & continue", exact: true })).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Save & continue", exact: true })).toBeDisabled();
     assert.equal(helpCalls, 1); assert.equal(calls, 0);
     const reused = await page.evaluate(async ({ id, body }) => {
       const response = await fetch(`/api/projects/${id}/question-help`, { method: "POST", headers: { "Content-Type": "application/json",
@@ -165,13 +169,16 @@ try {
     assert.equal(helpCalls, 1); assert.equal(calls, 0);
     await guidance.getByRole("button", { name: "Help me decide", exact: true }).click();
     await expect(guidance).toContainText("Example—not a project fact:");
+    await card.getByText("Original records & advanced editing", { exact: true }).click();
     await guidance.getByRole("radio", { name: "Keep offline saving · Suggested", exact: true }).check();
+    await expect(card.getByRole("button", { name: "Save & continue", exact: true })).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Save decision & continue review", exact: true })).toHaveCount(0);
     const preview = guidance.getByRole("region", { name: "Decision preview" });
     await expect(preview).toContainText("What will change"); await expect(preview).toContainText("What stays unchanged");
     await expect(preview).toContainText("Offline saving and return do not require a network.");
     assert.equal(calls, 0); assert.equal(store.submissions(p.id).find(s => s.id === item.id)!.resolutions!.length, 1);
     await page.route("**/resolve-saved-response", route => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Fixture failed save" }) }));
-    await card.getByRole("button", { name: "Confirm & continue", exact: true }).click();
+    await card.getByRole("button", { name: "Save & continue", exact: true }).click();
     await expect(card.getByRole("alert")).toContainText("draft is retained");
     await expect(guidance.getByRole("radio", { checked: true })).toHaveCount(1); assert.equal(calls, 0);
     await page.unroute("**/resolve-saved-response");
@@ -179,7 +186,7 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: resolve(".reqwizit-state/guided-conflict-mobile.png"), fullPage: true });
     const saving = page.waitForRequest(r => r.url().endsWith("/resolve-saved-response"));
-    await card.getByRole("button", { name: "Confirm & continue", exact: true }).click();
+    await card.getByRole("button", { name: "Save & continue", exact: true }).click();
     const body = (await saving).postDataJSON();
     assert.deepEqual(body.requirementIDs, p.requirements.map(r => r.id));
     assert.match(body.choice.text, /Keep my already-saved decision/);
@@ -188,7 +195,7 @@ try {
     await expect(card).toHaveCount(0);
     const count = calls; await page.reload(); assert.equal(calls, count); assert.equal(helpCalls, 1);
     assert.deepEqual(store.getJob(failed.id), original);
-    console.log("Guided conflict browser passed: one explicit advisory call, saved recommendation with no default, local examples, current-decision preview, failed-save draft retention, one confirmation for both rules, mobile, no-call reload/reuse, and original paid history preserved. Fixture only.");
+    console.log("Guided conflict browser passed: automatic one-time advice, no default choice, local examples, current-decision preview, failed-save draft retention, one Save & continue even with advanced editing open, mobile, no-call reload/reuse and preserved paid history. Fixture only.");
   } else {
   await card.getByText("Original records & advanced editing", { exact: true }).click();
   if (legacy) {
@@ -203,12 +210,12 @@ try {
   if (uncited) {
     await expect(card).toContainText("One decision to finish this review");
     await expect(card).toContainText("You do not need to submit it again");
-    await expect(card.getByRole("radio")).toHaveCount(0);
+    await expect(card.getByRole("group", { name: "What should happen, and when?", exact: true }).getByRole("radio")).toHaveCount(0);
     await expect(card).not.toContainText(earlier.text);
     await page.reload(); await expect(card).toBeVisible(); assert.equal(calls, 0);
     await card.getByText("Original records & advanced editing", { exact: true }).click();
   } else await expect(card).toContainText(earlier.text);
-  const save = card.getByRole("button", { name: "Save decision & continue review", exact: true });
+  const save = card.getByRole("button", { name: "Save & continue", exact: true });
   await expect(save).toBeDisabled(); assert.equal(calls, 0);
   if (narrow) {
     await expect(card.getByRole("region", { name: "Saved decision needs additional scope" })).toContainText("all 2 listed requirements");

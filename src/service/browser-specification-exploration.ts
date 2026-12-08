@@ -14,6 +14,7 @@ import { designExplorationSchema, designReportSchema, type DesignExploration } f
 import { importLegacyOpportunityTopics, opportunityReviewSchema } from "../core/design-opportunities.js";
 import { designCollectionLimits, sustainedDesignCollectionLimits, designCollectionReceiptSchema } from "../core/design-collection.js";
 import { collectDesignQuestions } from "./design-collection.js";
+import type { DesignProgressSummary } from "../core/design-progress.js";
 
 export const browserExplorationStartSchema = z.object({
   requestID: z.string().uuid(), revision: z.number().int().positive(),
@@ -65,6 +66,26 @@ export class BrowserSpecificationExploration {
   async latestDesign(projectID: string) {
     const head = await this.head(projectID);
     return head ? this.status(projectID, head.requestID) : null;
+  }
+  /** Progress reads the head and small receipt only, not report bodies, tool
+   * archives or the growing run directory. Compatible old grants need no replay. */
+  async designProgress(projectID: string): Promise<DesignProgressSummary | null> {
+    const owner = this.work.get(projectID);
+    const head = owner && owner.receipt.format !== 1 ? { requestID: owner.receipt.requestID } : await this.head(projectID);
+    if (!head) return null;
+    const read = async () => receiptSchema.parse(await this.readReceipt(this.receiptPath(head.requestID)));
+    let receipt = owner?.receipt.requestID === head.requestID ? owner.receipt : await read();
+    if (receipt.projectID !== projectID || receipt.format === 1) throw new Error("Design progress receipt does not match this project.");
+    if (!this.work.has(projectID) && receipt.status === "accepted") receipt = await read();
+    if (receipt.projectID !== projectID || receipt.format === 1) throw new Error("Design progress receipt does not match this project.");
+    const active = this.work.get(projectID)?.receipt.requestID === receipt.requestID;
+    return { projectID, requestID: receipt.requestID, revision: receipt.revision, active,
+      status: active ? "running" : receipt.status === "accepted" ? "interrupted" : receipt.status === "failed" ? "failed" : "finished",
+      publishedQuestions: receipt.publication?.questionIDs.length ?? null,
+      ...(receipt.format === 3 ? { collection: { startedAt: receipt.collection.startedAt,
+        reviewsStarted: receipt.collection.rounds.length, draftedQuestions: receipt.collection.found,
+        questionTarget: receipt.collection.questionTarget, pendingAtStart: receipt.collection.pendingAtStart,
+        ...(receipt.collection.stopReason ? { stopReason: receipt.collection.stopReason } : {}) } } : {}) };
   }
   async startDesign(projectID: string, raw: unknown) {
     const input = designStartSchema.parse(raw);

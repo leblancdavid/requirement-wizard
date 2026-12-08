@@ -77,7 +77,7 @@ try {
   await (await workspaceMenu(page)).getByRole("button", { name: "Supplemental evidence pages fixture", exact: true }).click();
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
   const refresh = overview.getByRole("button", { name: "Refresh definition: Runtime", exact: true });
-  const open = async () => { await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click(); await overview.locator("details.progress-stage").first().locator("summary").first().click(); };
+  const open = async () => { await page.getByRole("tab", { name: "Progress", exact: true }).click(); await overview.locator("details.progress-stage").first().locator("summary").first().click(); };
   await open(); assert.equal(calls, 0); await refresh.click();
   await expect.poll(() => waiting).toBe(true);
   await page.getByRole("tab", { name: /^Design/ }).click();

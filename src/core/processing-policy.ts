@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 /** Machine-local project consent. Legacy is a compatibility choice, not new
- * automatic authority. Manual narrows existing permissions; Guided routes new
- * input only through explicit, bounded coordinator grants. */
+ * automatic authority. Manual narrows per-response permissions; Guided normally
+ * routes input through bounded coordinator grants. Browser last-answer batching
+ * is a separate finite dispatch authorization, not a policy/grant mutation. */
 export const processingPolicySchema = z.object({ format: z.literal(1), version: z.number().int().nonnegative(),
   mode: z.enum(["legacy", "manual", "guided"]),
 }).strict();

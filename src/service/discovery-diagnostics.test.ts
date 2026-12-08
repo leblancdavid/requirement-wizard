@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { ProjectStore } from "../storage/store.js";
 import { DiscoveryService } from "./discovery.js";
-import { discoveryMetricsSchema, discoveryDiagnosticReport, planningProgressSchema, type DiagnosticSource } from "../core/discovery-diagnostics.js";
+import { discoveryMetricsSchema, discoveryDiagnosticReport, discoveryDiagnosticExportLimit, diagnosticSections, planningProgressSchema, type DiagnosticSource } from "../core/discovery-diagnostics.js";
 import { continuationState } from "../storage/portable.js";
 import { startApp } from "../web/server.js";
 import type { Analysis } from "../core/model.js";
@@ -775,6 +775,39 @@ test("legacy and interrupted measurements survive repeated reopen; future envelo
     assert.throws(() => store.discoveryDiagnostics(p.id, [interrupted.id]), /Unsupported saved clarification/);
     assert.equal((check.prepare("SELECT payload FROM jobs WHERE id = ?").get(interrupted.id) as { payload: string }).payload, futureStage); check.close();
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("large diagnostic exports preserve all request metadata above the former cap and reject aggregate overflow before decoding", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const project = create(store);
+    const context = { characters: 95000, budget: 96000, includedRecords: 900, omittedRecords: 3000, areas: 32,
+      sections: Object.fromEntries(diagnosticSections.map(key => [key, 1234567])),
+      traversal: { visitedRecords: 1000, examinedEdges: 2000, missingRecords: 0 } };
+    const metrics = discoveryMetricsSchema.parse({ format: 1, state: "finished", elapsedMs: 100000, planningMs: 1000,
+      initialContext: context, planningDecisions: null,
+      requests: Array.from({ length: 1000 }, (_, i) => ({ durationMs: i + 1, gapBeforeMs: i,
+        outcome: "returned", response: "analysis", context })) });
+    const ids: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const job = store.beginJob(project.id, project.revision).job;
+      store.claimJob(job.id, Date.now() + 60000); store.saveDiscoveryMetrics(job.id, metrics);
+      store.failJob(job.id, "failed", "PRIVATE diagnostic prose must never enter metadata export");
+      ids.push(job.id);
+    }
+    const before = JSON.stringify(store.getJob(ids[0]!));
+    const one = store.discoveryDiagnostics(project.id, ids.slice(0, 1));
+    assert.ok(Buffer.byteLength(JSON.stringify(one)) > 256000);
+    assert.deepEqual(one.runs[0]!.measurements, metrics, "No request or context metadata is truncated");
+    const selected = store.discoveryDiagnostics(project.id, ids.slice(0, 5));
+    assert.equal(selected.runs.length, 5);
+    assert.ok(Buffer.byteLength(JSON.stringify(selected)) <= discoveryDiagnosticExportLimit);
+    for (const run of selected.runs) assert.deepEqual(run.measurements!.requests, metrics.requests);
+    assert.ok(!JSON.stringify(selected).includes("PRIVATE"));
+    assert.throws(() => store.discoveryDiagnostics(project.id, ids), /8 MiB.*Select fewer runs/);
+    assert.equal(JSON.stringify(store.getJob(ids[0]!)), before);
+    assert.deepEqual(store.discoveryDiagnostics(project.id, ids.slice(0, 1)), one, "An oversized selection does not prevent a smaller export or change saved work");
+  } finally { store.close(); }
 });
 
 test("diagnostic API requires authentication, same origin and a bounded project-owned selection", async () => {

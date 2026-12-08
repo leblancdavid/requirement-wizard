@@ -1,6 +1,54 @@
 # Architecture outline
 
+## Definition-progress projections (2026-12-07)
+
+`src/core/definition-progress.ts` projects current workflow facts and conservative
+topic cells independently of existing assessment/implementation scores.
+`src/storage/progress.ts` compares one exact historical snapshot on demand and
+caches at most eight count-only results. `progress-insights` is authenticated,
+revision-bound and used only by the visible Progress view; it adds no startup
+history walk or routine snapshot section. The Design service projects only the
+latest head/small receipt, never report/tool archives. Closed views cancel reads
+and active-only timers. The coverage table paginates before rendering (ten rows
+by default); selected evidence remains inspectable. No new AI work, persisted
+formats or freshness semantics are introduced. Existing full-project decoding,
+coverage and unresolved-response checks retain their project-size costs.
+
 ## Efficiency design checklist
+
+Last-answer dispatch (2026-12-07) runs only on a newly committed browser answer,
+not startup/polling/navigation. Its transient creation receipt comes from the
+existing indexed submission-ID lookup inside the enqueue transaction; duplicate
+acknowledgements do not rescan submission history. New-answer admission makes
+one current-project/submission metadata pass and uses question/epic maps/sets;
+at most 128 indexed prior-attempt probes are made before selecting the existing
+finite processing path. Oversized batches stay saved for explicit processing.
+It adds no evidence copies, persistent cache, polling or model call for admission,
+and does not reset paid attempt budgets. Existing project/submission decoding
+costs still scale with current project/history size.
+
+Automatic resolution advice (2026-12-07) selects one unresolved currently rendered
+conflict from snapshot metadata and current-revision help jobs. Selection is
+linear in those lists and does not read evidence/history or import Node modules
+into the renderer. It serializes preparation behind existing help/processing,
+skips already-settled draft corrections, and retains at most 128 local attempt
+keys (IDs only). SQLite's existing exact guidance index and immediate transaction
+are authoritative for once-only admission across clients/restarts; local eviction
+cannot renew a paid attempt. Guidance still uses one complete bounded 96k context,
+not a second discovery/planning pass. Failure/Stop require explicit retry; no
+polling, startup scan, persistent cache or automatic verification is added.
+
+Explicit diagnostic exports (2026-12-07) retain the twenty-run/project-owned
+selection and use an 8-MiB aggregate metric admission check in SQL before request
+arrays are decoded, plus a final encoded-output bound. Compact download JSON
+avoids pretty-print expansion. This work happens only on the export action;
+startup/polling, paid evidence and request/event history are unchanged.
+Large selections fail explicitly rather than silently dropping requests.
+
+Fresh Design opportunity reports use the complete-read tool audit to establish
+owning-feature access, not a redundant feature citation. The explicit
+`audited-owner-v1` report marker preserves unmarked paid validation; no retry,
+additional read, history scan, ID rewrite or broad schema migration is introduced.
 
 Publication identity reuse (2026-12-07) shares exact `definition-inputs-v1` keys
 between ordinary, assessment-expanded and shared-guard selection paths in one

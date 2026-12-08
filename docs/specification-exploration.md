@@ -27,6 +27,14 @@ reserve the last four calls for `finish-required` notices; they do not abort a p
 reply merely for reaching 56 evidence calls. No unread record gets citation credit.
 Legacy single-review Design-1/2 tool exhaustion remains unchanged.
 
+Fresh opportunity reports carry `featureReadPolicy: audited-owner-v1`: the
+tool audit must prove the owning feature was completely read. The separate
+`featureID` already supplies ownership, so repeating that exact ID in the
+review's citation list is optional. All cited originals and human/requirement
+grounding remain mandatory; unread/partial owners still reject. Unmarked paid
+reports retain their original citation-list contract. This corrects captured
+false read failures without replaying calls or changing stable question IDs.
+
 Collection stops at the target, explicit Stop/shutdown, 50 reviews,
 15 minutes, exhausted memory, malformed/failed
 work or stale input. A failed batch is never retried. A partial/empty *successful*

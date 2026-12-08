@@ -24,6 +24,7 @@ import { SharedAnswerClarification } from "./shared-answer-clarification.js";
 import { currentSharedConflicts, sharedReviewCards, sharedConflictJob, type ClarificationOutcome } from "./shared-answer-decision.js";
 import { SharedConflictNotice } from "./shared-conflict-notice.js";
 import { SavedResponseConflictCard, type SavedResponseDecisionOutcome } from "./saved-response-conflict.js";
+import { nextAutomaticConflictGuide } from "../core/conflict-guide-preparation.js";
 import type { SavedResponseChoice } from "../core/submission-resolution.js";
 import type { MaintenanceAction } from "./maintenance-controls.js";
 import { LegacyWorkflowControls, type WorkflowConfigure } from "./workflow-controls.js";
@@ -273,12 +274,18 @@ function App() {
     && project.requirements.some(r => r.status !== "rejected");
   const busyReason = pending ? "A workspace request is being saved. Wait for it to finish." : data?.implementationActive ? executionBlockReason : data?.active ? discoveryBlockReason : "";
   const discoveryReason = busyReason || (connectionChanged ? "Save or revert your AI connection selection in Settings first." : needsInitialization ? "Complete the folder scan before exploring gaps." : "");
+  const automaticGuideAttempts = useRef(new Set<string>());
+  const [preparingGuide, setPreparingGuide] = useState<{ projectID: string; submissionID: string; key: string }>();
+  const [automaticGuideError, setAutomaticGuideError] = useState<{ projectID: string; submissionID: string; message: string }>();
   const help: HelpControls = {
     jobs: data?.helpJobs ?? [], revision: project?.revision ?? 1,
     busy: !!data?.helpJobs.some((j) => ["pending", "running"].includes(j.status)),
-    request: async (request) => {
+    preparingConflictID: preparingGuide?.projectID === project?.id ? preparingGuide?.submissionID : undefined,
+    automaticError: automaticGuideError?.projectID === project?.id ? automaticGuideError : undefined,
+    request: async (request, preparation) => {
       if (!project) return;
-      await api(`projects/${project.id}/question-help`, { revision: project.revision, request });
+      setAutomaticGuideError(undefined);
+      await api(`projects/${project.id}/question-help`, { revision: project.revision, request, ...(preparation ? { preparation } : {}) });
       await load(project.id);
     },
     cancel: async (jobID) => { if (project) { await api(`projects/${project.id}/cancel-help`, { jobID }); await load(project.id); } },
@@ -544,9 +551,9 @@ function App() {
     const previous = latestSubmission(question.id);
     if (await submit({ type: "answer", questionID: question.id, questionText: question.text, sourceID: question.sourceID ?? null, answer: { kind, text } }, question.id, previous?.status === "queued" ? previous.id : undefined)) {
       if (drafts.current.get(question.id)?.text === text) drafts.current.delete(question.id);
-      setExpandedQuestion(null); setSavedMessage({ id: question.id, text: data?.workflow?.answerBatch?.waiting
-        ? "Answer saved. Keep answering, then choose Process answers when you are ready."
-        : previous || question.sourceID ? "Correction saved. Related requirements may need review when it is applied." : "Answer saved." });
+      setExpandedQuestion(null); setSavedMessage({ id: question.id, text: previous || question.sourceID
+        ? "Correction saved. Related requirements may need review when it is applied."
+        : "Answer saved. Processing starts automatically once all questions are answered. Deferred questions keep the batch waiting." });
     }
   };
 
@@ -684,6 +691,27 @@ function App() {
   const savedDecisionConflicts = new Map(data?.jobs.filter(j => j.submissionConflict).map(j => [j.id, j.submissionConflict!] as const));
   const savedDecisionItems = data?.submissions.filter(item => !!item.jobID && savedDecisionConflicts.has(item.jobID)
     || !!item.resolutions?.length && ["saved", "processing", "needs-attention"].includes(item.status)) ?? [];
+  const automaticGuide = project ? nextAutomaticConflictGuide(project.revision, savedDecisionItems,
+    savedDecisionConflicts, [...data?.jobs ?? [], ...help.jobs], automaticGuideAttempts.current) : undefined;
+  useEffect(() => {
+    // Advice is prepared only for currently displayed resolution cards, after
+    // processing stops. No startup/history sweep, parallel help, or paid retry.
+    if (!project || !automaticGuide || busy || connectionChanged || help.busy || preparingGuide
+      || showSettings || creating || logState.open || !["discover", "review"].includes(tab)) return;
+    const { key, request } = automaticGuide, projectID = project.id;
+    automaticGuideAttempts.current.add(key);
+    if (automaticGuideAttempts.current.size > 128)
+      automaticGuideAttempts.current.delete(automaticGuideAttempts.current.values().next().value!);
+    setPreparingGuide({ projectID, submissionID: request.questionID, key });
+    void help.request(request, "automatic-once-v1").catch(async () => {
+      // A lost acknowledgement may already have reserved a paid job. Inspect
+      // saved state once, never resend that automatic request.
+      setAutomaticGuideError({ projectID, submissionID: request.questionID,
+        message: "Could not confirm automatic decision choices. Saved work is retained; check the current help before retrying explicitly." });
+      await load(projectID).catch(() => {});
+    }).finally(() => setPreparingGuide(current => current?.key === key ? undefined : current));
+  }, [project?.id, project?.revision, automaticGuide?.key, busy, connectionChanged, help.busy,
+    preparingGuide?.key, showSettings, creating, logState.open, tab]);
   const issueHistory = data?.submissions.filter((s) => issueRequirementID ? s.input.type === "review" && s.input.requirementID === issueRequirementID : issueQuestion ? s.input.type === "answer" && s.input.questionID === issueQuestion.id : s.id === issueSubmission?.id) ?? [];
   const resolvedAttempts = useMemo(() => project && data ? resolvedReviewAttempts(project, data.submissions) : new Map(), [project, data?.submissions]);
   const answersToProcess = useMemo(() => data?.submissions.filter(item => item.input.type === "answer"
@@ -778,7 +806,7 @@ function App() {
         selectProject={(projectID) => { setTab("discover"); setID(projectID); setCreating(false); navigate("workspace"); }}
         settings={() => navigate("settings")} logs={() => openLogs()} reportError={setError} />
         <div className="app-header-title"><div className="app-header-title-row"><h1 ref={pageHeading} tabIndex={-1}>{showSettings ? "Settings" : creating ? opening ? "Open Reqwizit project" : "New project" : project?.name ?? "Your next idea starts here."}</h1><HeaderActivity /></div><small>{showSettings ? project && !creating ? `Settings for ${project.name} · Active connection: ${activeConnection}` : "Connections and workspace preferences" : "Local workspace"}</small></div></div>
-        {!showSettings && project && summary && data && !creating && <div className="tabs main-tabs" role="tablist" aria-label="Workspace">{([ ["discover", "Design"], ["review", "Specification"], ["implementation", "Implement"], ["progress", `Progress (${mapProgress!.percent}%)`], ["history", "Activity & logs"] ] as const).map(([key, label]) => {
+        {!showSettings && project && summary && data && !creating && <div className="tabs main-tabs" role="tablist" aria-label="Workspace">{([ ["discover", "Design"], ["review", "Specification"], ["implementation", "Implement"], ["progress", "Progress"], ["history", "Activity & logs"] ] as const).map(([key, label]) => {
           const active = logState.open ? key === "history" : tab === key || key === "history" && tab === "research";
           return <button key={key} role="tab" aria-selected={active} className={active ? "active" : ""} onClick={() => {
             if (key === "review" && specificationAttention > 0) {
@@ -797,7 +825,7 @@ function App() {
             const value = Number(event.target.value); setQuestionTarget(value); localStorage.setItem(`reqwizit-question-target:${project.id}`, String(value));
           }}>{[...new Set([1, 5, 10, questionTarget])].sort((a, b) => a - b).map(value => <option key={value} value={value}>{value}</option>)}</select></label>}
           {tab === "discover" && answersToProcess.length > 0 ? <ActionButton className="primary" reason={discoveryReason}
-            tooltip={`Update requirements using up to 128 saved answers across all features. Uses your connected account.${answerAllowance ? " Continuing this saved step includes up to four additional requests; previous usage is retained." : ""}`}
+            tooltip={`Update requirements using up to 128 saved answers across all features. Uses your connected account. New answer batches start automatically when every active question is answered; use this button to process earlier or explicitly resume held work.${answerAllowance ? " Continuing this saved step includes up to four additional requests; previous usage is retained." : ""}`}
             disabled={busy || connectionChanged || needsInitialization || !answerIDsToProcess.length}
             onClick={() => processBlocking(answerIDsToProcess, false)}>Process answers</ActionButton>
              : tab === "discover" ? <ActionButton className="primary" reason={discoveryReason} tooltip={`Find unanswered decisions for ${selectedEpic ? areaTitle(selectedEpic) : "your project"} toward the selected target. Uses your connected account for successive reviews until the target or a safety limit; Stop is available.`} tooltipDelay={2000} disabled={busy || !!data.specificationExploration || connectionChanged || needsInitialization} onClick={() => void act(() => reviewEpic(), "Finding questions…")}>Discover</ActionButton>
@@ -823,6 +851,7 @@ function App() {
       {logsPanel}
       {project && summary && data && !creating && <ProjectProgress visible={!showSettings && !logState.open && tab === "progress"} key={`progress:${project.id}`} progress={mapProgress!} definition={summary} project={project} jobs={data.jobs} disabled={busy || connectionChanged || needsInitialization} disabledReason={discoveryReason || (connectionChanged ? "Save your connection and model selection first." : undefined)}
            footerTarget={progressFooter}
+           submissions={data.submissions} request={api} activeRequestID={data.specificationExploration?.requestID}
            inspectDefinitionImpact={(epicID, revision) => api(`projects/${project.id}/definition-impact`, { revision, epicID })}
            definitionScope={{ start: (request) => api(`projects/${project.id}/definition-scope-start`, { request, confirmAIUsage: true }),
              inspect: (query) => api(`projects/${project.id}/definition-scope-status`, query), stop: (jobID) => api(`projects/${project.id}/definition-scope-stop`, { jobID }) }}
@@ -848,7 +877,7 @@ function App() {
                 apply: async (query) => { const result = await api<DefinitionCombinationApplyResult>(`projects/${project.id}/definition-combination-apply`, query); await load(); return result; } } } }}
           assessmentHistory={{ preview: (epicID, beforeRevision) => api(`projects/${project.id}/assessment-recovery?${new URLSearchParams({ epicID, ...(beforeRevision === undefined ? {} : { beforeRevision: String(beforeRevision) }) })}`), restore: async (revision, selection) => { await api(`projects/${project.id}/restore-assessment`, { revision, ...selection }); await load(); } }}
            refreshDefinition={(focusEpicID, additionalRequests) => void act(async () => { await api(`projects/${project.id}/refresh-definition`, { revision: project.revision, ...(focusEpicID ? { focusEpicID } : {}), ...(additionalRequests?.length ? { additionalRequests, confirmAdditionalRequests: true } : {}) }); }, "Refreshing definition coverage…")} >
-        {data.exploration && <ExplorationProgressPanel key={project.id} project={project} progress={data.exploration}
+        {data.exploration && <ExplorationProgressPanel key={project.id} project={project} progress={data.exploration} legacy={wholeSpecDesign}
           disabled={busy || connectionChanged || needsInitialization} revisit={jobID => void act(async () => {
             await api(`projects/${project.id}/revisit-exploration`, { revision: project.revision, jobID, confirmAIUsage: true });
           }, "Exploring this scope again…")} />}

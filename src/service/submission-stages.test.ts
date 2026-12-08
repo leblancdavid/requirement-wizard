@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ProjectStore } from "../storage/store.js";
-import { projectSchema, reviewFingerprint, questionUpdateTargetsErrorMessage, type Analysis, type Project } from "../core/model.js";
+import { projectSchema, reviewFingerprint, questionUpdateTargetsErrorMessage, type Analysis, type Project, type Job } from "../core/model.js";
 import { questionTargetDispatchSchema } from "../core/question-targets.js";
 import { submissionRequestLimit } from "../core/submission-stages.js";
 import { ContextBudgetError } from "../core/context.js";
@@ -33,6 +33,7 @@ import { applySpecificationUpdates } from "../core/specification.js";
 import { compactRevisionBatch, enableRevisionStorage, verifyRevisionStorage } from "../storage/revision-storage.js";
 import type { SubmissionPlanningDiagnostic } from "../core/submission-planning-diagnostics.js";
 import { conflictGuideContext } from "../core/conflict-guide.js";
+import { conflictGuideAttemptKey, nextAutomaticConflictGuide } from "../core/conflict-guide-preparation.js";
 import { expandedEvidence } from "../core/gap-retrieval.js";
 import { conflictGuideSchema, conflictGuideDecision, type ConflictGuide } from "../core/conflict-guide-schema.js";
 import { questionHelpPrompt } from "../runtime/discovery.js";
@@ -1304,6 +1305,136 @@ function guidedOptions(evidenceID: string): ConflictGuide {
     limitations: "Advisory suggestions for this conflict only. Other project constraints still require verification." };
 }
 
+test("automatic option selection skips every saved attempt, stale/archived inputs and explicit draft corrections without choosing a decision", async () => {
+  const f = await inlineConflict();
+  try {
+    const before = JSON.stringify({ project: f.project, item: f.item, view: f.view });
+    const conflicts = new Map([[f.blocked.id, f.view]]);
+    const next = nextAutomaticConflictGuide(f.project.revision, [f.item], conflicts, []);
+    assert.ok(next);
+    assert.equal(next.key, conflictGuideAttemptKey(f.project.revision, next.request));
+    assert.equal(next.request.action, "decide");
+    assert.equal(next.request.questionID, f.item.id);
+    assert.equal(nextAutomaticConflictGuide(f.project.revision, [f.item], conflicts, [], new Set([next.key])), undefined);
+    for (const status of ["pending", "running", "completed", "failed", "cancelled", "interrupted", "stale"] as const) {
+      const attempt: Job = { ...f.blocked, id: randomUUID(), status, helpRequest: next.request };
+      assert.equal(nextAutomaticConflictGuide(f.project.revision, [f.item], conflicts, [attempt]), undefined, status);
+      assert.ok(nextAutomaticConflictGuide(f.project.revision + 1, [f.item], conflicts, [attempt]),
+        "Different current input requires its own fresh guidance, not stale reuse");
+    }
+    assert.equal(nextAutomaticConflictGuide(f.project.revision, [{ ...f.item, archivedAt: new Date().toISOString() }], conflicts, []), undefined);
+    assert.equal(nextAutomaticConflictGuide(f.project.revision, [{ ...f.item, status: "processing" }], conflicts, []), undefined);
+    assert.equal(nextAutomaticConflictGuide(f.project.revision, [f.item], new Map(), []), undefined);
+    assert.equal(nextAutomaticConflictGuide(f.project.revision, [f.item], conflicts, [{
+      ...f.blocked, submissionAllowance: { step: 1, attempts: 1, limit: 4, canExtend: true, recovery: "saved-decision-correction-v1" },
+    }]), undefined, "A draft error is not a reason to ask the human another question");
+    const otherID = randomUUID(), otherJobID = randomUUID();
+    const other = { ...f.item, id: otherID, jobID: otherJobID };
+    const both = new Map([...conflicts, [otherJobID, { ...f.view, jobID: otherJobID, submissionID: otherID }]]);
+    const firstAttempt = { ...f.blocked, helpRequest: next.request };
+    assert.equal(nextAutomaticConflictGuide(f.project.revision, [f.item, other], both, [firstAttempt])!.request.questionID, otherID);
+    assert.equal(JSON.stringify({ project: f.project, item: f.item, view: f.view }), before);
+  } finally { f.store.close(); }
+});
+
+for (const outcome of ["completed", "failed", "cancelled", "stale"] as const)
+test(`automatic decision guidance is atomically once-only after ${outcome}, including concurrent admission and reopen`, async () => {
+  mkdirSync(resolve(".reqwizit-state/tests"), { recursive: true });
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/automatic-guidance-")), file = join(directory, "state.sqlite");
+  const f = await inlineConflict(file); let store = f.store, calls = 0;
+  try {
+    const project = structuredClone(f.project), item = structuredClone(f.item), original = structuredClone(f.blocked);
+    const request = { questionID: item.id, action: "decide" as const,
+      conflictGuide: { format: 1 as const, jobID: original.id, conflictKey: f.view.key } };
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const controller = new AbortController();
+    const service = new DiscoveryService(store, { async analyze() { assert.fail("Guidance cannot run discovery"); },
+      async clarify() {
+        calls++; await gate;
+        if (outcome === "failed") return { explanation: "Malformed guidance" };
+        if (outcome === "cancelled") controller.abort();
+        if (outcome === "stale") store.note(project.id, project.revision, "Changed human evidence", "inbox");
+        return { explanation: "One remaining behavior needs a choice.", assumptions: [], followUp: null,
+          conflictGuide: guidedOptions(f.view.requirements[0]!.id) };
+      } });
+    const first = service.clarify(project.id, project.revision, request,
+      { helpPreparation: "automatic-once-v1", signal: controller.signal });
+    const concurrent = await service.clarify(project.id, project.revision, request, { helpPreparation: "automatic-once-v1" });
+    assert.equal(concurrent.status, "running"); assert.equal(calls, 1);
+    const peer = new ProjectStore(file);
+    try {
+      const otherWorker = new DiscoveryService(peer, { async analyze() { assert.fail("No duplicate discovery"); },
+        async clarify() { assert.fail("Another connection must reuse the live automatic reservation"); } });
+      const reused = await otherWorker.clarify(project.id, project.revision, request, { helpPreparation: "automatic-once-v1" });
+      assert.equal(reused.id, concurrent.id); assert.equal(reused.leaseUntil, concurrent.leaseUntil);
+    } finally { peer.close(); }
+    release(); const result = await first;
+    assert.equal(result.id, concurrent.id); assert.equal(result.status, outcome, result.diagnostic);
+    const wire = JSON.stringify(store.getJob(result.id));
+    if (outcome !== "stale") {
+      const recover = store.recoverExpiredJobs.bind(store);
+      store.recoverExpiredJobs = () => { throw new Error("Duplicate preparation must not scan or recover the job archive"); };
+      let reused: Job;
+      try { reused = await service.clarify(project.id, project.revision, request, { helpPreparation: "automatic-once-v1" }); }
+      finally { store.recoverExpiredJobs = recover; }
+      assert.equal(reused.id, result.id); assert.equal(calls, 1);
+      assert.deepEqual(store.get(project.id), project); assert.deepEqual(store.submissions(project.id).find(s => s.id === item.id), item);
+    } else await assert.rejects(() => service.clarify(project.id, project.revision, request, { helpPreparation: "automatic-once-v1" }), /changed|stale/i);
+    store.close(); store = new ProjectStore(file);
+    const reopened = new DiscoveryService(store, { async analyze() { assert.fail("No discovery on reopen"); },
+      async clarify() { assert.fail("No automatic retry on reopen"); } });
+    if (outcome !== "stale") {
+      const reused = await reopened.clarify(project.id, project.revision, request, { helpPreparation: "automatic-once-v1" });
+      assert.equal(reused.id, result.id);
+    }
+    assert.equal(JSON.stringify(store.getJob(result.id)), wire);
+    assert.deepEqual(store.getJob(original.id), original);
+    assert.equal(calls, 1);
+    if (outcome === "failed") {
+      const explicit = new DiscoveryService(store, { async analyze() { assert.fail("No review retry"); },
+        async clarify() {
+          calls++; return { explanation: "Explicitly retried advice only.", assumptions: [], followUp: null,
+            conflictGuide: guidedOptions(f.view.requirements[0]!.id) };
+        } });
+      const retry = await explicit.clarify(project.id, project.revision, request);
+      assert.notEqual(retry.id, result.id); assert.equal(retry.status, "completed", retry.diagnostic);
+      assert.equal(calls, 2); assert.equal(JSON.stringify(store.getJob(result.id)), wire);
+      assert.equal((await explicit.clarify(project.id, project.revision, request, { helpPreparation: "automatic-once-v1" })).id, retry.id);
+      assert.equal(calls, 2);
+    }
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("automatic-guidance API requires an exact conflict and cannot turn duplicate or lost acknowledgements into another call", async () => {
+  const f = await inlineConflict(); let calls = 0;
+  const app = await startApp({ store: f.store, port: 0, adapter: { async analyze() { assert.fail("No discovery"); },
+    async clarify() { calls++; return { explanation: "Only saving behavior is unresolved.", assumptions: [], followUp: null,
+      conflictGuide: guidedOptions(f.view.requirements[0]!.id) }; } } });
+  try {
+    const project = f.project, request = { questionID: f.item.id, action: "decide",
+      conflictGuide: { format: 1, jobID: f.blocked.id, conflictKey: f.view.key } };
+    const headers = { "Content-Type": "application/json", "X-Reqwizit-Token": app.token, Origin: app.origin };
+    const post = (body: unknown, selected = headers) => fetch(`${app.origin}/api/projects/${project.id}/question-help`,
+      { method: "POST", headers: selected, body: JSON.stringify(body) });
+    const input = { revision: project.revision, request, preparation: "automatic-once-v1" };
+    assert.equal((await post(input, { ...headers, "X-Reqwizit-Token": "wrong" })).status, 403);
+    assert.equal((await post(input, { ...headers, Origin: "https://example.invalid" })).status, 403);
+    assert.equal((await post({ ...input, preparation: "future-policy" })).status, 400);
+    assert.equal((await post({ ...input, request: { questionID: project.questions[0]!.id, action: "why" } })).status, 400);
+    const [first, second] = await Promise.all([post(input), post(input)]);
+    assert.ok([200, 202].includes(first.status)); assert.ok([200, 202].includes(second.status));
+    const firstBody = await first.json(), secondBody = await second.json();
+    assert.equal(firstBody.jobID, secondBody.jobID);
+    while (f.store.getJob(firstBody.jobID).status === "running") await new Promise<void>(resolve => setImmediate(resolve));
+    for (let i = 0; i < 10; i++) {
+      const response = await post(input); assert.equal(response.status, 200);
+      assert.equal((await response.json()).jobID, firstBody.jobID);
+    }
+    assert.equal(calls, 1); assert.deepEqual(f.store.get(project.id), project); assert.deepEqual(f.store.getJob(f.blocked.id), f.blocked);
+  } finally { await app.close(); f.store.close(); }
+});
+
 test("guided decision help is one bounded advisory call, reuses exact saved guidance, and never reads the job archive or changes decisions", async () => {
   const f = await inlineConflict(); let calls = 0;
   try {
@@ -1538,7 +1669,7 @@ test("a rejected same-scope human decision routes directly to guided choices wit
     const count = f.store.jobs(f.project.id).length;
     for (let i = 0; i < 3; i++) { queue.resume(f.project.id, { processOnly: true, research: false, submissionIDs: [f.item.id] }); await queue.wait(f.project.id); }
     assert.equal(calls, 0); assert.equal(f.store.jobs(f.project.id).length, count);
-    assert.match(queue.progress(f.project.id).join("\n"), /Show decision choices/);
+    assert.match(queue.progress(f.project.id).join("\n"), /prepared automatically/);
     assert.deepEqual(f.store.getJob(f.blocked.id), f.blocked);
     assert.deepEqual(f.store.submissions(f.project.id).find(s => s.id === f.item.id)!.resolutions, [f.decision.resolution]);
   } finally { await queue.close(); f.store.close(); }

@@ -15,6 +15,8 @@ import { searchPrefixAuxEvidence } from "../core/gap-prefix-aux.js";
 import { planGapContext } from "../core/gap-context.js";
 import { ChangeRequestForm } from "./change-request.js";
 import { DefinitionAssessment } from "./definition-assessment.js";
+import { DefinitionCoverageGrid, DefinitionOverview } from "./definition-overview.js";
+import { definitionProgress } from "../core/definition-progress.js";
 import { coverage } from "../core/coverage.js";
 import { EpicRequirements, matchesRequirementSearch } from "./epic-requirements.js";
 import { definitionDecisionPrefix, definitionDecisions } from "../core/definition-decisions.js";
@@ -435,6 +437,23 @@ function fixture(): Project {
     fingerprint: reviewFingerprint(r), status: "pending", statement: `Refined ${r.id}`, rationale: "Observable behavior", acceptance: ["Behavior is preserved"], reason: "Abstracted code", createdAtRevision: 1 }));
   return project;
 }
+
+test("definition overview separates live decisions from completeness and grids paginate before rendering", () => {
+  const p = fixture();
+  p.epics.push(...Array.from({ length: 180 }, (_, i) => ({ id: `epic${i}`, title: `Epic ${i}`, purpose: "", archived: false, dependencies: [] })));
+  const original = JSON.stringify(p), view = definitionProgress(p, coverage(p));
+  const overview = renderToStaticMarkup(createElement(DefinitionOverview, { view }));
+  assert.match(overview, /Answers recorded/);
+  assert.match(overview, /Requirement decisions/);
+  assert.match(overview, /Needs assessment/);
+  assert.doesNotMatch(overview, /Overall progress|100%|ready to build/i);
+  const grid = renderToStaticMarkup(createElement(DefinitionCoverageGrid, { view, project: p }));
+  assert.equal((grid.match(/class="coverage-cell /g) ?? []).length, 10 * 9);
+  assert.match(grid, /Epic-by-topic coverage/);
+  assert.match(grid, /Not assessed/);
+  assert.doesNotMatch(grid, />Epic 179</);
+  assert.equal(JSON.stringify(p), original);
+});
 
 test("updated Review warns immediately above decisions without an acknowledgement gate", () => {
   for (const contextOnly of [false, true]) {

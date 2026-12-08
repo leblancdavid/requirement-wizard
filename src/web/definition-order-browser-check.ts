@@ -39,7 +39,7 @@ let app = await start(); const browser = await chromium.launch(); let diagnose: 
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } }); diagnose = browserDiagnostics(page);
   await page.goto(app.origin); await (await workspaceMenu(page)).getByRole("button", { name: p.name, exact: true }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const dialog = page.getByRole("region", { name: "Project progress", exact: true });
   const stage = dialog.locator("details.progress-stage").filter({ has: page.locator("summary strong", { hasText: "Definition coverage" }) });
   await stage.locator(":scope > summary").click();
@@ -59,7 +59,7 @@ try {
   p = store.note(p.id, p.revision, "A genuinely changed rule", "a");
    await expect(report).toContainText(`Current project version ${p.revision}`);
    await tools.getByRole("button", { name: "Close assessment tools", exact: true }).click();
-   await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click(); await stage.locator(":scope > summary").click();
+   await page.getByRole("tab", { name: "Progress", exact: true }).click(); await stage.locator(":scope > summary").click();
    await expect(area).toContainText("Saved findings are retained");
   await page.setViewportSize({ width: 390, height: 844 }); await area.scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

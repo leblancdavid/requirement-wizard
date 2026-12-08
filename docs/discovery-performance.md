@@ -1,5 +1,48 @@
 # Discovery and answer-processing performance
 
+## Captured owner-citation failures and diagnostic export cap (2026-12-07)
+
+The follow-up user logs show the sustained collection grant was active:
+two target-ten searches continued for five/thirteen reviews, then stopped after
+two questions with `Design opportunity must completely read its owning feature`.
+Both failing tool audits list all eight priority feature IDs as fully read and
+have no partial reads. The validator was requiring the owner twice: as
+`featureID` and as a redundant `evidenceIDs` entry. That error was not proof of
+an unread feature. A separate earlier run failed model-catalog availability;
+this correction does not switch providers/models or retry that failure.
+
+Fresh reports now explicitly use `featureReadPolicy: audited-owner-v1`.
+Non-blocked opportunities require their owning feature in the complete-read
+audit, independent of redundant citation-list membership. Unread citations,
+missing human grounding, scope, proposal ownership and duplicate checks still
+reject. Unmarked paid reports keep their original rule. A target-ten fixture
+now omits owner citations across empty and finding reviews, still reaches ten
+cards and publishes once; direct validation/publication tests reject a genuinely
+unread owner and preserve question IDs.
+
+The same capture records two export failures:
+`Diagnostics exceed the export bound. Select fewer runs.` The 256-KB cap was
+too small even for ordinary multi-run metadata, while the renderer hid that
+actionable explanation. The new 8-MiB explicit-download bound checks aggregate
+stored metric bytes before decoding and final encoded bytes afterward. Nothing
+is truncated; the twenty-run ownership/authentication limit is unchanged.
+The UI exposes the error and a **Newest run only** selector, and clarifies that
+Design searches have a separate **Download Design discovery report** action.
+That action now attaches its download anchor and defers Blob URL release.
+
+This improves control flow/export reliability, not proof of ten meaningful live
+questions. The fifteen-minute/fifty-review bounds, cancellation, provider errors
+and stale-result rejection remain. No live model requests or installer rebuild
+were used for these fixes.
+
+Verification: 187 focused discovery/exploration/diagnostic tests, both TypeScript
+configurations, UI build, `npm run test:browser` (including its posttest lifecycle),
+the new real-API diagnostic-download browser check and diff checks passed.
+The separate legacy `src/web/epic-review-browser-check.ts` runner still fails
+before its export steps at line 153: three fixture adapter calls versus two
+expected. That runner is not recorded as passing and was not loosened to hide
+the mismatch; the isolated export check tests this fix independently.
+
 ## Bounded selection reuse and linked-original preloading (2026-12-07)
 
 Verification: the complete `npm test` lifecycle passed (1,197 pretest, 957 main

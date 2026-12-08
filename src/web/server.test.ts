@@ -17,7 +17,127 @@ import { snapshotHeader } from "./snapshot.js";
 import { definitionInputKey } from "../core/definition-identity.js";
 import { definitionDependencySnapshotKey } from "../core/definition-dependencies.js";
 import { DiscoveryService } from "../service/discovery.js";
+import { DiscoveryQueue } from "../service/queue.js";
 import { dimensions } from "../core/epics.js";
+
+for (const mode of ["legacy", "manual", "guided"] as const)
+for (const fail of [false, true])
+test(`last browser answer automatically processes only its finite batch, with no replay/restart retry (${mode}, ${fail ? "failure" : "success"})`, async () => {
+  const store = new ProjectStore(":memory:");
+  let p = store.create("Answer batch", "Save reports", { providerID: "openai", modelID: "fixture" });
+  const seed = store.beginJob(p.id, p.revision).job; store.claimJob(seed.id, Date.now() + 60000);
+  const empty = { summary: "Reports", goals: [], actors: [], assumptions: [], requirements: [], questions: [], retireQuestions: [] };
+  store.finishJob(seed.id, { ...empty, questions: [
+    ...["Who saves reports?", "When are reports saved?"].map(text => ({ text, whyItMatters: "Decision", epicID: "inbox",
+      options: [{ label: "Everyone", consequence: "Shared access" }, { label: "Only authors", consequence: "Restricted access" }] })),
+  ] });
+  p = store.get(p.id); let calls = 0;
+  if (mode !== "legacy") store.configureProcessingPolicy(p.id, p.revision, { mode,
+    version: store.processingPolicy(p.id).version, workflowVersion: store.workflow(p.id).settingsVersion,
+    maintenanceVersion: store.maintenance(p.id).settingsVersion });
+  if (mode === "guided") {
+    const waiting = store.workflow(p.id);
+    waiting.enabled = true; waiting.paused = false; waiting.phase = "needs-decision";
+    waiting.inputBatchPolicy = { format: 1 };
+    store.saveWorkflow(p.id, waiting);
+  }
+  const workflowBefore = store.workflow(p.id);
+  const adapter: DiscoveryAdapter = { async analyze(_p, options) {
+    calls++; assert.equal(options.research, false);
+    if (fail) throw new Error("Fixture failure; no automatic retry");
+    return options.context.manifest.submissionStage?.phase === "check"
+      ? { submissionCheck: { valid: true, reason: "Exact saved answer checked." } } : empty;
+  } };
+  let app = await startApp({ store, port: 0, adapter });
+  const bodies = p.questions.map(q => ({ id: randomUUID(), auto: mode === "guided", research: true,
+    input: { type: "answer", questionID: q.id, questionText: q.text, sourceID: null,
+      answer: { kind: "answer", text: `Answer for ${q.text}` } } }));
+  const post = (body: unknown) => fetch(`${app.origin}/api/projects/${p.id}/submit`, { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Reqwizit-Token": app.token, Origin: app.origin }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post(bodies[0])).status, 202); assert.equal(calls, 0);
+    assert.ok(["queued", "saved"].includes(store.submissions(p.id)[0]!.status));
+    const last = bodies[1]!;
+    const [first, duplicate] = await Promise.all([post(last), post(last)]);
+    assert.equal(first.status, 202); assert.equal(duplicate.status, 202);
+    await until(() => calls > 0 && store.queuePaused(p.id) && !store.discoveryActive(p.id));
+    const saved = store.submissions(p.id);
+    assert.equal(saved.length, 2);
+    assert.ok(saved.some(s => s.status === (fail ? "needs-attention" : "completed")));
+    if (!fail) assert.ok(saved.every(s => s.status === "completed"), JSON.stringify(saved));
+    const count = calls, jobs = JSON.stringify(store.jobs(p.id));
+    const readSubmissions = store.submissions.bind(store);
+    store.submissions = () => { throw new Error("Duplicate answer acknowledgement must not scan submission history"); };
+    try {
+      for (let i = 0; i < 10; i++) assert.equal((await post(last)).status, 202);
+    } finally { store.submissions = readSubmissions; }
+    assert.equal(calls, count);
+    for (let i = 0; i < 3; i++) await fetch(`${app.origin}/api/projects/${p.id}`, {
+      headers: { "X-Reqwizit-Token": app.token } });
+    await app.close(); app = await startApp({ store, port: 0, adapter });
+    assert.equal((await post(last)).status, 202);
+    assert.equal(calls, count); assert.equal(JSON.stringify(store.jobs(p.id)), jobs);
+    assert.deepEqual(store.workflow(p.id).grant, workflowBefore.grant, "Finite dispatch does not renew or alter coordinator grants");
+    assert.equal(store.workflow(p.id).settingsVersion, workflowBefore.settingsVersion);
+    assert.equal(store.queuePaused(p.id), true);
+  } finally { await app.close(); store.close(); }
+});
+
+test("automatic answer processing waits for deferred questions and respects Stop without retrying saved work", async () => {
+  const store = new ProjectStore(":memory:");
+  let p = store.create("Waiting answers", "Save reports", { providerID: "openai", modelID: "fixture" });
+  const seed = store.beginJob(p.id, p.revision).job; store.claimJob(seed.id, Date.now() + 60000);
+  store.finishJob(seed.id, { summary: "Reports", goals: [], actors: [], assumptions: [], requirements: [], retireQuestions: [],
+    questions: ["Who saves?", "When to save?"].map(text => ({ text, whyItMatters: "Decision", epicID: "inbox",
+      options: [{ label: "Everyone", consequence: "Shared access" }, { label: "Only authors", consequence: "Restricted access" }] })) });
+  p = store.get(p.id); let calls = 0;
+  const queue = new DiscoveryQueue(new DiscoveryService(store, { async analyze() { calls++; throw new Error("Must stay waiting"); } }));
+  const answer = (index: number, kind: "answer" | "deferral") => ({
+    id: randomUUID(), auto: false, research: false,
+    input: { type: "answer", questionID: p.questions[index]!.id, questionText: p.questions[index]!.text, sourceID: null,
+      answer: { kind, text: kind === "deferral" ? "Decide later" : "Use the saved report" } },
+  });
+  try {
+    queue.submit(p.id, answer(0, "deferral"), { processWhenComplete: true });
+    await until(() => !queue.isActive(p.id));
+    queue.submit(p.id, answer(1, "answer"), { processWhenComplete: true });
+    await until(() => !queue.isActive(p.id));
+    assert.equal(queue.isActive(p.id), false); assert.equal(calls, 0);
+    queue.stop(p.id);
+    const current = store.get(p.id).questions[0]!;
+    queue.submit(p.id, { ...answer(0, "answer"), input: { type: "answer", questionID: current.id,
+      questionText: current.text, sourceID: current.sourceID!, answer: { kind: "answer", text: "Use the saved report" } } }, { processWhenComplete: true });
+    assert.equal(queue.isActive(p.id), false); assert.equal(calls, 0);
+    assert.equal(store.submissions(p.id).filter(s => s.status === "queued").length, 1);
+  } finally { await queue.close(); store.close(); }
+});
+
+test("automatic answer batching bounds admission and retains an oversized waiting batch without partial dispatch", async () => {
+  const store = new ProjectStore(":memory:");
+  let p = store.create("Large answer batch", "Save reports", { providerID: "openai", modelID: "fixture" });
+  const seed = store.beginJob(p.id, p.revision).job; store.claimJob(seed.id, Date.now() + 60000);
+  store.finishJob(seed.id, { summary: "Reports", goals: [], actors: [], assumptions: [], requirements: [], retireQuestions: [],
+    questions: [{ text: "Who saves?", whyItMatters: "Actor", epicID: "inbox",
+      options: [{ label: "Everyone", consequence: "Shared" }, { label: "Authors", consequence: "Restricted" }] }] });
+  p = store.get(p.id); const q = p.questions[0]!;
+  const queue = new DiscoveryQueue(new DiscoveryService(store, { async analyze() { assert.fail("No partial batch dispatch"); } }));
+  store.pauseQueue(p.id, true);
+  const answer = () => ({ id: randomUUID(), auto: false, research: false, input: {
+    type: "answer", questionID: q.id, questionText: q.text, sourceID: null,
+    answer: { kind: "answer", text: "Only authors" } } });
+  try {
+    // Repeated waiting saves are retained individually; reaching the dispatch
+    // bound must not silently select/truncate the first 128 of 129 responses.
+    for (let i = 0; i < 128; i++) store.enqueue(p.id, answer());
+    let probes = 0;
+    store.submissionHasJob = () => { probes++; assert.fail("Oversized admission needs no job-history probes"); };
+    queue.submit(p.id, answer(), { processWhenComplete: true });
+    assert.equal(queue.isActive(p.id), false); assert.equal(probes, 0);
+    assert.equal(store.submissions(p.id).length, 129);
+    assert.ok(store.submissions(p.id).every(s => s.status === "queued"));
+    assert.deepEqual(store.get(p.id), p); assert.equal(store.jobs(p.id).length, 1);
+  } finally { await queue.close(); store.close(); }
+});
 
 test("app startup cleans idle workspace staging without publishing or making model calls", async () => {
   mkdirSync(resolve(".reqwizit-state/tests"), { recursive: true });

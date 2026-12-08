@@ -17,12 +17,14 @@ export const designReportSchema = z.object({
   scenarioReviews: z.array(scenarioReviewSchema).min(1).max(2).optional(), pass: passStateSchema,
   opportunityReviews: z.array(opportunityReviewSchema).min(1).max(3).optional(),
   opportunityFocus: z.object({ featureIDs: z.array(z.string()).min(1).max(8) }).strict().optional(),
+  featureReadPolicy: z.literal("audited-owner-v1").optional(),
   tools: z.object({ readIDs: z.array(z.string()).max(20000) }),
 }).superRefine((report, context) => {
   const valid = report.design.format >= 2
     ? report.opportunityReviews && report.opportunityFocus && report.pass.opportunities && !report.scenarioReviews
     : report.scenarioReviews && !report.opportunityReviews && !report.opportunityFocus;
-  if (!valid) context.addIssue({ code: z.ZodIssueCode.custom, message: "Design report must retain its original versioned review protocol." });
+  if (!valid || report.featureReadPolicy && report.design.format < 2)
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Design report must retain its original versioned review protocol." });
 });
 export function designQuestionIDs(reportID: string, raw: unknown) {
   if (!/^spec-exploration-[a-zA-Z0-9_-]+$/.test(reportID)) throw new Error("Invalid Design report ID.");
@@ -52,7 +54,7 @@ export function designQuestions(project: Project, reportID: string, raw: unknown
     // Validate the original result without counting its own completed references as duplicates.
     validateOpportunityReviews(project, { ...report.pass, opportunities: report.pass.opportunities
       ? { ...report.pass.opportunities, reviews: report.pass.opportunities.reviews.filter(r => r.report !== reportID) } : undefined }, report.opportunityFocus, readIDs,
-      { ...report.proposals, opportunityReviews: report.opportunityReviews }, reportID);
+      { ...report.proposals, opportunityReviews: report.opportunityReviews }, reportID, report.featureReadPolicy);
   } else {
     if (!report.scenarioReviews || report.opportunityReviews || report.opportunityFocus)
       throw new Error("Legacy Design needs its original scenario reviews.");

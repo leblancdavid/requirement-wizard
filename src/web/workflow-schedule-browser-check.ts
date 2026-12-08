@@ -58,7 +58,7 @@ try {
   await queue.getByRole("button", { name: "Continue specification", exact: true }).click();
   await expect.poll(() => store.workflow(p.id).phase).toBe("needs-decision");
    assert.equal(calls, 0); assert.equal(store.workflow(p.id).grant!.used, 0);
-   await expect(queue).toContainText("Saving an answer starts no AI work");
+   await expect(queue).toContainText("Saving the last outstanding answer starts finite answer processing automatically");
    await expect(progress).toContainText("1 evidence reviews available");
    await expect(progress).toContainText("0 saved reviews current");
   await progress.getByText("Retained progress and waiting dependencies", { exact: true }).click();

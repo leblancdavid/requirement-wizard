@@ -74,7 +74,7 @@ try {
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.origin);
   await (await workspaceMenu(page)).getByRole("button", { name: "Recovery fixture", exact: true }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
   await expect(overview.getByRole("button", { name: /^Recover assessment:/ })).toHaveCount(0);
   await overview.locator("details.progress-stage").first().locator("summary").first().click();
@@ -113,12 +113,12 @@ try {
   assert.equal(calls, 0);
   await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   await page.getByRole("tab", { name: /^Design/ }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await expect(confirmation).toHaveCount(0);
   assert.equal(calls, 0, "Closing the dialog cannot confirm a pending request");
   await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   await page.reload(); assert.equal(calls, 0, "Reload cannot grant or dispatch recovery");
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   if (scoped) {
     await overview.locator("details.progress-stage").first().locator("summary").first().click();
     await missionRefresh.focus(); await missionRefresh.press("Enter");
@@ -158,7 +158,7 @@ try {
   assert.equal((await refreshPost({ ...refreshInput, revision: current.revision })).status, 400, "Old authorization cannot be replayed");
   await page.reload(); assert.equal(calls, expectedCalls);
   if (scoped) {
-    await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+    await page.getByRole("tab", { name: "Progress", exact: true }).click();
     await overview.locator("details.progress-stage").first().locator("summary").first().click();
     await runtimeRefresh.click();
     await expect(confirmation).toHaveCount(1);

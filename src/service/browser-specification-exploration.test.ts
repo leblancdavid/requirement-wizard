@@ -88,6 +88,45 @@ async function fixture(fn: (directory: string) => Promise<void>) {
   try { await fn(directory); } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
+test("Progress projects old Design receipts without reading reports, scanning history or repeating calls", async () => fixture(async directory => {
+  const { store, project } = await explorationBrowserFixture(directory), root = join(directory, "experiments");
+  const requestID = randomUUID();
+  await mkdir(join(root, "design-heads"), { recursive: true });
+  await mkdir(join(root, "browser-requests"), { recursive: true });
+  await writeFile(join(root, "design-heads", `${project.id}.json`), JSON.stringify({ format: 1, projectID: project.id, requestID }));
+  const path = join(root, "browser-requests", `${requestID}.json`);
+  const oldReceipt = { format: 2, projectID: project.id, requestID, revision: project.revision, status: "finished",
+    design: { format: 2, maxQuestions: 5 }, reportID: "spec-exploration-missing-original",
+    publication: { revision: project.revision + 1, questionIDs: ["q1", "q2"], alreadyPublished: false } };
+  const wire = JSON.stringify(oldReceipt);
+  await writeFile(path, wire);
+  let reads = 0;
+  const service = new BrowserSpecificationExploration(store, root, { async explore() { assert.fail("Progress cannot invoke a model"); } },
+    async path => { reads++; return JSON.parse(await readFile(path, "utf8")); });
+  try {
+    const before = JSON.stringify(store.get(project.id));
+    for (let visit = 0; visit < 10; visit++) {
+      const summary = await service.designProgress(project.id);
+      assert.equal(summary!.publishedQuestions, 2); assert.equal(summary!.active, false);
+      assert.equal(summary!.collection, undefined, "Missing historical target/round provenance is not invented");
+      assert.equal(JSON.stringify(summary).includes("missing-original"), false, "Summary contains no report archive");
+    }
+    assert.equal(reads, 10, "One small receipt per idle read; no report bodies or directory scans");
+    assert.equal(await readFile(path, "utf8"), wire);
+    assert.equal(JSON.stringify(store.get(project.id)), before);
+    await writeFile(path, JSON.stringify({ ...oldReceipt, status: "accepted", publication: undefined }));
+    const interrupted = await new BrowserSpecificationExploration(store, root).designProgress(project.id);
+    assert.equal(interrupted!.status, "interrupted");
+    assert.equal(interrupted!.publishedQuestions, null);
+    await writeFile(path, JSON.stringify({ ...oldReceipt, projectID: randomUUID() }));
+    await assert.rejects(() => service.designProgress(project.id), /does not match/);
+    const futureWire = JSON.stringify({ ...oldReceipt, format: 99 });
+    await writeFile(path, futureWire);
+    await assert.rejects(() => service.designProgress(project.id));
+    assert.equal(await readFile(path, "utf8"), futureWire, "Unsupported future work is never overwritten");
+  } finally { await service.close(); store.close(); }
+}));
+
 function collectingAdapter(counter: { calls: number }, emptyFirst = false): ExplorationAdapter {
   return { async explore(input) {
     const isEmpty = emptyFirst && counter.calls === 0;
@@ -105,8 +144,12 @@ test("new target collection passes consecutive empty reviews to reach ten questi
     workspaces.push(input.workspace);
     assert.equal(store.projectRevision(project.id), project.revision);
     // Reproduce the captured three-empty stop, both before and between yields.
-    return counter.calls < 4 || counter.calls >= 7 && counter.calls < 11
-      ? designBrowserAdapter(counter, "empty").explore(input) : delegate.explore(input);
+    const reply = await (counter.calls < 4 || counter.calls >= 7 && counter.calls < 11
+      ? designBrowserAdapter(counter, "empty").explore(input) : delegate.explore(input));
+    const response = JSON.parse(reply.text);
+    // Captured paid runs fully read their owner but omitted its redundant citation.
+    for (const review of response.opportunityReviews) review.evidenceIDs = review.evidenceIDs.filter((id: string) => id !== review.featureID);
+    return { ...reply, text: JSON.stringify(response) };
   } });
   try {
     const requestID = randomUUID();
@@ -494,6 +537,32 @@ test("browser exploration API retains token/origin boundaries and explicit model
     assert.equal((await fetch(`${path}?reportID=..%2Fprojects.sqlite`, { headers })).status, 400);
   } finally { await app.close(); store.close(); }
   assert.ok(counter.calls <= 1);
+}));
+
+test("progress-insights API is authenticated, revision-bound and read-only even across repeated reads", async () => fixture(async directory => {
+  const { store, project } = await explorationBrowserFixture(directory);
+  const app = await startApp({ store, port: 0, explorationRoot: join(directory, "experiments"),
+    explorationAdapter: { async explore() { assert.fail("Progress cannot explore"); } },
+    adapter: { async analyze() { assert.fail("Progress cannot assess"); } } });
+  const path = `${app.origin}/api/projects/${project.id}/progress-insights`;
+  const headers = { "X-Reqwizit-Token": app.token, Origin: app.origin };
+  try {
+    const before = JSON.stringify(store.get(project.id)), history = store.history(project.id);
+    assert.equal((await fetch(`${path}?revision=${project.revision}`)).status, 403);
+    assert.equal((await fetch(`${path}?revision=${project.revision}`, { headers: { ...headers, Origin: "https://hostile.example" } })).status, 403);
+    assert.equal((await fetch(`${path}?revision=${project.revision + 1}`, { headers })).status, 409);
+    assert.equal((await fetch(`${path}?revision=0`, { headers })).status, 400);
+    assert.equal((await fetch(`${path}?revision=${project.revision}&extra=true`, { headers })).status, 400);
+    assert.equal((await fetch(path, { method: "POST", headers })).status, 405);
+    for (let i = 0; i < 5; i++) {
+      const response = await fetch(`${path}?revision=${project.revision}`, { headers });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { projectID: project.id, revision: project.revision, baselineRevision: null,
+        status: "no-assessment", changes: null, design: null });
+    }
+    assert.equal(JSON.stringify(store.get(project.id)), before);
+    assert.deepEqual(store.history(project.id), history);
+  } finally { await app.close(); store.close(); }
 }));
 
 test("shutdown during request admission cannot dispatch a model after close", async () => fixture(async directory => {

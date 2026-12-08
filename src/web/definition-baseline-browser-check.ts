@@ -64,7 +64,7 @@ try {
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.origin);
   await (await workspaceMenu(page)).getByRole("button", { name: "Saved baseline fixture", exact: true }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
   await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   await expect.poll(() => waiting).toBe(true);
@@ -89,7 +89,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.screenshot({ path: `.reqwizit-state/browser-definition-${unfinished ? "unfinished" : "baseline"}-mobile.png`, fullPage: true });
   await closeTechnicalViews(page);
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   await expect.poll(() => store.get(p.id).assessments.find((a) => a.epicID === "project")?.atRevision ?? 0, { timeout: 60_000 }).toBeGreaterThan(original.revision);
   assert.equal(collections, savedCollections, "Pause/reload must not repeat accepted collection");

@@ -401,12 +401,15 @@ export class DiscoveryService {
     } finally { clearTimeout(timer); options.signal?.removeEventListener("abort", abort); }
   }
 
-  clarify(projectID: string, expectedRevision: number, request: QuestionHelpRequest, options: { signal?: AbortSignal; onJob?: (job: Job) => void } = {}) {
+  clarify(projectID: string, expectedRevision: number, request: QuestionHelpRequest, options: {
+    signal?: AbortSignal; onJob?: (job: Job) => void; helpPreparation?: "automatic-once-v1";
+  } = {}) {
     if (!this.adapter.clarify) throw new Error("Question help is unavailable with this discovery adapter.");
     return this.analyze(projectID, expectedRevision, { ...options, helpRequest: request });
   }
 
   async analyze(projectID: string, expectedRevision: number, options: {
+    helpPreparation?: "automatic-once-v1";
     signal?: AbortSignal; onProgress?: (message: string) => void; onJob?: (job: Job) => void; onRefinementRequest?: () => void; focusEpicID?: string; requiredEpicIDs?: string[]; recordIDs?: string[]; submissionIDs?: string[]; isolatedTask?: boolean; research?: boolean; refinementOnly?: boolean; refinementPair?: [string, string]; includeUnapproved?: boolean; resolutionTriggerSourceIDs?: string[]; savedOverlapSubmissionID?: string; helpRequest?: QuestionHelpRequest; savedEvidencePolicy?: SavedEvidencePolicy; continueGapJobID?: string; gapMode?: "epic"; questionTarget?: number; candidateFirst?: boolean; candidateFrontiers?: boolean; candidatePool?: boolean; definitionEpicID?: string;
     definitionLimits?: { requests: number; durationMs: number }; definitionSchedule?: DefinitionSchedule; continuousDefinition?: boolean; definitionRecoveryJobID?: string; onDefinitionRequest?: () => void;
     readinessQuestions?: ReadinessQuestionTask; automatic?: boolean; answerGroup?: boolean; answerIntegration?: AnswerIntegrationDiagnostic; revisitJobID?: string;
@@ -506,7 +509,9 @@ export class DiscoveryService {
       || options.requiredEpicIDs?.length || options.isolatedTask || options.savedEvidencePolicy !== undefined || options.research !== undefined || options.focusEpicID !== undefined)) {
       throw new Error("Continue exploration retains its saved task, model, research permission and search policy; other discovery options are not accepted.");
     }
-    const { job, project } = this.store.beginJob(projectID, expectedRevision, options.helpRequest, false, this.navigation.workflow?.owner, options.automatic);
+    const { job, project, reused } = this.store.beginJob(projectID, expectedRevision, options.helpRequest, false,
+      this.navigation.workflow?.owner, options.automatic, options.helpPreparation);
+    if (reused) return job;
     const inferenceAdapter: DiscoveryAdapter = { ...this.adapter,
       ...(this.adapter.recoverAnswerGroup ? { recoverAnswerGroup: this.adapter.recoverAnswerGroup.bind(this.adapter) } : {}),
       analyze: async (snapshot, request) => {

@@ -41,7 +41,7 @@ const adapter: ExplorationAdapter = { async explore(input) {
     evidenceIDs: [project.requirements[0]!.id], priorDecisionCheck: "Earlier gains remain preserved; this order behavior remains open.",
     options: [{ label: "Restore the order", consequence: "Continue the customer's saved order." },
       { label: "Ask before restoring", consequence: "Let the customer choose whether to resume." }] }] : [];
-  const evidenceIDs = input.workspace.documents.flatMap(d => d.recordID ? [d.recordID] : []);
+   const evidenceIDs = input.workspace.documents.flatMap(d => d.recordID && d.recordID !== input.opportunityFocus!.featureIDs[0] ? [d.recordID] : []);
   return { text: JSON.stringify({ summary: "Opportunity-first Design discovery", questions, conflicts: [], limitations: ["Not completeness proof."],
     opportunityReviews: [{ featureID: input.opportunityFocus!.featureIDs[0]!, topic: `Customer order choice ${calls}`,
       outcome: questions.length ? "finding" : "no-finding", intendedExperience: "Continue purchasing after returning.",
@@ -74,6 +74,15 @@ try {
   await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible({ timeout: 15000 });
   assert.equal(calls, 1); assert.equal(store.get(project.id).questions[0]!.status, "pending");
   assert.deepEqual(store.get(project.id).requirements, originalRequirements);
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
+  const latestSearch = page.getByRole("region", { name: "Latest Design search", exact: true });
+  await expect(latestSearch).toContainText("1 question added by this search");
+  await expect(latestSearch).toContainText("1 review started");
+  await expect(page.getByRole("region", { name: "Definition overview", exact: true })).toContainText("0 of 1 active questions");
+  await expect(page.getByRole("region", { name: "Definition overview", exact: true })).toContainText("not been assessed");
+  await expect(page.getByRole("region", { name: "Project exploration progress", exact: true })).toContainText("Earlier discovery explored");
+  assert.equal(calls, 1, "Displaying new Design activity cannot repeat discovery or grant definition credit");
+  await page.getByRole("tab", { name: /^Design/ }).click();
   await page.reload();
   await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible();
   await expect(technicalStatus).toHaveCount(0); assert.equal(calls, 1);
@@ -101,6 +110,10 @@ try {
   await expect(runningToast).toContainText("1 of 5");
   await expect(runningToast.locator(".activity-spinner")).toBeVisible();
   await expect(runningToast.locator(".activity-spinner")).toHaveCSS("animation-name", "activity-spin");
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
+  await expect(latestSearch).toContainText("Finding questions");
+  assert.equal(calls, 2);
+  await page.getByRole("tab", { name: /^Design/ }).click();
   await runningToast.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(status).toContainText("Question search stopped", { timeout: 15000 });
   assert.equal(store.get(project.id).questions.length, 1);
@@ -121,7 +134,12 @@ try {
   await page.getByRole("textbox", { name: `Your answer to ${question}`, exact: true }).fill("Restore the order and preserve earlier gains.");
   await page.getByRole("button", { name: "Save response →", exact: true }).click();
   await expect.poll(() => store.submissions(project.id).filter(s => s.input.type === "answer").length).toBe(1);
-   assert.equal(calls, 52); assert.deepEqual(store.get(project.id).requirements, originalRequirements);
+    assert.equal(calls, 52); assert.deepEqual(store.get(project.id).requirements, originalRequirements);
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Definition overview", exact: true })).toContainText("Process saved responses");
+  await expect(page.getByRole("button", { name: "Refresh definition coverage", exact: true })).toBeDisabled();
+  await expect(latestSearch).toContainText("50 reviews started");
+  assert.equal(calls, 52);
   await (await workspaceMenu(page)).getByRole("button", { name: emptyProject.name, exact: true }).click();
   await expect(page.getByRole("heading", { name: "Ready for the next questions?", exact: true })).toBeVisible();
    assert.equal(calls, 52);
@@ -133,7 +151,13 @@ try {
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   const visibleCopy = await page.locator(".tab-content").innerText();
   assert.ok(!/OpenCode|evidence-linked|bounded review|model request|exploration checkpoint|Review result:/.test(visibleCopy));
-   assert.equal(calls, 102);
+    assert.equal(calls, 102);
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
+  await expect(latestSearch).toContainText("0 questions added by this search");
+  await expect(latestSearch).not.toContainText("1 question added by this search");
+  await expect(page.getByRole("region", { name: "Definition overview", exact: true })).toContainText("0 of 0 active questions");
+  assert.equal(calls, 102, "Project switching cannot show another project's paid activity or start work");
+  await page.getByRole("tab", { name: /^Design/ }).click();
   const failedStatusRoute = `**/api/projects/${emptyProject.id}/design-discovery*`;
   await page.route(failedStatusRoute, route => route.fulfill({ status: 500, contentType: "application/json",
     body: JSON.stringify({ error: "Internal OpenCode checkpoint protocol failure" }) }));

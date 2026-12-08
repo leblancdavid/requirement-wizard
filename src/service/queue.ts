@@ -22,7 +22,7 @@ import { coverage } from "../core/coverage.js";
 import { definitionAbortReason } from "../core/definition-interruption.js";
 import { maintenanceBasis, maintenanceLimits, observeMaintenance, type MaintenanceView } from "../core/maintenance.js";
 import { definitionFollowThrough } from "../core/follow-through.js";
-import { WorkflowBudgetPause } from "../core/workflow.js";
+import { WorkflowBudgetPause, workflowInputKey } from "../core/workflow.js";
 import { canRecoverDefinition } from "../core/definition-recovery.js";
 import { definitionFailedAttempts, type DefinitionAdditionalRequest } from "../core/definition-budget.js";
 import { definitionInputKey } from "../core/definition-identity.js";
@@ -53,6 +53,7 @@ export class DiscoveryQueue {
   private readonly messages = new Map<string, string[]>();
   private readonly refinementRuns = new Map<string, RefinementProgress>();
   private readonly maintenanceArmed = new Set<string>();
+  private readonly answerBatchHolds = new Set<string>();
   private closing = false;
   private readonly wakeTimer: ReturnType<typeof setInterval>;
 
@@ -463,7 +464,7 @@ export class DiscoveryQueue {
     const conflict = this.service.store.submissionConflictView(project, source);
     const item = conflict && this.service.store.submissions(id).find(s => s.id === conflict.submissionID);
     if (conflict && (!conflict.clarificationOnly || item && savedResponseNeedsGuidance(project, item, source, conflict))) {
-      report("This saved answer needs your decision. Use Show decision choices in Design or Specification for one focused question and a preview; no automatic clarification request was started.");
+      report("This saved answer needs your decision. Decision choices are prepared automatically in Design or Specification; your input and original review stay saved.");
       return;
     }
     if (this.coordinator || source.submissionWork?.draftRepair || !submissionQuestionBlock(source)) return;
@@ -602,8 +603,8 @@ export class DiscoveryQueue {
     }).catch((error) => { progress.push(safeMessage(error instanceof Error ? error.message : error)); }).finally(() => this.active.delete(id));
     this.active.set(id, { controller, promise });
   }
-  submit(id: string, raw: unknown): Submission {
-    const item = this.service.store.enqueue(id, raw);
+  submit(id: string, raw: unknown, options: { processWhenComplete?: boolean } = {}): Submission {
+    const { item, created } = this.service.store.enqueueSubmission(id, raw);
     const initializing = this.service.requiresInitialization(id);
     if (initializing) this.service.store.pauseQueue(id, true);
     if (!initializing && item.auto && this.maintenanceArmed.has(id) && this.service.store.processingPolicy(id).mode === "legacy") {
@@ -620,8 +621,51 @@ export class DiscoveryQueue {
       if (applied && this.completeLocalApproval(applied)) return applied;
       return this.service.store.submissions(id).find((s) => s.id === item.id)!;
     }
+    const completedBatchDispatch = options.processWhenComplete && (!item.auto || this.service.store.workflow(id).enabled
+      || this.service.store.processingPolicy(id).mode !== "legacy");
+    if (created && completedBatchDispatch && !initializing && this.processCompletedAnswerBatch(id, item)) return item;
+    // Duplicate acknowledgements cannot enter the legacy apply/wake path.
+    if (!created && completedBatchDispatch && item.input.type === "answer") return item;
     if (!this.service.store.workflow(id).enabled && !this.isActive(id) && !this.service.store.queuePaused(id)) this.start(id);
     return item;
+  }
+
+  private processCompletedAnswerBatch(id: string, item: Submission): boolean {
+    const store = this.service.store;
+    if (this.closing || this.answerBatchHolds.has(id) || item.input.type !== "answer"
+      || item.input.answer.kind === "deferral" || item.status !== "queued" || this.isActive(id)
+      || store.discoveryActive(id) || store.executionActive(id) || store.executionExpired(id)) return false;
+    const workflow = store.workflow(id);
+    if (workflow.owner || workflow.stopReason === "human-pause" || workflow.playPolicy?.stopped) return false;
+    const project = store.get(id), submissions = store.submissions(id);
+    const input = item.input;
+    const questionEpics = new Map(project.questions.filter(q => q.status !== "retired").map(q => [q.id, q.epicID]));
+    const activeEpics = new Set(project.epics.filter(e => !e.archived).map(e => e.id));
+    const unanswered = project.questions.filter(q => activeEpics.has(q.epicID) && ["pending", "deferred"].includes(q.status));
+    // Only a new answer to a waiting question can close the batch. Corrections
+    // to an already answered question do not silently initiate another run.
+    if (!unanswered.some(q => q.id === input.questionID)) return false;
+    const resolved = resolvedReviewAttempts(project, submissions);
+    const answers = submissions.filter(s => !s.archivedAt && !s.conflict && !resolved.has(s.id) && s.input.type === "answer"
+      && ["queued", "saved"].includes(s.status));
+    const answered = new Set(answers.filter(s => s.input.type === "answer" && s.input.answer.kind !== "deferral")
+      .map(s => s.input.type === "answer" ? s.input.questionID : ""));
+    if (unanswered.some(q => !answered.has(q.id))) return false;
+    if (submissions.some(s => !s.archivedAt && !resolved.has(s.id)
+      && (s.status === "needs-attention" || s.status === "processing"
+        || s.conflict && ["queued", "saved"].includes(s.status)))) return false;
+    const selected = answers.filter(s => s.input.type === "answer" && s.input.answer.kind !== "deferral"
+      && activeEpics.has(questionEpics.get(s.input.questionID) ?? ""));
+    // Never renew a paid attempt, even when its old response was reset to saved.
+    if (!selected.length || selected.length > 128 || selected.some(s => s.jobID || store.submissionHasJob(id, s.id))) return false;
+    try {
+      this.resume(id, { processOnly: true, submissionIDs: selected.map(s => s.id), research: false, completedAnswerBatch: true });
+      return true;
+    } catch {
+      // Saving already succeeded. A competing lease/worker or permission hold
+      // must not turn it into a failed save or an automatic retry.
+      return false;
+    }
   }
 
   private isLocalApproval(item: Submission) {
@@ -662,11 +706,12 @@ export class DiscoveryQueue {
       : { ...options, gapMode: "epic" });
   }
 
-  resume(id: string, options: { research?: boolean; focusEpicID?: string; refinementOnly?: boolean; refreshProposalID?: string; continueRefinementJobID?: string; savedEvidencePolicy?: SavedEvidencePolicy; gapMode?: "epic"; questionTarget?: number; collectQuestionBatch?: boolean; processOnly?: boolean; submissionIDs?: string[]; revisitJobID?: string } = {}) {
+  resume(id: string, options: { research?: boolean; focusEpicID?: string; refinementOnly?: boolean; refreshProposalID?: string; continueRefinementJobID?: string; savedEvidencePolicy?: SavedEvidencePolicy; gapMode?: "epic"; questionTarget?: number; collectQuestionBatch?: boolean; processOnly?: boolean; submissionIDs?: string[]; revisitJobID?: string; completedAnswerBatch?: boolean } = {}) {
     this.service.store.assertNoExecution(id);
     this.service.store.acknowledgeExpiredExecution(id);
     this.service.assertCanDiscover(id);
     if (this.isActive(id)) throw new Error("This project already has an active discovery job.");
+    this.answerBatchHolds.delete(id);
     const project = this.service.store.get(id);
     if (options.processOnly && !options.submissionIDs && this.service.store.processingPolicy(id).mode !== "legacy") {
       options = { ...options, submissionIDs: this.service.store.submissions(id).filter((s) => !s.archivedAt && ["queued", "saved", "needs-attention"].includes(s.status)
@@ -725,6 +770,7 @@ export class DiscoveryQueue {
   }
 
   stop(id: string) {
+    this.answerBatchHolds.add(id);
     this.service.store.pauseQueue(id, true);
     const work = this.active.get(id);
     work?.controller.abort(work.kind === "definition" ? definitionAbortReason("user-stop") : undefined);
@@ -847,7 +893,7 @@ export class DiscoveryQueue {
     } finally { await endAction(); }
   }
 
-  private start(id: string, manual?: { research?: boolean; focusEpicID?: string; refinementOnly?: boolean; refreshProposalID?: string; continueRefinementJobID?: string; savedEvidencePolicy?: SavedEvidencePolicy; questionTarget?: number; processOnly?: boolean; submissionIDs?: string[] }) {
+  private start(id: string, manual?: { research?: boolean; focusEpicID?: string; refinementOnly?: boolean; refreshProposalID?: string; continueRefinementJobID?: string; savedEvidencePolicy?: SavedEvidencePolicy; questionTarget?: number; processOnly?: boolean; submissionIDs?: string[]; completedAnswerBatch?: boolean }) {
     if (this.closing || this.isActive(id) || this.service.store.executionActive(id)) return;
     if (!manual && this.service.store.processingPolicy(id).mode !== "legacy") return;
     if (!manual && this.service.store.workflow(id).enabled) return;
@@ -963,7 +1009,7 @@ export class DiscoveryQueue {
                 source.submissionWork, this.service.store.submissionRecoveryJobs(id, item.id)));
             if (scopeDecision || guidance && !paidRepair) {
               item.status = "needs-attention"; this.service.store.saveSubmission(item);
-              report("Your decision is saved. Use Make a decision in Design or Specification, then Show decision choices for the remaining behavior. No review or question-generation request was repeated.");
+              report("Your decision is saved. Use Make a decision in Design or Specification; choices for the remaining behavior are prepared automatically. No review or question-generation request was repeated.");
               return false;
             }
           }
@@ -1056,7 +1102,7 @@ export class DiscoveryQueue {
         const estimatedCosts = new Map<string, AnswerIntegrationCost>();
         let cohortSearch: AnswerCohortSearch | undefined;
         let resolutionJobs: ReturnType<typeof this.service.store.specificationWorkflowJobs> | undefined;
-        const coordinated = !!this.coordinator && !!this.service.store.workflow(id).inputBatchPolicy;
+        const coordinated = (!!this.coordinator || !!manual?.completedAnswerBatch) && !!this.service.store.workflow(id).inputBatchPolicy;
         const groupResearch = manual?.research ?? saved.some(s => s.research);
         const retainedGroup = saved.map(s => this.service.store.latestAnswerGroupWorkJob(id, s.id)).find(j => j?.answerGroupWork);
         if (retainedGroup?.answerGroupWork) {
@@ -1136,6 +1182,16 @@ export class DiscoveryQueue {
           signal: controller.signal, research, answerIntegration, ...(sharedAnswers ? { answerGroup: true } : task(batch)), submissionIDs: batch.map((s) => s.id), onProgress: report,
           onJob: (job) => {
             for (const item of batch) { item.status = "processing"; item.jobID = job.id; this.service.store.saveSubmission(item); }
+            if (manual?.completedAnswerBatch) {
+              const workflow = this.service.store.workflow(id);
+              if (workflow.enabled && !workflow.owner) {
+                // Exact job ownership lets explicit workflow continuation recover
+                // the same paid group after Stop, rather than restarting it.
+                workflow.current = { kind: "input", key: workflowInputKey(project),
+                  target: manual.submissionIDs!.slice().sort().join(","), jobIDs: [job.id], completed: false };
+                this.service.store.saveWorkflow(id, workflow);
+              }
+            }
           },
         });
         let followupStopped = false;
@@ -1197,7 +1253,20 @@ export class DiscoveryQueue {
       this.service.store.pauseQueue(id, true);
     }).finally(() => {
       if (refinement?.status === "running") refinement.status = controller.signal.aborted || this.closing ? "stopped" : "completed";
-      if (this.service.store.processingPolicy(id).mode !== "legacy") this.service.store.pauseQueue(id, true);
+      if (manual?.completedAnswerBatch || this.service.store.processingPolicy(id).mode !== "legacy") this.service.store.pauseQueue(id, true);
+      if (manual?.completedAnswerBatch) {
+        const workflow = this.service.store.workflow(id);
+        // End this finite handoff in an explicitly resumable state. Do not
+        // renew a coordinator grant or leave its wake loop armed for follow-up.
+        if (workflow.enabled && !workflow.owner) {
+          workflow.paused = true; workflow.phase = "paused";
+          workflow.message = controller.signal.aborted
+            ? "Answer processing stopped. Saved replies and spent attempts are retained; continue explicitly."
+            : "Finite answer processing finished or needs attention. Continue explicitly for remaining specification work; saved replies and spent attempts are retained.";
+          if (controller.signal.aborted) workflow.stopReason = "human-pause";
+          this.service.store.saveWorkflow(id, workflow);
+        }
+      }
       this.active.delete(id);
     });
     this.active.set(id, { controller, promise });

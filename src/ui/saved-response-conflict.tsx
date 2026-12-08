@@ -122,11 +122,10 @@ export function SavedResponseConflictCard({ item, conflict, disabled, working, s
           </section>
         </details>}
       </fieldset>
-      <p>{conflict.clarificationOnly ? "Your clarification is a new decision scoped to the original requirement and any other requirements you explicitly selected. No unidentified earlier answer is marked superseded." : "Your choice replaces only the conflicting outcome in the original records and any additional requirements you explicitly selected for this review."} It saves a new human decision and uses your selected AI connection to review this response. Original records remain saved; no coding or unrelated discovery starts.</p>
-      <button className="primary" disabled={disabled || saving || !decision}>{saving ? "Saving decision…" : "Save decision & continue review"}</button>
       </details>
-      {guided && <><p>Confirming saves this clarification and uses your AI connection for the existing verification. No coding starts.</p>
-        <button className="primary" disabled={disabled || saving || !decision || help?.busy}>{saving ? "Saving decision…" : "Confirm & continue"}</button></>}
+      <p>{conflict.clarificationOnly ? "Your clarification is a new decision scoped to the original requirement and any other requirements you explicitly selected. No unidentified earlier answer is marked superseded." : "Your choice replaces only the conflicting outcome in the original records and any additional requirements you explicitly selected for this review."} Saving records your decision and uses your selected AI connection to continue this review. Original records remain saved; no coding or unrelated discovery starts.</p>
+      <button type="submit" className="primary" disabled={disabled || saving || !decision || help?.busy || help?.preparingConflictID === item.id}>
+        {saving ? "Saving decision…" : "Save & continue"}</button>
     </form>}
     {error && <p role="alert">{error}</p>}
   </section>;

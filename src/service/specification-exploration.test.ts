@@ -161,6 +161,31 @@ test("opportunity-first Design grounds a thin feature in human intent without re
   assert.deepEqual(designQuestionIDs("spec-exploration-design", report), designQuestionIDs("spec-exploration-design", structuredClone(report)));
 });
 
+test("audited owner reads accept omitted redundant feature citations, preserve question IDs and never credit unread features", () => {
+  const f = opportunityFixture(), original = structuredClone(f.response);
+  f.response.opportunityReviews[0]!.evidenceIDs = ["idea"];
+  assert.throws(() => validateOpportunityReviews(f.project, f.pass, f.focus, f.readIDs, f.response, "spec-exploration-audit"),
+    /owning feature/, "Unmarked paid reports retain their original rule");
+  const next = validateOpportunityReviews(f.project, f.pass, f.focus, f.readIDs, f.response, "spec-exploration-audit", "audited-owner-v1");
+  assert.equal(next.findings.length, 1);
+  const report = { format: 3, kind: "reqwizit-specification-exploration", status: "completed", projectID: f.project.id,
+    revision: f.project.revision, fingerprint: f.workspace.fingerprint, design: { format: 3, maxQuestions: 5 },
+    featureReadPolicy: "audited-owner-v1", opportunityFocus: f.focus, opportunityReviews: f.response.opportunityReviews,
+    proposals: { summary: f.response.summary, questions: f.response.questions, conflicts: [], limitations: [] },
+    pass: next, tools: { readIDs: [...f.readIDs] } };
+  const questions = designQuestions(f.project, "spec-exploration-audit", report, f.workspace);
+  assert.equal(questions.length, 1); assert.equal(questions[0]!.epicID, "missions");
+  assert.deepEqual(designQuestionIDs("spec-exploration-audit", report),
+    designQuestionIDs("spec-exploration-audit", { ...report, opportunityReviews: original.opportunityReviews }),
+    "A redundant review citation never changes existing question identities");
+  f.readIDs.delete("missions");
+  assert.throws(() => validateOpportunityReviews(f.project, f.pass, f.focus, f.readIDs, f.response,
+    "spec-exploration-audit", "audited-owner-v1"), /owning feature/);
+  assert.throws(() => designQuestions(f.project, "spec-exploration-audit", { ...report, tools: { readIDs: [...f.readIDs] } }), /owning feature/);
+  assert.throws(() => designQuestions(f.project, "spec-exploration-audit", { ...report, featureReadPolicy: "future-policy" }));
+  assert.deepEqual(f.pass.opportunities, undefined);
+});
+
 for (const failure of ["unread", "missing-feature", "observation", "superseded", "answer-without-question", "outside",
   "orphan", "duplicate-link", "wrong-outcome", "unknown-finding"] as const)
   test(`opportunity-first Design rejects ${failure} without changing paid memory`, () => {

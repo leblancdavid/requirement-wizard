@@ -101,7 +101,9 @@ try {
     await route.fulfill({ response });
   });
   await expect.poll(() => refreshHeld).toBe(true);
-  for (const question of store.get(p.id).questions) {
+  // Keep one question unanswered to exercise save-only partial batches and
+  // queued corrections; complete batches now dispatch automatically.
+  for (const question of store.get(p.id).questions.slice(0, 4)) {
     await page.getByRole("button", { name: new RegExp(`Choose Retry ${question.epicID}\\.`) }).click();
     await page.getByRole("button", { name: "Save response →", exact: true }).click();
     await expect.poll(() => store.submissions(p.id).filter(s => s.input.type === "answer" && s.input.questionID === question.id).length).toBe(1);
@@ -125,6 +127,6 @@ try {
   releaseRefresh(); await clearRoutes();
    await expect(page.locator(".processing-status")).toHaveCount(0);
   await page.reload(); assert.equal(topics.length, originalCalls); assert.deepEqual(errors, []);
-    console.log("Question collection browser passed: unified target, no-spend selection/reload, bounded cross-window collection, owned Pause/reload/resume without renewed consent, retained charged attempts, mobile, five durable save-only answers during a held refresh and separate submission. Fixture only; no live inference.");
+    console.log("Question collection browser passed: unified target, no-spend selection/reload, bounded cross-window collection, owned Pause/reload/resume without renewed consent, retained charged attempts, mobile, four durable partial-batch answers during a held refresh and queued corrections. Fixture only; no live inference.");
 } catch (error) { await diagnose?.(".reqwizit-state/browser-question-batch-failure"); throw error; }
 finally { releaseRefresh(); await clearRoutes(); await browser.close(); await app.close(); store.close(); }

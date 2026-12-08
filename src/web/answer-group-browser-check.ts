@@ -296,11 +296,12 @@ try {
   for (let i = 0; i < 5; i++) {
     await page.getByRole("button", { name: new RegExp(`Choose Keep behavior ${i}\\.`) }).click();
     await page.getByRole("button", { name: "Save response →", exact: true }).click();
-    await expect.poll(() => store.submissions(p.id).length).toBe(i + 1); assert.deepEqual(calls, []);
+    await expect.poll(() => store.submissions(p.id).length).toBe(i + 1);
+    if (i < 4) assert.deepEqual(calls, []);
   }
-  assert.ok(store.submissions(p.id).every(s => s.status === "queued"));
+  // Saving the fifth/final answer dispatches the same shared integration
+  // without another Submit saved responses click.
   await processingQueue(page);
-  await queue.getByRole("button", { name: "Submit saved responses", exact: true }).click();
   await expect.poll(() => calls.some(c => c.startsWith("check:"))).toBe(true);
   assert.equal(store.get(p.id).requirements.length, 0);
   const readCount = calls.filter(c => c.startsWith("read:")).length;
@@ -311,8 +312,8 @@ try {
   await expect(selection).toContainText("5 responses available at selection · 5 answers in this shared task");
   await expect(shared).toContainText("checking the combined draft");
   const flow = queue.getByRole("region", { name: "Project workflow", exact: true });
-  await flow.getByRole("button", { name: "Pause specification workflow", exact: true }).click();
-  await expect.poll(() => store.workflowBusy(p.id)).toBe(false);
+  await queue.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect.poll(() => store.discoveryActive(p.id)).toBe(false);
   const original = store.jobs(p.id).reverse().find(j => j.answerGroupWork)!;
   assert.equal(original.status, "cancelled"); assert.equal(original.answerGroupWork!.receipts.length, readCount);
   assert.equal(original.answerGroupWork!.attempts, 1); const spent = calls.length;
@@ -322,7 +323,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.screenshot({ path: ".reqwizit-state/browser-shared-answers-mobile.png", fullPage: true });
   holdCheck = false;
-  await flow.getByRole("button", { name: "Continue specification", exact: true }).click();
+  await flow.getByRole("button", { name: /^(Continue specification|Submit saved responses)$/ }).click();
   await expect(shared).toContainText("repairing the draft against verification feedback");
   assert.equal(store.get(p.id).requirements.length, 0);
   await flow.getByRole("button", { name: "Pause specification workflow", exact: true }).click();

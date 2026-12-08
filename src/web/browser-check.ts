@@ -500,12 +500,13 @@ try {
   await expect(page.getByRole("heading", { name: "Who will use the first release?", exact: true })).toBeVisible();
   await page.unroute("**/api/projects", holdCreate);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const headerProgress = page.getByRole("tab", { name: /^Progress \(\d+%\)$/ });
+  const headerProgress = page.getByRole("tab", { name: "Progress", exact: true });
   await expect(page.locator(".topbar .header-progress")).toHaveCount(0);
   await headerProgress.click();
   const progressDialog = page.getByRole("region", { name: "Project progress", exact: true });
-  const projectCoverage = await progressDialog.getByRole("meter", { name: "Overall progress", exact: true }).getAttribute("aria-valuenow");
-  await expect(headerProgress).toHaveText(`Progress (${projectCoverage}%)`);
+  await expect(progressDialog.getByRole("region", { name: "Definition overview", exact: true })).toContainText("Answers recorded");
+  await expect(progressDialog.getByRole("meter", { name: "Overall progress", exact: true })).toHaveCount(0);
+  await expect(headerProgress).toHaveText("Progress");
   await expect(progressDialog).toBeVisible();
    await expect(progressDialog.locator(".progress-stage")).toHaveCount(6);
    await expect(progressDialog.getByText("Inspect original finding sources", { exact: true })).toHaveCount(0);
@@ -580,7 +581,7 @@ try {
   await expect(page.getByRole("textbox", { name: "Your answer to Who will use the first release?", exact: true })).toBeVisible();
   await expect(page.locator(".question-card.expanded")).toHaveCount(1);
   await page.getByLabel("Filter by feature").selectOption({ label: "Job tracking" });
-  await expect(headerProgress).toHaveText(`Progress (${projectCoverage}%)`);
+  await expect(headerProgress).toHaveText("Progress");
   const card = page.locator(".question-card").filter({ has: page.getByRole("heading", { name: "Who will use the first release?", exact: true }) });
   await expect(card.locator(".question-meta")).toContainText("Job tracking");
   await expect(card.locator(".question-meta")).toContainText("Permissions");
@@ -1478,8 +1479,10 @@ try {
            await clarification.getByRole("button", { name: /^Save response/ }).click();
            await expect(page.getByRole("tab", { name: /Specification/ })).toHaveAttribute("aria-selected", "true");
            await expect(reviewPanel.getByRole("textbox", { name: /Anything to add/ })).toHaveValue("Keep this note while clarifying guest access");
-           await reviewPanel.getByRole("button", { name: "Process blocking input", exact: true }).click();
+           // This is the final waiting question: saving it now dispatches the
+           // finite answer review without another Process blocking input click.
            await expect.poll(() => store.submissions(resolutionProject.id).find((s) => s.input.type === "answer")?.status).toBe("completed");
+           await expect(reviewPanel.getByRole("button", { name: "Process blocking input", exact: true })).toHaveCount(0);
            await expect(reviewPanel.getByRole("region", { name: "Changes since you started reviewing", exact: true })).toBeVisible();
            await expect(reviewPanel.getByRole("textbox", { name: /Anything to add/ })).toHaveValue("Keep this note while clarifying guest access");
            await reviewPanel.getByRole("button", { name: /^Refinements/ }).click();
@@ -1608,7 +1611,10 @@ try {
          store.finishJob(seed.id, { summary: "Reports", goals: [], actors: [], assumptions: [], questions: [], retireQuestions: [], requirements: ["Save report drafts", "Keep audit history", "Manage display preferences"].map((statement) => ({ statement, rationale: "Independent behavior", sourceIDs: [narrow.sources[0]!.id], acceptance: [statement], epicID: "inbox" })) });
          narrow = store.get(narrow.id);
          const questions = store.beginJob(narrow.id, narrow.revision).job; store.claimJob(questions.id, Date.now() + 60000);
-         store.finishJob(questions.id, { summary: "Reports", goals: [], actors: [], assumptions: [], requirements: [], retireQuestions: [], questions: [{ text: "Should these report drafts work offline?", whyItMatters: "Only the linked report behavior", epicID: "inbox", evidenceIDs: [narrow.requirements[0]!.id], options: [{ label: "Offline drafts", consequence: "Retain drafts offline" }, { label: "Online drafts", consequence: "Require a connection" }] }] });
+          store.finishJob(questions.id, { summary: "Reports", goals: [], actors: [], assumptions: [], requirements: [], retireQuestions: [], questions: [
+            { text: "Should these report drafts work offline?", whyItMatters: "Only the linked report behavior", epicID: "inbox", evidenceIDs: [narrow.requirements[0]!.id], options: [{ label: "Offline drafts", consequence: "Retain drafts offline" }, { label: "Online drafts", consequence: "Require a connection" }] },
+            { text: "How long should report drafts be retained?", whyItMatters: "Keep this a partial answer batch until explicitly processed", epicID: "inbox", evidenceIDs: [narrow.requirements[0]!.id], options: [{ label: "One week", consequence: "Short retention" }, { label: "One month", consequence: "Longer retention" }] },
+          ] });
          narrow = store.get(narrow.id);
          await page.reload(); await (await workspaceMenu(page)).getByRole("button", { name: /Narrow blocker browser fixture/ }).click();
          await (await applicationMenu(page)).getByRole("button", { name: "Settings", exact: true }).click();
@@ -1629,7 +1635,7 @@ try {
          await reviewPanel.getByRole("button", { name: "Approve", exact: true }).click();
          await expect.poll(() => store.get(narrow.id).requirements[1]!.status).toBe("accepted");
          await expect(reviewPanel.locator('.review-card-heading[aria-expanded="true"]')).toContainText("Manage display preferences");
-          assert.equal(narrowCalls, 0, "Manual processing preferences must not start inference");
+           assert.equal(narrowCalls, 0, "A partial save-only answer batch must not start inference");
            await runQueueAction(page, "Process saved responses only");
          await expect.poll(() => !!releaseNarrow).toBe(true);
            await expect(reviewPanel).toContainText("A check is running");

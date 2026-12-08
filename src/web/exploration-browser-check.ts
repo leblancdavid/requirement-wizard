@@ -36,14 +36,14 @@ try {
     await page.getByRole("tab", { name }).click();
     await expect(panel).toHaveCount(0);
   }
-  const progressTab = page.getByRole("tab", { name: /^Progress \(\d+%\)$/ });
+  const progressTab = page.getByRole("tab", { name: "Progress", exact: true });
   await progressTab.click();
   await expect(progressTab).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".topbar .header-progress")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Project progress", exact: true })).toHaveCount(0);
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
-  const overall = await overview.getByRole("meter", { name: "Overall progress", exact: true }).getAttribute("aria-valuenow");
-  await expect(progressTab).toHaveText(`Progress (${overall}%)`);
+  await expect(overview.getByRole("region", { name: "Definition overview", exact: true })).toContainText("Current assessments");
+  await expect(progressTab).toHaveText("Progress");
   await expect(panel).toContainText("Discovery explored: 67%");
   await expect(overview).toContainText("Definition coverage"); assert.equal(calls, 1);
   await panel.getByText("Exploration status by target", { exact: true }).click();

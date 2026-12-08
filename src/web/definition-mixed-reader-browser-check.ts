@@ -25,7 +25,7 @@ const browser = await chromium.launch(); let diagnose: ReturnType<typeof browser
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } }); diagnose = browserDiagnostics(page);
   await page.goto(app.origin); await (await workspaceMenu(page)).getByRole("button", { name: p.name, exact: true }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const dialog = page.getByRole("region", { name: "Project progress", exact: true }); await dialog.getByText("Definition coverage", { exact: true }).click();
   const assessment = dialog.locator(".definition-assessment"); await assessment.getByText("See what is defined and what needs attention", { exact: true }).click();
   await expect(assessment).toContainText("Mixed-source assessment wrapper: version 4");

@@ -67,7 +67,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message)); await page.goto(app.origin);
   await (await workspaceMenu(page)).getByRole("button", { name: "Exact evidence bundles fixture", exact: true }).click();
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
-  const open = async () => { await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click(); await overview.locator("details.progress-stage").first().locator("summary").first().click(); };
+  const open = async () => { await page.getByRole("tab", { name: "Progress", exact: true }).click(); await overview.locator("details.progress-stage").first().locator("summary").first().click(); };
   await open(); await overview.getByRole("button", { name: "Refresh definition: Runtime", exact: true }).click();
   await expect.poll(() => waiting).toBe(true);
   await page.getByRole("tab", { name: /^Design/ }).click();

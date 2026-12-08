@@ -5,14 +5,15 @@ import { PagedList } from "./pagination.js";
 
 const labels: Record<ExplorationStatus, string> = { "not-explored": "Not explored", "questions-ready": "Questions ready",
   "explored-empty": "Explored—no questions found", "needs-look": "Needs another look", blocked: "Blocked" };
-export function ExplorationProgressPanel({ project, progress, disabled, revisit }: {
-  project: Project; progress: ExplorationProgress; disabled: boolean; revisit: (jobID: string) => void;
+export function ExplorationProgressPanel({ project, progress, disabled, revisit, legacy = false }: {
+  project: Project; progress: ExplorationProgress; disabled: boolean; revisit: (jobID: string) => void; legacy?: boolean;
 }) {
   const [filter, setFilter] = useState<ExplorationStatus | "all">("all"), [confirmJob, setConfirmJob] = useState<string>();
   const visible = progress.scopes.filter(scope => filter === "all" || scope.status === filter);
   return <section className="exploration-progress" aria-label="Project exploration progress">
-    <div className="button-row"><strong>Discovery explored: {progress.percent === null ? "Not measured" : `${progress.percent}%`}</strong>
-      <span>{progress.explored} / {progress.total} currently identified targets</span></div>
+    <div className="button-row"><strong>{legacy ? "Earlier discovery explored" : "Discovery explored"}: {progress.percent === null ? "Not measured" : `${progress.percent}%`}</strong>
+       <span>{progress.explored} / {progress.total} currently identified targets</span></div>
+    {legacy && <p>This percentage covers the earlier discovery engine only. The latest whole-specification Design search is tracked above, without inventing a completeness percentage.</p>}
     {progress.percent !== null && <progress aria-label="Discovery explored" max={progress.total} value={progress.explored} />}
     <details><summary>Exploration status by target</summary>
       <p>Targets are product requirements and saved notes, not AI requests or evidence batches. This measures exploration attempts, not completeness, full feature review or readiness. New targets can change the percentage. Declared dependencies affect freshness; this is not exhaustive dependency-boundary coverage.</p>

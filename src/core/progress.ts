@@ -1,4 +1,4 @@
-import { coverage } from "./coverage.js";
+import { coverage, includedDefinitionAreas } from "./coverage.js";
 import { assessmentFreshness, createExecutionIndex, deliveredRequirement, eligibleRequirements, type ExecutionIndex, type ExecutionEvaluation } from "./execution.js";
 import type { Project } from "./model.js";
 import { pendingRefinementRequirementIDs } from "./resolution.js";
@@ -58,10 +58,7 @@ export function localAssessmentDetail(counts: LocalAssessmentCounts) {
 export function projectProgress(project: Project, execution: ExecutionEvaluation, definition = coverage(project), index = createExecutionIndex(project, execution)) {
   const ratio = (done: number, total: number) => total ? Math.min(done === total ? 100 : 99, Math.round(100 * done / total)) : 0;
   const active = project.epics.filter((epic) => !epic.archived);
-  const definitionAreas = definition.epics.filter((score) => score.epicID !== "inbox" ||
-    project.requirements.some((r) => r.epicID === "inbox" && r.status !== "rejected") ||
-    project.questions.some((q) => q.epicID === "inbox" && q.status !== "retired") || project.research.some((r) => r.epicID === "inbox") ||
-    project.sources.some((s) => s.epicID === "inbox" && s.kind === "note"));
+  const definitionAreas = includedDefinitionAreas(project, definition);
   const requirements = project.requirements.filter((r) => active.some((e) => e.id === r.epicID));
   const questions = project.questions.filter((q) => q.status !== "retired" && active.some((e) => e.id === q.epicID));
   const answered = questions.filter((q) => q.status === "answered").length;

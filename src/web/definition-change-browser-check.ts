@@ -52,7 +52,7 @@ try {
   await legacyWorkflowDetails(page);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.origin); await (await workspaceMenu(page)).getByRole("button", { name: p.name, exact: true }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const progress = page.getByRole("region", { name: "Project progress", exact: true });
   await expect(progress).toContainText("100% saved · validity pending");
   await page.getByRole("tab", { name: /^Design/ }).click();

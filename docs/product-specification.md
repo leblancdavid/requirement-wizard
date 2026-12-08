@@ -438,13 +438,18 @@ show a deterministic project aggregate with explanations and evidence.
   Do not automatically approve proposals, discover unrelated gaps, code or deliver.
   Distinguish implemented changed-area full reviews from future delta-only assessment;
   see [guided maintenance](guided-maintenance.md) (DEC-031).
-- Show overall progress in a top-right card with percentage and status; open a
-  dialog with separate Definition, Requirements review and Implementation scores,
-  each expandable into epic-level percentages and counts. Overall gives equal
-  weight to the three stages; unknown/empty stages remain zero. Review tracks current
-  human decisions (including pending refinements); implementation requires current
-  verified delivery to main across non-rejected scope. Explain denominators and
-  distinguish the estimate from exhaustive completeness or readiness.
+- The Progress tab prioritizes definition state, live answer/requirement facts,
+  assessment freshness and a paginated epic-by-topic coverage grid. Explain why
+  saved answers need processing or changed areas need reassessment; permit explicit
+  focused checks without silently adding model work. Show revision-linked net
+  changes and the newer Design search's activity separately from completeness.
+  Missing history/provenance remains unavailable, not inferred as zero or complete.
+- Retain separate expandable Definition, Requirements review and Implementation
+  scores and their epic-level counts. The older equal-weight three-stage lifecycle
+  estimate is secondary, not the tab headline or a build-readiness measure.
+  Review tracks recorded decisions (including pending refinements); implementation
+  requires current verified delivery to main across non-rejected scope. Explain
+  denominators and distinguish estimates from exhaustive completeness or readiness.
 
 **RW-020 — Bounded AI context.** Assemble fresh, revision-bound working sets with
 global information, focused epics, dependencies, exact evidence, and omission manifests.

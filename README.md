@@ -29,6 +29,24 @@ helper diagnostics remain collapsed unless you open them.
 
 ## Project status
 
+Saving the last outstanding browser answer now starts its finite answer-processing
+batch automatically, without another **Process answers** click. Deferred questions,
+conflicts, prior failed attempts and explicit Stop keep work waiting; reload/restart
+never retries it. No new discovery or coding starts.
+
+Current saved-response resolution cards now prepare AI decision options
+automatically, once per exact conflict/revision, without choosing or applying
+an answer. Existing advice/attempts are retained across reload; failed guidance
+is retried only explicitly. A single **Save & continue** button replaces the
+duplicate submit controls and uses the existing verified follow-up path.
+See [behavior and safeguards](docs/browser-workspace.md#automatic-resolution-options-and-save--continue-2026-12-07).
+
+The **Progress** tab now separates product definition from software delivery.
+Live answer/requirement counts, assessment freshness, an epic-by-topic coverage
+grid and a small latest-Design-search summary explain progress without treating
+question discovery as completeness. Assessment remains explicit; see
+[definition progress](docs/browser-workspace.md#definition-first-progress-2026-12-07).
+
 Fresh saved-answer proposals can preload bounded complete originals linked by
 their question, avoiding a redundant evidence lookup while retaining every
 mandatory verification check. Workspace publication also reuses exact freshness

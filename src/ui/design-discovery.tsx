@@ -110,8 +110,9 @@ export function DesignDiscovery({ projectID, requestID, request, changed, inspec
     {status?.report && <><button onClick={() => {
       const url = URL.createObjectURL(new Blob([JSON.stringify({ ...status.report, requestID: status.requestID,
          requestDiagnostic: status.diagnostic, designPublication: status.publication, collection: status.collection }, null, 2)], { type: "application/json" }));
-      const link = document.createElement("a"); link.href = url; link.download = "reqwizit-design-discovery.json";
-      link.click(); URL.revokeObjectURL(url);
+       const link = document.createElement("a"); link.href = url; link.download = "reqwizit-design-discovery.json";
+       document.body.appendChild(link); link.click(); link.remove();
+       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }}>Download Design discovery report</button><p>Includes question text and evidence IDs. Review it before sharing.</p></>}
     {!status?.active && <button onClick={() => { setError(""); setVersion(v => v + 1); }}>Refresh Design discovery status</button>}
     {recoverable && <button disabled={saving} onClick={recover}>Recover saved Design questions without another model call</button>}

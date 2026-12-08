@@ -75,7 +75,7 @@ export function planOpportunityFocus(project: Project, pass: ExplorationPass, fo
 /** Structural grounding/ownership, NOT semantic proof of novelty or usefulness.
  * A source-backed thin feature needs no pre-existing requirement to ask a question. */
 export function validateOpportunityReviews(project: Project, pass: ExplorationPass, focus: OpportunityFocus,
-  readIDs: ReadonlySet<string>, raw: unknown, report: string): ExplorationPass {
+  readIDs: ReadonlySet<string>, raw: unknown, report: string, featureReadPolicy?: "audited-owner-v1"): ExplorationPass {
   const result = opportunityResponseSchema.parse(raw);
   const features = new Set(focus.featureIDs), active = new Set(project.epics.filter(e => !e.archived).map(e => e.id));
   const current = new Set(requirementEvidenceIDs(project));
@@ -95,7 +95,11 @@ export function validateOpportunityReviews(project: Project, pass: ExplorationPa
     if (seen.has(key)) throw new Error("Design repeated an already reviewed concrete topic; no new progress was credited.");
     seen.add(key);
     if (review.evidenceIDs.some(id => !readIDs.has(id))) throw new Error("Design opportunity cites an unread original.");
-    if (review.outcome !== "blocked" && !review.evidenceIDs.includes(review.featureID))
+    // featureID identifies the owner; the audit, not a redundant entry in
+    // evidenceIDs, establishes whether its complete original was delivered.
+    // Unmarked paid reports retain their original citation-list contract.
+    if (review.outcome !== "blocked" && !(featureReadPolicy === "audited-owner-v1"
+      ? readIDs.has(review.featureID) : review.evidenceIDs.includes(review.featureID)))
       throw new Error("Design opportunity must completely read its owning feature.");
     if (review.outcome !== "blocked" && !review.evidenceIDs.some(id => sources.has(id) || requirements.get(id) === review.featureID))
       throw new Error("Design opportunity needs original human intent or an active owning requirement; otherwise mark blocked.");

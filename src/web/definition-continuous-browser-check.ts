@@ -55,7 +55,7 @@ try {
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.origin);
   await (await workspaceMenu(page)).getByRole("button", { name: "Continuous definition fixture", exact: true }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
   await expect(overview).toContainText("until finished or you pause");
   await overview.getByText("Review limits and AI usage", { exact: true }).click();
@@ -84,7 +84,7 @@ try {
   assert.equal(paused.definitionWork!.citationFailures!.length, 1);
   assert.equal(paused.definitionInterruption!.cause, "user-stop"); assert.equal(store.get(project.id).assessments.length, 0);
   await page.reload(); assert.equal(calls, 4, "Reload must not automatically resume calls");
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await page.getByRole("button", { name: "Refresh definition coverage", exact: true }).click();
   await expect.poll(() => coverage(store.get(project.id)).stale, { timeout: 60000 }).toBe(false);
   assert.equal(store.get(project.id).assessments.length, 13, "All areas complete beyond the old ten-area limit");

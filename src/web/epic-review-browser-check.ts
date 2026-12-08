@@ -117,7 +117,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } }); diagnose = browserDiagnostics(page);
   const discoveryProgress = async () => {
     await closeTechnicalViews(page);
-    await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+    await page.getByRole("tab", { name: "Progress", exact: true }).click();
     const details = page.locator('details[aria-label="Discovery review status"]');
     if (!await details.evaluate(element => (element as HTMLDetailsElement).open)) await details.locator(":scope > summary").click();
     return page.getByRole("region", { name: "Epic workflow review progress", exact: true });
@@ -199,7 +199,7 @@ try {
   assert.deepEqual(store.getJob(blocked.id), blocked); assert.deepEqual(errors, []);
   await closeTechnicalViews(page);
   await page.setViewportSize({ width: 1280, height: 960 });
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const overview = page.getByRole("region", { name: "Project progress", exact: true });
   await expect(overview.locator('details[aria-label="Discovery review status"]')).toContainText("No new questions does not mean no gaps remain");
   const refreshCoverage = page.getByRole("contentinfo", { name: "Project progress controls" }).getByRole("button", { name: "Refresh definition coverage", exact: true });
@@ -389,7 +389,7 @@ try {
   const initial = store.beginJob(large.id, large.revision).job; store.claimJob(initial.id, Date.now() + 60000);
   store.finishJob(initial.id, { ...empty(), requirements: [{ epicID: "runtime", statement: "Preserve startup compatibility", rationale: "Human constraints", acceptance: ["Startup honors saved decisions"], sourceIDs: large.sources.map((s) => s.id) }] }); large = store.get(large.id);
   await page.reload(); await (await workspaceMenu(page)).getByRole("button", { name: /Large definition browser/ }).click();
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await overview.locator("details.progress-stage").filter({ has: page.locator("summary strong", { hasText: "Definition coverage" }) }).locator(":scope > summary").click();
   const refreshRuntime = overview.getByRole("button", { name: "Refresh definition: Runtime startup and build compatibility", exact: true });
   assert.equal(await refreshRuntime.evaluate((button) => getComputedStyle(button).borderTopStyle), "solid", "Area refresh must also look like a button");
@@ -401,7 +401,7 @@ try {
   await expect.poll(() => store.jobs(large.id).at(-1)?.definitionWork?.receipts.length).toBe(1);
   assert.equal(largeAssessmentCalls, 2, "Inspecting assessment evidence never starts a request");
   assert.deepEqual(store.get(large.id).assessments, []);
-  await page.reload(); await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.reload(); await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await expect(refreshStatus).toContainText("Reviewing how clearly your product is defined");
   assert.equal(store.jobs(large.id).at(-1)!.definitionWork!.receipts.length, 1);
   assert.equal(largeAssessmentCalls, 2, "Reload does not repeat a saved batch or start another model request");
@@ -425,7 +425,7 @@ try {
   assert.equal(resumedAssessment.definitionWork!.receipts[1]!.attempts, 2);
   assert.deepEqual(store.getJob(stoppedAssessment.id), stoppedAssessment);
   await closeTechnicalViews(page);
-  await page.getByRole("tab", { name: /^Progress \(\d+%\)$/ }).click();
+  await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await expect(refreshStatus).toContainText("The latest definition review is saved");
   assert.equal(coverage(store.get(large.id)).epics.filter(area => area.assessed && !area.stale).length, 1);
   await expect(overview.locator("details.progress-stage").filter({ has: page.locator("summary strong", { hasText: "Definition coverage" }) }).locator(":scope > summary")).toContainText("Assessment incomplete");

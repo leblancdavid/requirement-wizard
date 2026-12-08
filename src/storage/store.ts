@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { ProgressComparisons } from "./progress.js";
 import { PublicationObjects } from "./publication-objects.js";
 import { portableArtifactLimit, portableProjectLimit, stageJSON, discardStaged, type StagedArtifact } from "./staged-json.js";
 import { stageContinuation, discardContinuation, transferPublicationContinuation, createContinuationStage, type StagedContinuation } from "./continuation-parts.js";
@@ -101,7 +102,7 @@ import { validateEpicStages, epicStagePublicationContext } from "../core/epic-st
 import { assertRefinementEvidence } from "../core/refinement-context.js";
 import { epicReviewBatches } from "../core/epic-review.js";
 import type { GapHistory } from "../core/gap-backlog.js";
-import { discoveryMetricsSchema, discoveryDiagnosticReport, type DiagnosticSource } from "../core/discovery-diagnostics.js";
+import { discoveryMetricsSchema, discoveryDiagnosticReport, discoveryDiagnosticExportLimit, type DiagnosticSource } from "../core/discovery-diagnostics.js";
 import { epicPlanningCheckpointSchema, epicContextCheckpointSchema, epicPlanningCacheLimits, rememberEpicContext, type EpicPlanningCheckpoint, type EpicContextCheckpoint } from "../core/epic-planning-checkpoint.js";
 import { removeRequirementAsDuplicate, reviewRefinement } from "../core/refinement.js";
 import { decisionAvailability, decisionContextKey } from "../core/decision-availability.js";
@@ -1042,13 +1043,19 @@ export class ProjectStore {
   }
 
   enqueue(id: string, raw: unknown): Submission {
+    return this.enqueueSubmission(id, raw).item;
+  }
+
+  /** Dispatchers need to distinguish a new durable save from an acknowledged
+   * duplicate without another history read or changing the saved payload. */
+  enqueueSubmission(id: string, raw: unknown): { item: Submission; created: boolean } {
     const input = submissionSchema.parse(raw);
     return this.db.transaction(() => {
       const existing = this.db.prepare("SELECT payload FROM submissions WHERE id = ?").get(input.id) as { payload: string } | undefined;
       if (existing) {
         const item = readStoredSubmission(existing.payload);
         if (item.projectID !== id || JSON.stringify(item.input) !== JSON.stringify(input.input) || item.auto !== input.auto || item.research !== input.research || item.replaces !== input.replaces) throw new Error("Submission ID already used for a different response.");
-        return item;
+        return { item, created: false };
       }
       const project = this.get(id);
       if (input.input.type === "answer") {
@@ -1091,7 +1098,7 @@ export class ProjectStore {
       this.db.prepare("INSERT INTO submissions VALUES (?, ?, ?)").run(item.id, id, JSON.stringify(item));
       this.db.prepare("UPDATE workspaces SET dirty = 1 WHERE project_id = ?").run(id);
       if (item.status === "needs-attention") this.saveSubmission(item);
-      return item;
+      return { item, created: true };
     }).immediate();
   }
 
@@ -1215,6 +1222,21 @@ export class ProjectStore {
 
   latestSpecificationChange(id: string, revision = this.projectRevision(id)) {
     return latestSpecificationChange(this.db, id, revision);
+  }
+
+  private progressComparisons = new ProgressComparisons();
+  progressComparison(id: string, revision: number) {
+    if (this.projectRevision(id) !== revision) throw new StaleRevisionError();
+    const cached = this.progressComparisons.cached(id, revision);
+    if (cached) return cached;
+    // Counts need no legacy assessment-freshness projection. Decode the current
+    // snapshot once, without get() reopening older per-area evidence snapshots.
+    const row = this.db.prepare("SELECT payload FROM projects WHERE id = ?").get(id) as { payload: string } | undefined;
+    if (!row) throw new Error("Project not found.");
+    const project = projectSchema.parse(JSON.parse(row.payload));
+    if (project.id !== id) throw new Error("Progress project identity is inconsistent.");
+    if (project.revision !== revision) throw new StaleRevisionError();
+    return this.progressComparisons.read(this.db, project);
   }
 
   private assessmentRecoveryBlocker(id: string, current?: Project): string | null {
@@ -1887,15 +1909,28 @@ export class ProjectStore {
     });
   }
 
-  beginJob(id: string, revision: number, helpRequest?: QuestionHelpRequest, scan = false, workflowOwner?: string, automatic = false): { project: Project; job: Job } {
+  beginJob(id: string, revision: number, helpRequest?: QuestionHelpRequest, scan = false, workflowOwner?: string, automatic = false,
+    helpPreparation?: "automatic-once-v1"): { project: Project; job: Job; reused?: true } {
     return this.db.transaction(() => {
+      if (helpPreparation && !helpRequest?.conflictGuide) throw new Error("Automatic decision preparation requires an exact conflict-guidance request.");
+      let preparedProject: Project | undefined;
+      if (helpPreparation && helpRequest) {
+        preparedProject = this.get(id);
+        if (preparedProject.revision !== revision) throw new StaleRevisionError();
+        helpRequest = questionHelpRequestSchema.parse(helpRequest);
+        this.conflictGuideView(preparedProject, helpRequest);
+        const previous = this.latestConflictGuide(id, revision, helpRequest);
+        // Duplicate reads do not enter the legacy global expired-job sweep,
+        // renew leases, or rewrite the original attempted guidance.
+        if (previous) return { project: preparedProject, job: previous, reused: true as const };
+      }
       if (automatic) {
         const mode = this.processingPolicy(id).mode;
         if (mode === "manual") throw new OperationConflictError("Manual processing is on. Start this task explicitly; no automatic model request was authorized.");
         if (mode === "guided") throw new OperationConflictError("Guided processing is selected. Continue specification for a bounded coordinated run; no standalone automatic model request was authorized.");
       }
       this.recoverExpiredJobs();
-      const project = this.get(id);
+      const project = preparedProject ?? this.get(id);
       if (project.revision !== revision) throw new StaleRevisionError();
       if (!helpRequest) {
         if (this.workflowBusy(id, workflowOwner)) throw new OperationConflictError("The project workflow is coordinating this project. Pause it before starting another operation.");
@@ -2050,6 +2085,16 @@ export class ProjectStore {
   /** Bound the selection in SQL and decode metadata, never model output/history. */
   discoveryDiagnostics(projectID: string, input: unknown, exportedBy?: unknown) {
     const ids = z.array(z.string().uuid()).min(1).max(20).refine((items) => new Set(items).size === items.length).parse(input);
+    // Admission happens before decoding any measured request arrays. Bound
+    // aggregate input as well as the final output, not just each selected job.
+    const admission = this.db.prepare(`SELECT count(*) AS runs,
+      COALESCE(SUM(length(CAST(json_extract(payload, '$.discoveryMetrics') AS BLOB))), 0) AS bytes
+      FROM jobs WHERE project_id = ? AND id IN (${ids.map(() => "?").join(",")})
+      AND json_extract(payload, '$.kind') IS NULL AND json_extract(payload, '$.helpRequest') IS NULL
+      AND COALESCE(json_extract(payload, '$.context.refinementOnly'), 0) = 0`).get(projectID, ...ids) as { runs: number; bytes: number };
+    if (admission.runs !== ids.length) throw new Error("Choose discovery runs from this project only.");
+    const tooLarge = () => new Error("Selected diagnostics exceed the 8 MiB export bound. Select fewer runs or choose Newest run only.");
+    if (admission.bytes > discoveryDiagnosticExportLimit) throw tooLarge();
     const rows = this.db.prepare(`SELECT id, json_extract(payload, '$.expectedRevision') AS revision,
       CASE WHEN (${epicBlockedReasonSQL("jobs.payload")}) IS NOT NULL THEN 'blocked' ELSE json_extract(payload, '$.status') END AS status,
       json_extract(payload, '$.discoveryMetrics') AS metrics,
@@ -2127,7 +2172,7 @@ export class ProjectStore {
     if (rows.length !== ids.length) throw new Error("Choose discovery runs from this project only.");
     const workspace = this.workspace(projectID);
     const report = discoveryDiagnosticReport(rows, workspace?.publicationMetrics && { ...workspace.publicationMetrics, status: workspace.status }, exportedBy);
-    if (Buffer.byteLength(JSON.stringify(report)) > 256000) throw new Error("Diagnostics exceed the export bound. Select fewer runs.");
+    if (Buffer.byteLength(JSON.stringify(report)) > discoveryDiagnosticExportLimit) throw tooLarge();
     return report;
   }
 
@@ -4199,6 +4244,18 @@ export class ProjectStore {
       AND json_extract(payload,'$.helpRequest.conflictGuide.conflictKey')=?
       AND json_extract(payload,'$.expectedRevision')=? AND json_extract(payload,'$.status')='completed'
       ORDER BY rowid DESC LIMIT 1`).get(projectID, request.conflictGuide.jobID, request.conflictGuide.conflictKey, revision) as { id: string } | undefined;
+    return row ? this.getJob(row.id) : undefined;
+  }
+
+  latestConflictGuide(projectID: string, revision: number, request: QuestionHelpRequest) {
+    if (!request.conflictGuide) return;
+    const row = this.db.prepare(`SELECT id FROM jobs INDEXED BY jobs_conflict_guide WHERE project_id=?
+      AND json_type(payload,'$.helpRequest.conflictGuide') IS NOT NULL
+      AND json_extract(payload,'$.helpRequest.conflictGuide.jobID')=?
+      AND json_extract(payload,'$.helpRequest.conflictGuide.conflictKey')=?
+      AND json_extract(payload,'$.expectedRevision')=?
+      AND json_extract(payload,'$.helpRequest.questionID')=?
+      ORDER BY rowid DESC LIMIT 1`).get(projectID, request.conflictGuide.jobID, request.conflictGuide.conflictKey, revision, request.questionID) as { id: string } | undefined;
     return row ? this.getJob(row.id) : undefined;
   }
 

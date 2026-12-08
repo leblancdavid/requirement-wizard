@@ -14,6 +14,9 @@ import { epicDecisionTraceSchema } from "./epic-decision-diagnostics.js";
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const duration = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER);
+// Explicit downloads only, never polling. Preserve complete metadata rather
+// than silently removing requests/events to fit the former 256-KB cap.
+export const discoveryDiagnosticExportLimit = 8 * 1024 * 1024;
 // Never export arbitrary dictionary keys: even a field name can contain private text.
 export const diagnosticSections = ["sources", "questions", "requirements", "research", "recordIndex", "epicMap", "focusedEpics",
   "currentDecisions", "submissionScope", "sharedText", "identifierTable", "recordTables", "epicWorkflowReview",

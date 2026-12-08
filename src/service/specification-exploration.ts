@@ -93,7 +93,7 @@ export async function runSpecificationExploration(options: ExplorationOptions, a
     ...(pass ? { pass } : {}),
     ...(target ? { target } : {}),
     ...(design ? { design, build: applicationBuildIdentification() } : {}),
-    ...(opportunityFocus ? { opportunityFocus } : {}),
+    ...(opportunityFocus ? { opportunityFocus, featureReadPolicy: "audited-owner-v1" } : {}),
     preparation: { reusedProjection: !!options.preparation, projectionMs,
       initialProjectionMs: options.preparation?.projectionMs ?? projectionMs, reusedVerifiedArtifact: false },
     limitations: ["Experimental, unverified proposals only; no full-scope verification or semantic novelty guarantee.",
@@ -166,7 +166,7 @@ export async function runSpecificationExploration(options: ExplorationOptions, a
       const parsed = opportunityFocus ? opportunityResponseSchema.parse(JSON.parse(result.text))
         : target ? targetedExplorationResponseSchema.parse(JSON.parse(result.text))
         : pass ? scenarioResponseSchema.parse(JSON.parse(result.text)) : undefined;
-      const nextPass = opportunityFocus ? validateOpportunityReviews(options.project, pass!, opportunityFocus, tools.readIDs, parsed, basename(directory))
+      const nextPass = opportunityFocus ? validateOpportunityReviews(options.project, pass!, opportunityFocus, tools.readIDs, parsed, basename(directory), "audited-owner-v1")
         : target ? validateTargetedExploration(options.project, pass!, target, tools.readIDs, parsed, basename(directory))
         : pass ? validateScenarioReviews(options.project, pass, tools.readIDs, parsed, basename(directory)) : undefined;
       const findings = parsed ? { summary: parsed.summary, questions: parsed.questions, conflicts: parsed.conflicts, limitations: parsed.limitations } : undefined;

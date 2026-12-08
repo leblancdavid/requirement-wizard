@@ -8,8 +8,8 @@ export function pageWindow(total: number, offset: number, size: number) {
 }
 
 /** Local navigation, with stable first-row IDs to anchor background updates. */
-export function usePagination(ids: string[], scope: string, target?: string | null) {
-  const [size, setSize] = useState(25);
+export function usePagination(ids: string[], scope: string, target?: string | null, initialSize = 25) {
+  const [size, setSize] = useState(initialSize);
   const [position, setPosition] = useState({ scope, offset: 0, anchor: ids[0] });
   const anchorIndex = position.scope === scope && position.anchor ? ids.indexOf(position.anchor) : -1;
   const offset = position.scope !== scope ? 0 : anchorIndex >= 0 ? anchorIndex : position.offset;

@@ -2,6 +2,41 @@
 
 ## Confirmed product direction
 
+**Process a completed answer batch automatically (2026-12-07).** The user wants
+answer processing to run once all questions have been answered, without a separate
+Process answers click. A new browser save that answers the last outstanding active
+question authorizes the existing finite answer-review path, limited to untouched
+saved answers (at most 128), without research or subsequent discovery/coding.
+Deferred questions and unresolved blockers keep the batch waiting. This narrowly
+supersedes click-only dispatch for completed Manual/Guided answer batches; it is
+not permission to retry failed/stopped work, renew grants or run on page load.
+Session Stop and persisted workflow human pause remain authoritative. Existing legacy
+per-answer opt-in remains compatible.
+
+**Automatic resolution options and one save action (2026-12-07).** When a
+saved-response question/conflict needs a human decision, the user wants AI
+resolution options prepared automatically, not another Show choices click.
+The visible resolution workspace may prepare one bounded advisory request per
+exact current conflict/revision, serially and only when other work is idle.
+It never selects an option, changes requirements or resumes verification.
+Reuse completed advice; a saved failed/cancelled/interrupted attempt prevents
+automatic retry across reload/restart. Explicit retry remains available.
+Already-settled draft corrections are not new choices and do not trigger advice.
+Consolidate the duplicate submit controls into one **Save & continue** action:
+save the chosen human decision, then request the existing bounded review.
+This narrowly supersedes earlier no-inference-on-view guidance for current
+resolution cards only, not history, Settings, generic navigation or background
+startup scans.
+
+**Definition-first progress (2026-12-07).** The user approved separating visible
+definition progress from delivery, exposing live saved-work counts and assessment
+freshness, showing epic/topic coverage, and explaining changes or unchanged scores.
+New Design search receipts must be visible without treating question volume,
+empty searches or paid calls as completeness. Reuse existing exact evidence and
+targeted refresh; no automatic assessment/model spending is enabled by viewing
+the workspace. The former lifecycle percentage stays secondary. See
+[implemented scope and remaining automation](browser-workspace.md#definition-first-progress-2026-12-07).
+
 **Faster target-based Design collection (2026-12-04).** After the updated explorer
 produced only one question, the user requested optimizing discovery first and
 then continuing until the desired question count is ready. Fresh renderer clicks

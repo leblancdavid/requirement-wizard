@@ -58,15 +58,14 @@ export function GuidedConflict({ item, conflict, help, disabled, selectedText, c
         {completed?.helpResponse?.assumptions.map((a, i) => <p key={i}>{a}</p>)}</details>
     </> : <>
       <h3>What still needs deciding?</h3>
-      <p>Get one focused question, a suggested approach, alternatives, and a short preview.</p>
-      <p>Preparing choices uses one AI request. It does not change your project or start a full review.</p>
-      {active || sending ? <p role="status">Preparing decision choices… Your saved decision is unchanged.</p>
+      <p>Decision choices are prepared automatically when this decision is ready, using one AI request. They do not change your project, select an answer, or start a full review.</p>
+      {active || sending || help?.preparingConflictID === item.id ? <p role="status">Preparing decision choices… Your saved decision is unchanged.</p>
         : help && <button type="button" className="primary" disabled={disabled || help.busy} onClick={() => {
           setSending(true); setError("");
           void help.request({ questionID: item.id, action: "decide", conflictGuide: { format: 1, jobID: conflict.jobID, conflictKey: conflict.key } })
             .catch(() => setError("Could not confirm the guidance request. Refresh to check saved help before trying again."))
             .finally(() => setSending(false));
-        }}>Show decision choices · uses AI</button>}
+        }}>{latest ? "Retry decision choices · uses AI" : "Show decision choices · uses AI"}</button>}
       {latest && !active && latest.status !== "completed" && <DiagnosticNotice detail={latest.diagnostic}
         summary="Guidance did not finish. Your decision is unchanged; retry only explicitly, or use advanced editing." />}
     </>}
@@ -74,5 +73,6 @@ export function GuidedConflict({ item, conflict, help, disabled, selectedText, c
       setSending(true); void help.cancel(active.id).catch(() => setError("Could not confirm Stop. Refresh to inspect the saved request.")).finally(() => setSending(false));
     }}>Stop preparing choices</button>}
     {error && <p role="alert">{error}</p>}
+    {!guide && !active && help?.automaticError?.submissionID === item.id && <p role="alert">{help.automaticError.message}</p>}
   </section>;
 }

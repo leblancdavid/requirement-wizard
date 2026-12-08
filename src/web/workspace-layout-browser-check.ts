@@ -37,6 +37,8 @@ const browser = await chromium.launch();
 let diagnose: ReturnType<typeof browserDiagnostics> | undefined;
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
+  const progressReads: string[] = [];
+  page.on("request", req => { if (req.url().includes("/progress-insights?")) progressReads.push(req.url()); });
   diagnose = browserDiagnostics(page);
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(app.origin);
@@ -272,9 +274,14 @@ try {
   await page.getByText("Organize features", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Current processing", exact: true })).toHaveCount(0);
   await expect(page.locator(".queue-trigger")).toHaveCount(0);
+  assert.equal(progressReads.length, 0, "Other tabs do not load progress history or Design receipts");
   await page.getByRole("tab", { name: /^Progress/ }).click();
   const progressControls = page.getByRole("contentinfo", { name: "Project progress controls", exact: true });
   const progressPanel = page.getByRole("region", { name: "Project progress", exact: true });
+  const definitionOverview = progressPanel.getByRole("region", { name: "Definition overview", exact: true });
+  await expect(definitionOverview).toContainText("Answers recorded");
+  await expect(definitionOverview).toContainText("1 of 1 active questions");
+  await expect(progressPanel.getByRole("region", { name: "Recent progress", exact: true })).toContainText("No definition assessment yet");
   const refreshDefinition = progressControls.getByRole("button", { name: "Refresh definition coverage", exact: true });
   await expect(progressControls).toBeInViewport();
   await assertActionBarPosition();
@@ -304,6 +311,7 @@ try {
     await expect(progressStages.first()).toHaveAttribute("open", "");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await progressStages.first().locator("summary").click();
+    await page.locator(".tab-content").evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: `.reqwizit-state/browser-progress-${width}.png`, fullPage: true });
   }
   const refreshRequests: Record<string, unknown>[] = [];
@@ -314,6 +322,14 @@ try {
   await expect.poll(() => refreshRequests.length).toBe(1);
   assert.equal(refreshRequests[0]!.revision, store.get(p.id).revision);
   assert.equal(refreshRequests[0]!.focusEpicID, undefined);
+  await progressPanel.getByRole("button", { name: /Purpose & scope — Not assessed$/ }).first().click();
+  const topic = progressPanel.getByRole("region", { name: "Selected definition topic", exact: true });
+  await expect(topic).toBeFocused();
+  await expect(topic).toContainText("Not assessed");
+  assert.equal(refreshRequests.length, 1, "Inspecting a topic starts no assessment");
+  await topic.getByRole("button", { name: "Check this area", exact: true }).click();
+  await expect.poll(() => refreshRequests.length).toBe(2);
+  assert.equal(refreshRequests[1]!.focusEpicID, "project", "Topic action uses the existing bounded single-area refresh");
   for (let visit = 0; visit < 3; visit++) {
     await page.getByRole("tab", { name: /^Design/ }).click();
     await expect(progressControls).toHaveCount(0);
@@ -321,7 +337,24 @@ try {
     await expect(refreshDefinition).toHaveCount(1);
     await expect(progressPanel.getByRole("button", { name: "Refresh definition coverage", exact: true })).toHaveCount(0);
   }
-  assert.equal(refreshRequests.length, 1, "Repeated tab visits do not refresh or duplicate work");
+  assert.equal(refreshRequests.length, 2, "Repeated tab visits do not refresh or duplicate work");
+  const insightsRoute = `**/api/projects/${p.id}/progress-insights?*`;
+  let mismatchedReads = 0;
+  await page.route(insightsRoute, async route => {
+    mismatchedReads++;
+    await route.fulfill({ json: { projectID: "another-project", revision: store.get(p.id).revision,
+      baselineRevision: null, status: "no-assessment", changes: null, design: null } });
+  });
+  await page.getByRole("tab", { name: /^Design/ }).click();
+  await page.getByRole("tab", { name: /^Progress/ }).click();
+  const recentProgress = progressPanel.getByRole("region", { name: "Recent progress", exact: true });
+  await expect(recentProgress).toContainText("Recent progress could not be loaded");
+  await expect(recentProgress.getByRole("region", { name: "Latest Design search", exact: true })).toHaveCount(0);
+  assert.equal(mismatchedReads, 1, "A mismatched response is rejected without an automatic retry");
+  await page.unroute(insightsRoute);
+  await recentProgress.getByRole("button", { name: "Check progress status", exact: true }).click();
+  await expect(recentProgress).toContainText("No definition assessment yet");
+  assert.equal(refreshRequests.length, 2, "Status recovery cannot dispatch an assessment");
   await page.unroute(refreshRoute);
   await page.setViewportSize({ width: 1280, height: 960 });
   await page.getByRole("tab", { name: /^Implement/ }).click();

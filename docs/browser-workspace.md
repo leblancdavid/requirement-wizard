@@ -1,5 +1,72 @@
 # Browser workspace, epics, and estimated completeness
 
+## Definition-first progress (2026-12-07)
+
+The Progress tab no longer presents a mixed lifecycle percentage as its headline.
+The primary overview shows recorded answers, settled/remaining requirement
+decisions, unfinished response follow-up, and current/outdated/unassessed areas.
+These facts follow the refreshed saved project; saving an unprocessed response
+does not claim a completed specification update. Deferred/delegated questions
+remain unanswered. Archived areas and retired questions do not earn active credit.
+Current pending refinements reopen requirement review.
+
+The paginated epic-by-topic grid uses the existing nine definition dimensions.
+Every cell has a text label and an inspectable explanation: not assessed, unknown,
+partial, defined, not applicable, needs review, needs recheck, or blocked.
+Outdated/blocked cells retain their earlier finding rather than converting it into
+a current gap or confirmed decision. Topic inspection can explicitly **Check this
+area**, using the existing single-area refresh and additional-request consent.
+The global refresh reuses current assessments and resumes compatible pending work;
+unfinished saved responses must be processed/resolved first. Viewing progress,
+changing pages and selecting cells never starts model work.
+
+**What changed** compares current active answers/requirements with the exact
+snapshot at the latest saved assessment version. It reports new/changed answers,
+new/changed requirements, newly recorded requirement decisions and new questions.
+Counts are net current-record changes, not an effort timeline or claims that gaps
+were resolved. The displayed version may be an assessment wrapper and is not a
+new original finding date or the date of a whole-project review. Areas can have
+older reviews. Missing baseline history after clone/adoption is explicitly
+unavailable; there is no zero-change fabrication or required reassessment.
+
+**Latest Design search** projects the existing small head/receipt, including
+published question count, reviews *started*, supported drafts, original target
+and interruption/Stop status. It covers the newer whole-specification route,
+without loading reports/tool archives or translating search activity into a
+completeness percentage. The earlier engine's exploration percentage remains
+separately labeled when the new route is enabled; it is not silently credited with
+new searches. Missing old receipt fields stay unknown. Logs retain detailed reports.
+
+The three older score breakdowns remain available, including verified delivery
+to main. The previous equal-weight lifecycle score is retained under **How the
+score works**, not used as definition/build readiness. Engine scores, exported
+progress formats and freshness/assessment semantics are unchanged.
+
+The read-only `progress-insights?revision=N` API is lazy (Progress only),
+authenticated and revision-bound. One historical point lookup on a comparison
+cache miss; at most eight small cached results, no retained historical snapshots.
+The Design summary reads only its head/receipt (active work uses owned memory),
+with a bounded second read for final-receipt replacement. It polls only while a
+Design search is active; hidden tabs cancel requests/timers. The table defaults
+to ten rows, with explicit pagination up to 50. Current project/snapshot parsing,
+existing coverage computation and response-resolution work still scale with
+project size; this is not a claim of constant memory/CPU for the entire workspace.
+
+No persisted format, paid receipt, fingerprint, grant or migration version changes.
+See [compatibility ledger](migrations.md#read-only-definition-progress-2026-12-07).
+Optional automatic post-processing assessment is not added in this slice;
+existing maintenance permissions remain separate.
+
+Verification: `npm run check`, the full `npm test` (pre/main/post) and
+`npm run test:browser` (including post-tests) passed. Final presentation/status
+refinements also passed the focused workspace/mobile and Design browser checks.
+Deterministic tests retain exact evidence across 12 projections of 5,000
+requirements/201 areas, limit initial table rendering to 10 × 9 cells with 180
+additional epics, and assert one historical point read across 100 repeated
+same-revision comparisons plus eight-entry cache eviction. Ten old-receipt reads
+load no report bodies and preserve original bytes. These are work-count/
+preservation checks, not production latency or completeness qualification.
+
 ## Progress layout and header controls (2026-12-07)
 
 Progress shows its three status breakdowns in one full-width column at every
@@ -87,7 +154,41 @@ after `npm run build:ui`; it is also included in
 `npm run test:browser:saved-conflict`. It verifies consent and saved-history
 preservation without live inference.
 
+## Automatic resolution options and Save & continue (2026-12-07)
+
+Current **Decisions to resolve** cards in Design/Specification automatically
+prepare their focused question, suggested approach, alternatives and preview.
+This uses one advisory AI request when processing is idle, one decision at a
+time. No choice is selected and no requirement or human decision changes.
+Completed guidance is reused; existing failed/cancelled/interrupted attempts
+are shown instead of retried on refresh, tab changes or app restart. Retry
+preparation explicitly if needed. Unchanged old help attempts also consume the
+automatic slot. Eligible **Correct draft using saved decisions** work does not
+ask the human to decide again or automatically generate options.
+
+There is one **Save & continue** button outside advanced editing, shared by
+AI-option choices and custom/original-record decisions. The two former submit
+buttons saved the same form and started the same review; they were not separate
+approval stages. The unified button retains the existing idempotent decision
+save and follow-up review, with no coding, scope widening or partial publication.
+A failed save retains the chosen option/text; a saved decision whose follow-up
+did not start can still use **Continue review** without saving it again.
+
 ## Faster discovery toward a question target (2026-12-04)
+
+December 7 follow-up: fresh reports now check owning-feature access against the
+complete-read audit instead of requiring a redundant owner citation. This fixes
+captured searches stopping after two cards despite fully reading the owner.
+Actual missing/partial evidence still stops safely; ten meaningful questions
+are not guaranteed. Existing paid artifacts remain dated and unchanged.
+
+**Logs → Export discovery diagnostics** now supports complete compact metadata
+up to 8 MiB for twenty selected job-based runs. Oversized selections display
+the real error; expand **Select runs** and choose **Newest run only** to reduce
+the selection. No requests/events are silently omitted. Design searches use
+the separate **Download Design discovery report** under **Technical processing
+controls and retained preferences → Question discovery diagnostics**; its
+download URL remains valid long enough for the browser to start.
 
 Normal updated **Discover/Find more** sends an explicit target-collection grant.
 It continues through new-area reviews until the selected pending-question count
@@ -227,6 +328,48 @@ permission card. Archived, superseded, resolved and conflicted attempts are not
 selected. While answers are processing the button remains disabled; after all
 eligible answers finish, the question target and Discover return. Viewing/filtering
 or reloading never starts processing. No saved formats or permission budgets change.
+
+December 7 automatic-answer follow-up: saving a **new last outstanding answer**
+now starts a finite saved-answer processing run automatically (at most 128
+responses across active epics). Answers may be collected in any order; an
+unanswered or deferred active question keeps the batch waiting. Explicitly
+delegating a decision counts as a response, not as a confirmed product preference.
+Archived/retired questions do not block completion. **Process answers** remains
+available to process a partial batch or explicitly resume held work.
+
+This narrow last-save trigger also applies in Manual/Guided modes; it does not
+enable general automatic processing, renew workflow grants, add research, run
+full definition reviews or start discovery/coding. Existing legacy per-answer
+automatic processing remains unchanged. Live work/leases, initialization,
+unresolved failed/conflicting input, prior attempts in the selected batch and
+session Stop/persisted human workflow pause prevent automatic dispatch. A correction to an
+already-answered question alone does not trigger it. Completed/failed/stopped work
+is never retried by acknowledgement replay, polling, navigation or restart.
+Saves remain durable if a competing operation prevents dispatch; use the existing
+manual action to continue. The finite automatic run closes its queue afterward.
+Queue Stop also holds newly completed batches for the current app session; that
+extra in-memory hold is not exported or persisted. After restart, a genuinely new
+last-answer save can authorize an untouched batch, but reads/replayed saves cannot,
+and existing failed/stopped attempts are still never automatically retried.
+
+Deterministic checks exercise last-answer success/failure in legacy save-only,
+Manual and waiting Guided workflows; duplicate/concurrent acknowledgements,
+restart, unchanged coordinator grants, deferred input, Stop and an oversized
+129-response admission with zero job-history probes. Duplicate acknowledgements
+are checked with submission-history reads forbidden. No live model calls are
+used. The existing browser clarification flow now verifies that its final save
+continues review without the former extra processing click; partial-batch
+readiness continues to be exercised separately.
+The shared-answer browser flow also covers automatic final-save grouping,
+Stop/reload, and explicit continuation with the original evidence-read receipts.
+Waiting coordinated batches retain shared reading/checking; their existing input
+job link supports recovery and their runtime is paused at the finite handoff end,
+without renewing its grant or automatically continuing into assessments.
+Verification for this follow-up: 262 focused API/storage/submission/UI tests,
+both TypeScript checks, UI build, the complete `npm run test:browser` lifecycle
+(including posttest runners), separate shared-answer and partial-question-batch
+browser checks, and diff checking passed. An intervening log-download check
+timed out once; the complete rerun passed without changing download behavior.
 
 Deterministic layout checks cover desktop/mobile placement, completion dismissal,
 one Stop control, task-owner routing after tab changes and unchanged saved state.

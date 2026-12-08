@@ -93,7 +93,9 @@ const actionLabel = (action: QuestionHelpRequest["action"]) => action === "defin
 
 export type HelpControls = {
   jobs: Job[]; revision: number; busy: boolean;
-  request: (request: QuestionHelpRequest) => Promise<void>;
+  preparingConflictID?: string;
+  automaticError?: { submissionID: string; message: string };
+  request: (request: QuestionHelpRequest, preparation?: "automatic-once-v1") => Promise<void>;
   cancel: (jobID: string) => Promise<void>;
 };
 

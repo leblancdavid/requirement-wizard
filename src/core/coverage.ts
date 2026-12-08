@@ -4,6 +4,14 @@ import { definitionInputKey, definitionAssessmentEvidenceIDs } from "./definitio
 import { definitionCombinedEvidenceKey } from "./definition-combined-assessment.js";
 import { definitionChangeReceipt } from "./definition-change-review.js";
 
+/** One denominator shared by the progress overview and its area breakdowns. */
+export function includedDefinitionAreas(project: Project, definition: { epics: ReturnType<typeof coverage>["epics"] }) {
+  const inboxHasWork = project.questions.some(q => q.epicID === "inbox" && q.status !== "retired") ||
+    project.requirements.some(r => r.epicID === "inbox" && r.status !== "rejected") ||
+    project.research.some(r => r.epicID === "inbox") || project.sources.some(s => s.epicID === "inbox" && s.kind === "note");
+  return definition.epics.filter(area => area.epicID !== "inbox" || inboxHasWork);
+}
+
 export function coverage(project: Project) {
   const combinedKey = project.assessments.some((a) => a.combinedReview || a.mixedReview) ? definitionCombinedEvidenceKey(project) : null;
   const superseded = new Set(project.sources.flatMap((item) => item.supersedes ? [item.supersedes] : []));

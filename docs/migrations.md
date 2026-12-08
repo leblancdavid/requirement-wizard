@@ -1,5 +1,99 @@
 # Data migrations and upgrade compatibility
 
+## Last-answer processing dispatch (2026-12-07)
+
+No persisted format, schema version, identity, fingerprint or freshness rule
+changes. Browser submission dispatch now receives an in-process option to
+process a complete answer batch. `enqueueSubmission` returns a transient
+`created` receipt from the existing immediate transaction; the stored submission
+and public response are unchanged. A reused submission ID cannot authorize
+another run. Existing terminal callers retain their old dispatch semantics.
+
+Older queued/saved answers without attempts can join a batch only when a newly
+saved final answer closes it. Startup/read/poll paths do not sweep old batches.
+Existing job links and indexed attempt lookup prevent an old failure or paid
+attempt from becoming new work; original receipts/allowances/evidence are not
+rewritten. Runtime failure/Stop keeps the existing recovery path and requires
+explicit continuation. Manual/Guided settings and workflow grants are not
+rewritten or enlarged. New last-save authorization uses the existing finite
+process-only path and closes the queue when it finishes. Saves still succeed
+when a competing lease blocks dispatch.
+
+For a waiting coordinated batch, compatible answers retain shared evidence
+read/check scheduling. Its exact job is linked through the existing
+`workflow.current` input record so an explicit later continuation can recover the
+same group/paid prefix. Finishing or stopping the finite handoff pauses the
+existing workflow runtime state (not its settings version or grant), rather than
+arming broader follow-up. No provenance is manufactured for older standalone jobs.
+
+## Automatic advisory preparation and unified conflict submit (2026-12-07)
+
+The question-help API accepts a new dispatch-only
+`preparation: automatic-once-v1` flag, restricted to exact conflict-guidance
+requests. Old requests without it retain explicit-help semantics. The existing
+indexed guidance job is the durable reservation: inside the same immediate
+transaction that would create a help job, automatic preparation instead returns
+any prior job for that exact project/revision/submission/conflict key, regardless
+of success, failure, cancellation or interruption. Two clients/connections cannot
+spend this automatic slot twice. Explicit retry is still a separate user action.
+
+No new SQLite/project/portable/receipt format or fingerprint is introduced.
+Existing manual guidance jobs count as prior attempts without relabelling them,
+resetting allowances or rewriting paid replies. Reopen reuses the original bytes;
+stale revisions/changed conflicts reject rather than becoming current.
+Unknown preparation flags and non-conflict requests reject before model work.
+Old backends reject the new dispatch flag rather than silently changing its meaning.
+No startup sweep or automatic retry worker is added.
+
+The single **Save & continue** control reuses the existing resolution request ID,
+human decision and bounded continuation protocol; removing duplicate submit
+controls adds no approval, authority or stored representation. Model advice
+remains separate from the user's selected/saved decision.
+
+## Audited Design owner reads and larger diagnostic downloads (2026-12-07)
+
+Fresh opportunity-based exploration reports add
+`featureReadPolicy: audited-owner-v1`. The complete-read audit must contain
+the exact `featureID` for a non-blocked opportunity; repeating that already-read
+owner in `evidenceIDs` is no longer required. Every listed citation must still
+be fully read, human/requirement grounding is still required, and every proposal
+must retain its original evidence/ownership checks. Missing or partial owner reads
+still reject. Unmarked paid reports keep their original citation-list rule;
+unsupported future policy markers reject at publication.
+
+No SQLite/project/portable schema, frozen specification fingerprint, checkpoint
+identity or question UUID changes. This is an additive report-reader contract,
+not permission to rewrite older paid artifacts or promote failed results.
+Existing valid completed reports/cards remain reusable without another call.
+Older failed replies remain dated originals; they are not retried or silently
+made successful at startup.
+
+Metadata-only diagnostics keep format 1 and every request/event. Explicit export
+admission increases from 256,000 bytes to 8 MiB, with aggregate SQL size checks
+before decoding selected metrics and a final encoded-output check. No persisted
+diagnostic or original evidence is rewritten/truncated; the UI emits compact JSON.
+The selection remains project-owned and limited to twenty runs. Exports over the
+new bound fail with actionable selection guidance; no model call or write follows.
+
+## Read-only definition progress (2026-12-07)
+
+This slice changes presentation/projections only; SQLite **120** and the existing
+conditional portable formats are unchanged. Current projects and historical
+snapshots retain their original IDs, answers, requirement decisions, assessments,
+findings, wrappers, input keys, retry attempts and grants. The legacy equal-weight
+lifecycle score still exists in the engine/exports; no saved score or assessment
+identity is reinterpreted or invalidated by the new overview.
+
+The new comparison reads at most one indexed historical assessment-version
+snapshot on demand. Missing historical snapshots (including portable adoption)
+are explicitly unavailable and never reconstructed from current decisions.
+Latest Design activity reads existing receipt formats 2/3 and the existing head,
+without backfilling reports, rewriting receipts, rescanning run directories or
+repeating calls. Missing legacy counts/dates remain unknown. Unsupported/malformed
+receipts fail read-only. Startup, reload and opening Progress grant no new work.
+Focused compatibility checks exercise unchanged old receipt bytes, repeated reads,
+reopened readers, unavailable baselines and bounded cache eviction.
+
 ## Linked-original proposal seeds and publication identity reuse (2026-12-07)
 
 SQLite **119 → 120** adds a partial metadata index and reader fence for

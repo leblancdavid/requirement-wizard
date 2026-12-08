@@ -8,6 +8,7 @@ import { planContext } from "../core/working-set.js";
 import { DiscoveryQueue } from "../service/queue.js";
 import { DiscoveryService } from "../service/discovery.js";
 import Database from "better-sqlite3";
+import { ProgressComparisons } from "./progress.js";
 
 const testDirectory = join(process.cwd(), ".reqwizit-state", "tests");
 mkdirSync(testDirectory, { recursive: true });
@@ -31,6 +32,59 @@ function complete(store: ProjectStore, project: Project, result = proposal(proje
 }
 
 const selection = { providerID: "openai", modelID: "example" } as const;
+
+test("progress comparison reuses exact old snapshots, bounds reads/cache and never rewrites history", () => {
+  let reads = 0;
+  const db = new Database(":memory:", { verbose: sql => { if (typeof sql === "string" && sql.startsWith("SELECT payload FROM revision_documents")) reads++; } });
+  const store = new ProjectStore(":memory:");
+  try {
+    db.exec("CREATE TABLE revision_documents (project_id TEXT, revision INTEGER, payload TEXT, PRIMARY KEY (project_id, revision))");
+    const before = store.create("Progress evidence", "Keep exact decisions", selection);
+    before.assessments.push({ epicID: "project", atRevision: before.revision, confidence: "low", explanation: "Legacy saved findings",
+      checks: [], answerVersions: {} });
+    const wire = JSON.stringify(before);
+    db.prepare("INSERT INTO revision_documents VALUES (?, ?, ?)").run(before.id, before.revision, wire);
+    const after = structuredClone(before); after.revision++;
+    after.questions.push({ id: "answer", text: "Choice?", whyItMatters: "Behavior", options: [], status: "answered", sourceID: "human", epicID: "project" });
+    const cache = new ProgressComparisons();
+    for (let visit = 0; visit < 100; visit++) {
+      const result = cache.read(db, after);
+      assert.equal(result.status, "available"); assert.equal(result.baselineRevision, before.revision);
+      assert.equal(result.changes!.answersRecorded, 1);
+    }
+    assert.equal(reads, 1, "Repeated same-revision reads perform one point lookup, not history scans");
+    assert.equal((db.prepare("SELECT payload FROM revision_documents").get() as { payload: string }).payload, wire);
+    const reopened = new ProgressComparisons().read(db, after);
+    assert.equal(reopened.changes!.answersRecorded, 1, "Reopening needs no new model call or evidence format");
+    const missing = structuredClone(after); missing.assessments[0]!.atRevision = 99;
+    assert.equal(cache.read(db, missing).status, "unavailable", "Future baselines cannot certify progress");
+    missing.assessments[0]!.atRevision = 2; missing.revision = 3;
+    assert.equal(cache.read(db, missing).status, "unavailable", "Missing clone/portable history stays unavailable, not zero");
+    const noAssessment = { ...after, assessments: [] };
+    assert.equal(cache.read(db, noAssessment).status, "no-assessment");
+    for (let i = 0; i < 20; i++) cache.read(db, { ...after, revision: 10 + i });
+    const previousReads = reads;
+    cache.read(db, after);
+    assert.equal(reads, previousReads + 1, "The old entry is evicted rather than growing a per-revision archive");
+    db.prepare("UPDATE revision_documents SET payload = ?").run(JSON.stringify({ ...before, revision: before.revision + 1 }));
+    assert.throws(() => new ProgressComparisons().read(db, after), /inconsistent identity/);
+  } finally { db.close(); store.close(); }
+});
+
+test("progress insights reject stale reads and do not mutate projects or start workers", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const p = store.create("Progress", "Observe saved work", selection);
+    const get = store.get.bind(store);
+    let snapshotReads = 0;
+    store.get = (...args) => { snapshotReads++; return get(...args); };
+    for (let poll = 0; poll < 100; poll++) assert.equal(store.progressComparison(p.id, p.revision).status, "no-assessment");
+    assert.equal(snapshotReads, 0, "Count-only reads never invoke legacy get() freshness/history projection");
+    assert.throws(() => store.progressComparison(p.id, p.revision + 1), StaleRevisionError);
+    assert.deepEqual(store.get(p.id), p);
+    assert.equal(store.jobs(p.id).length, 0);
+  } finally { store.close(); }
+});
 
 test("workspace job reads bound ordinary history before decoding and preserve advisory help ordering", () => {
   const directory = mkdtempSync(join(testDirectory, "workspace-jobs-")), path = join(directory, "project.sqlite");

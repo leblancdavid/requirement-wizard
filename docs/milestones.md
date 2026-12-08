@@ -1,5 +1,12 @@
 # Milestone backlog
 
+The 2026-12-07 Progress slice adds live definition workflow facts, assessment
+freshness, paginated topic coverage, explicit focused checks and revision-linked
+change/new-Design-activity summaries. It does not certify build readiness or
+enable automatic reassessment after answers. Existing engine/export scores,
+paid work and migration formats are retained. No milestone exit is implied; see
+[scope and limits](browser-workspace.md#definition-first-progress-2026-12-07).
+
 Fresh manual Design Discover/Find more for interpreted OpenCode projects now uses
 whole-specification opportunity exploration and creates standard evidence-linked
 pending question cards. Existing answers/old jobs retain their routes. One

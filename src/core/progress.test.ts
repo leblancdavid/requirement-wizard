@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { projectSchema, reviewFingerprint, type Project } from "./model.js";
+import { projectSchema, reviewFingerprint, type Project, type Job, type Submission } from "./model.js";
+import { definitionInputKey } from "./definition-identity.js";
 import { emptyExecution, type Assessment, type ExecutionState } from "./execution.js";
 import { requirementFingerprint } from "./implementation.js";
 import { definitionAssessmentDetail, localAssessmentCounts, progressLabel, projectProgress } from "./progress.js";
 import { coverage } from "./coverage.js";
+import { definitionProgress, definitionProgressChanges } from "./definition-progress.js";
 
 function fixture() {
   return projectSchema.parse({ id: "p", name: "Progress", revision: 1, model: { providerID: "openai", modelID: "fixture" },
@@ -171,4 +173,106 @@ test("100% overall requires current definition and finished tracked work", () =>
   assert.equal(projectProgress(project, state, { ...definition, pendingReviews: 1 }).status, "Review needed");
   project.requirements = Array.from({ length: 201 }, (_, index) => requirement(`r${index}`, index ? "accepted" : "proposed"));
   assert.equal(projectProgress(project, state).stages[1]!.percent, 99, "Outstanding review cannot round up to 100%");
+});
+
+test("definition workflow facts move immediately without granting unassessed definition credit", () => {
+  const p = fixture();
+  p.questions = ["pending", "deferred", "delegated", "retired"].map((status, i) => ({
+    id: `q${i}`, epicID: "project", text: "Choice", whyItMatters: "Behavior", options: [], status: status as Project["questions"][number]["status"],
+  }));
+  p.requirements = [requirement("a", "accepted"), requirement("b", "proposed"), requirement("c", "rejected")];
+  const initial = definitionProgress(p, coverage(p));
+  assert.deepEqual(initial.questions, { answered: 0, unanswered: 3, total: 3 });
+  assert.deepEqual(initial.requirements, { settled: 2, remaining: 1, total: 3 });
+  assert.equal(initial.state, "Needs assessment");
+  p.questions[0]!.status = "answered"; p.questions[0]!.sourceID = "human-answer";
+  p.requirements[1]!.status = "accepted";
+  const next = definitionProgress(p, coverage(p));
+  assert.equal(next.questions.answered, 1);
+  assert.equal(next.requirements.settled, 3);
+  assert.equal(next.assessments.unassessed, 1);
+  assert.ok(next.areas[0]!.cells.every(c => c.state === "unassessed"));
+  assert.equal(coverage(p).percent, 0);
+  assert.equal(next.state, "Needs assessment", "Zero pending requirement reviews is not definition completeness");
+});
+
+test("unfinished input and current technical blockers stay distinct from missing product choices", () => {
+  const p = fixture();
+  p.requirements = [requirement("r", "accepted")];
+  const job: Job = { id: "failed-check", projectID: p.id, expectedRevision: p.revision, model: p.model, leaseUntil: null, status: "failed",
+    context: { revision: p.revision, focusEpicID: "project", characters: 0, budget: 96000, includedIDs: [], omittedIDs: [],
+      definitionAssessment: { format: 1, epicID: "project", inputKey: definitionInputKey(p, "project") } },
+    definitionBlock: { format: 1, reason: "Original evidence could not be loaded." } };
+  const blocked = definitionProgress(p, coverage(p), [], [job]);
+  assert.equal(blocked.state, "Assessment blocked");
+  assert.ok(blocked.areas[0]!.cells.every(c => c.state === "blocked"));
+  assert.equal(blocked.questions.unanswered, 0, "A technical failure is not an invented product question");
+  job.context!.definitionAssessment!.inputKey = "outdated";
+  assert.ok(definitionProgress(p, coverage(p), [], [job]).areas[0]!.cells.every(c => c.state === "unassessed"));
+  const submission: Submission = { id: "saved-input", projectID: p.id, status: "queued", applied: false, auto: false, research: false,
+    submittedAt: "2026-12-07T10:00:00Z", input: { type: "note", text: "A new human choice", epicID: "project" } };
+  const original = JSON.stringify(submission);
+  const queued = definitionProgress(p, coverage(p), [submission]);
+  assert.equal(queued.state, "Process saved responses");
+  assert.equal(queued.responses.unfinished, 1);
+  assert.equal(queued.questions.answered, 0);
+  assert.equal(JSON.stringify(submission), original, "Observing an input cannot apply or complete it");
+  assert.equal(definitionProgress(p, coverage(p), [{ ...submission, archivedAt: submission.submittedAt }]).responses.unfinished, 0);
+  assert.equal(definitionProgress(p, coverage(p), [{ ...submission, status: "completed", applied: true }]).responses.unfinished, 0);
+});
+
+test("coverage grid preserves unknowns, stale scores and original evidence without upgrading findings", () => {
+  const p = fixture();
+  p.sources.push({ id: "human", kind: "initial", text: "Original intent", epicID: "project" });
+  p.assessments.push({ epicID: "project", atRevision: p.revision, confidence: "low", explanation: "Saved review", answerVersions: {},
+    checks: [{ dimension: "purpose", importance: "critical", status: "defined", evidenceIDs: ["human"], explanation: "Purpose settled" },
+      { dimension: "rules", importance: "important", status: "partial", evidenceIDs: ["human"], explanation: "Rules incomplete" }] });
+  const original = structuredClone(p);
+  const current = definitionProgress(p, coverage(p));
+  assert.equal(current.areas[0]!.cells.find(c => c.dimension === "purpose")!.state, "defined");
+  assert.equal(current.areas[0]!.cells.find(c => c.dimension === "rules")!.state, "partial");
+  assert.equal(current.areas[0]!.cells.find(c => c.dimension === "failures")!.state, "unknown");
+  assert.equal(current.state, "Definition needs detail");
+  p.revision++;
+  const stale = definitionProgress(p, coverage(p));
+  assert.ok(stale.areas[0]!.cells.every(c => c.state === "outdated"));
+  assert.equal(stale.areas[0]!.cells[0]!.status, "defined", "Earlier findings remain available behind Needs recheck");
+  assert.deepEqual(p.assessments, original.assessments);
+  assert.equal(stale.assessments.outdated, 1);
+  assert.equal(stale.assessments.criticalGaps, 0, "Earlier flags cannot be presented as current gaps");
+});
+
+test("snapshot comparison counts exact active changes, not edits, retired records or proposal volume", () => {
+  const before = fixture();
+  before.epics.push({ ...before.epics[0]!, id: "old", archived: true });
+  before.questions.push({ id: "q", text: "Choice", whyItMatters: "Behavior", options: [], status: "answered", sourceID: "a1", epicID: "project" });
+  before.requirements = [requirement("r", "proposed"), requirement("same", "accepted")];
+  const after = structuredClone(before); after.revision++;
+  after.questions[0]!.sourceID = "a2";
+  after.questions.push({ ...after.questions[0]!, id: "new", status: "pending" }, { ...after.questions[0]!, id: "retired", status: "retired" },
+    { ...after.questions[0]!, id: "archived", epicID: "old" });
+  after.requirements[0]!.statement = "Updated behavior"; after.requirements[0]!.status = "accepted";
+  after.requirements.push(requirement("new", "proposed"), requirement("archived", "accepted", "old"));
+  assert.deepEqual(definitionProgressChanges(before, after), { answersRecorded: 1, questionsAdded: 1, requirementsAdded: 1, requirementsUpdated: 1, decisionsRecorded: 1 });
+  assert.deepEqual(definitionProgressChanges(after, after), { answersRecorded: 0, questionsAdded: 0, requirementsAdded: 0, requirementsUpdated: 0, decisionsRecorded: 0 });
+  assert.throws(() => definitionProgressChanges(after, before), /snapshots/);
+  assert.throws(() => definitionProgressChanges(before, { ...after, id: "another-project" }), /snapshots/);
+});
+
+test("large repeated progress projections stay bounded by current records and preserve all evidence", () => {
+  const before = fixture();
+  before.requirements = Array.from({ length: 5000 }, (_, i) => requirement(`r${i}`, "accepted"));
+  const after = structuredClone(before); after.revision++;
+  after.requirements[4999]!.acceptance.push("One new scenario");
+  after.epics.push(...Array.from({ length: 200 }, (_, i) => ({ id: `area${i}`, title: `Area ${i}`, purpose: "", archived: false, dependencies: [] })));
+  const original = JSON.stringify(after);
+  const definition = coverage(after);
+  for (let visit = 0; visit < 12; visit++) {
+    assert.equal(definitionProgressChanges(before, after).requirementsUpdated, 1);
+    const view = definitionProgress(after, definition);
+    assert.equal(view.requirements.settled, 5000);
+    assert.equal(view.areas.length, 201);
+    assert.equal(view.areas.reduce((n, a) => n + a.cells.length, 0), 201 * 9);
+  }
+  assert.equal(JSON.stringify(after), original);
 });
