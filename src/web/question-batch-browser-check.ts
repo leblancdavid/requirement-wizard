@@ -32,7 +32,8 @@ const app = await startApp({ store, port: 0,
     if (hold && topics.length === 2) return new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
     return { ...empty(), questions: [{ epicID, text: `How should ${epicID} recover?`, whyItMatters: "Choose recovery behavior",
       evidenceIDs: [project.requirements.find(r => r.epicID === epicID)!.id],
-      options: [{ label: `Retry ${epicID}`, consequence: "Try again" }, { label: `Stop ${epicID}`, consequence: "Keep saved work" }] }] };
+      options: [{ label: `Retry ${epicID}`, consequence: "Try again" }, { label: `Stop ${epicID}`, consequence: "Keep saved work" },
+        { label: `Describe ${epicID} recovery`, consequence: "Give details" }] }] };
   } } });
 const browser = await chromium.launch();
 let diagnose: ReturnType<typeof browserDiagnostics> | undefined;
@@ -104,7 +105,15 @@ try {
   // Keep one question unanswered to exercise save-only partial batches and
   // queued corrections; complete batches now dispatch automatically.
   for (const question of store.get(p.id).questions.slice(0, 4)) {
+    await page.getByRole("button", { name: `Choose Describe ${question.epicID} recovery. Give details` }).click();
+    await expect(page.getByText(/Only the text below will be saved/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save response →", exact: true })).toBeDisabled();
+    await page.getByLabel("This wording is my complete answer.").check();
+    await expect(page.getByRole("button", { name: "Save response →", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Clear option text" }).click();
+    await expect(page.getByRole("button", { name: "Save response →", exact: true })).toBeDisabled();
     await page.getByRole("button", { name: new RegExp(`Choose Retry ${question.epicID}\\.`) }).click();
+    await expect(page.getByText(/Only the text below will be saved/)).toHaveCount(0);
     await page.getByRole("button", { name: "Save response →", exact: true }).click();
     await expect.poll(() => store.submissions(p.id).filter(s => s.input.type === "answer" && s.input.questionID === question.id).length).toBe(1);
     await expect(page.getByRole("heading", { name: question.text, exact: true })).toHaveCount(0);

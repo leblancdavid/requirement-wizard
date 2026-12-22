@@ -72,6 +72,7 @@ export const discoveryMetricsSchema = z.object({ format: z.literal(1), state: z.
   build: buildIdentificationSchema.optional(),
   epicDecisionTrace: epicDecisionTraceSchema.optional(),
   elapsedMs: duration, planningMs: duration.nullable(),
+  concurrentRequestOverlapMs: duration.optional(),
   planningDecisions: planningDecisionsSchema.nullable(),
   planningProgress: planningProgressSchema.optional(),
   answerIntegration: answerIntegrationSchema.optional(),
@@ -179,7 +180,7 @@ export function discoveryDiagnosticReport(rows: DiagnosticSource[], workspacePub
         throw new Error("Unsupported saved-response verification format. Upgrade the app; saved work was not overwritten.");
       const metrics = row.metrics === null ? null : discoveryMetricsSchema.parse(JSON.parse(row.metrics));
       const adapterMs = metrics?.state === "finished" && metrics.requests.every((request) => request.durationMs !== null)
-        ? metrics.requests.reduce((sum, request) => sum + request.durationMs!, 0) : null;
+        ? Math.max(0, metrics.requests.reduce((sum, request) => sum + request.durationMs!, 0) - (metrics.concurrentRequestOverlapMs ?? 0)) : null;
       if (row.packageID && !packages.has(row.packageID)) packages.set(row.packageID, `package-${packages.size + 1}`);
       const sections: Record<string, number> = {};
       const stored = row.sections === null ? {} : JSON.parse(row.sections) as Record<string, unknown>;

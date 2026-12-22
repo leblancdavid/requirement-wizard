@@ -512,6 +512,22 @@ test("diagnostics export retains clarification/inspection/comparison receipt pos
   } finally { await app.close(); db.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
+test("parallel request metrics preserve both durations and account for overlapping wall time", async () => {
+  let now = 0;
+  const measurement = new DiscoveryMeasurement(() => {}, () => now);
+  const context = { data: {}, manifest: { revision: 1, focusEpicID: null, characters: 2, budget: 48000, includedIDs: [], omittedIDs: [] } };
+  const signal = new AbortController().signal;
+  let finish!: () => void;
+  const first = measurement.request(() => new Promise<void>(resolve => { finish = resolve; }), context, signal);
+  now = 10;
+  await measurement.request(async () => { now = 30; }, context, signal);
+  now = 40;
+  finish(); await first;
+  measurement.finish();
+  assert.deepEqual(measurement.value.requests.map(r => r.durationMs), [40, 20]);
+  assert.equal(discoveryMetricsSchema.parse(measurement.value).concurrentRequestOverlapMs, 20);
+});
+
 test("slow metric writes and uninstrumented intervals are separately visible without changing adapter timings or recursively persisting", async () => {
   let time = 0, writes = 0; let persisted: unknown;
   const measurement = new DiscoveryMeasurement(value => { persisted = structuredClone(value); writes++; time += 2000; }, () => time);

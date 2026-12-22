@@ -1,5 +1,7 @@
 import type { DefinitionInterruption } from "../core/definition-interruption.js";
 
+export { suggestAnswerDetails } from "../core/interview.js";
+
 /** Presentation only: never infer saved work, retry safety or completion from error prose. */
 export function issueSummary(detail: string, fallback = "The app couldn’t finish this step."): string {
   if (/^OpenCode connection failed during (server startup|model catalog|input-capacity check|session creation|progress connection|model request|research evidence)\./.test(detail))

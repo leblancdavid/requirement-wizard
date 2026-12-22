@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { ProjectStore } from "../storage/store.js";
 import { projectSchema, reviewFingerprint, questionUpdateTargetsErrorMessage, type Analysis, type Project, type Job } from "../core/model.js";
 import { questionTargetDispatchSchema } from "../core/question-targets.js";
-import { submissionRequestLimit } from "../core/submission-stages.js";
+import { continueUnseenRequirements, submissionRequestLimit } from "../core/submission-stages.js";
 import { ContextBudgetError } from "../core/context.js";
 import { planExactTaskContext } from "../core/working-set.js";
 import { acceptSubmissionStage, planSubmissionStages, replaySubmissionStages, recoverSubmissionPermissions, recoverSubmissionCheckScope, recoverSubmissionLegacyStyle, submissionAllowance, submissionDraftSchema, submissionDraftRepair, submissionMaterials, submissionStageContext, submissionStep, submissionTotalSteps, submissionWorkSchema, submissionPublicationDraft } from "../core/submission-stages.js";
@@ -37,6 +37,7 @@ import { conflictGuideAttemptKey, nextAutomaticConflictGuide } from "../core/con
 import { expandedEvidence } from "../core/gap-retrieval.js";
 import { conflictGuideSchema, conflictGuideDecision, type ConflictGuide } from "../core/conflict-guide-schema.js";
 import { questionHelpPrompt } from "../runtime/discovery.js";
+import { OpenCodeDiscovery } from "../runtime/discovery.js";
 import { compactSubmissionLookupInventory } from "../core/submission-stages.js";
 
 function supplementalInventoryFixture(file = ":memory:") {
@@ -48,7 +49,8 @@ function supplementalInventoryFixture(file = ":memory:") {
   f.store.claimJob(job.id, Date.now() + 60000);
   let draft = replaySubmissionStages(m, w).draft;
   for (;;) {
-    packSubmissionVerification(m, w, draft);
+    // Reproduce a legacy paid verification with the duplicated inventory.
+    packSubmissionVerification(m, w, draft, false);
     const context = submissionStageContext(m, w, draft);
     if (context.manifest.submissionStage!.phase === "check" && submissionStep(w) >= submissionReadSteps(w) + 2) {
       const extra = m.records.filter(r => r.field === "sources" && !context.manifest.includedIDs.includes(r.record.id))
@@ -237,9 +239,11 @@ for (const scoped of [false, true]) test(`staged ${scoped ? "scoped" : "new"} an
       if (context.manifest.submissionStage.phase === "check") {
         checks++;
         assert.doesNotMatch(prompt, /NEW ANSWER-DERIVED REQUIREMENTS:/, "Never instruct a check to rewrite a frozen paid draft");
+        assert.doesNotMatch(prompt, /clicking an option saves only its label/);
         return { submissionCheck: { valid: true, reason: "Exact answer and all scenarios remain compatible." } };
       }
       reads++;
+      assert.match(prompt, /clicking an option saves only its label/);
       assert.match(prompt, /CONTINUOUS SPECIFICATION:/);
       assert.match(prompt, /do not ask for another approval merely to transcribe it/);
       assert.match(prompt, /requirements\[\] alone creates an unapproved proposal, even after all conflict checks pass/);
@@ -481,6 +485,46 @@ test(`fresh service uses linked originals without extra navigation and preserves
   } finally { f.store.close(); }
 });
 
+test("long interview chains seed whole answer pairs when the complete evidence tree exceeds the proposal allowance", () => {
+  const f = fixture(":memory:", "answer", false, 16, true);
+  const { store } = f;
+  try {
+    const prior = f.project.questions[0]!, notes = f.project.sources.filter(s => s.kind === "note");
+    const setup = store.beginJob(f.project.id, f.project.revision).job;
+    store.claimJob(setup.id, Date.now() + 60000);
+    store.finishJob(setup.id, { ...empty(), questions: [{ text: "Which reports can people save offline?", whyItMatters: "Determine local storage",
+      epicID: "inbox", evidenceIDs: [prior.id, prior.sourceID!, notes[0]!.id, notes[1]!.id],
+      options: [{ label: "List the reports", consequence: "Choose some" }, { label: "All reports", consequence: "Save every report" }] }] });
+    let p = store.get(f.project.id);
+    const q = p.questions.at(-1)!;
+    const queued = store.enqueue(p.id, { id: randomUUID(), auto: false, research: false, input: { type: "answer",
+      questionID: q.id, questionText: q.text, sourceID: null, reviewedRevision: p.revision, answer: { kind: "answer", text: q.options[0]!.label } } });
+    store.applyQueued(p.id, [queued.id]);
+    p = store.get(p.id);
+    const item = store.submissions(p.id).find(s => s.id === queued.id)!;
+    const m = submissionMaterials(p, item, { ...f.task, recordIDs: [item.appliedSourceID!, q.id] });
+    const baseline = planSubmissionStages(m, { proposalFirst: true, answerFirst: true });
+    const w = planSubmissionStages(m, { proposalFirst: true, answerFirst: true, linkedQuestionSupport: true });
+    assert.equal(w.proposalRead?.seedPolicy, "linked-answer-pairs-v1");
+    assert.deepEqual(w.batches, baseline.batches);
+    const draft = replaySubmissionStages(m, w).draft, context = submissionStageContext(m, w, draft);
+    for (const id of [prior.id, prior.sourceID!]) assert.ok(context.manifest.includedIDs.includes(id));
+    for (const note of notes) assert.ok(context.manifest.omittedIDs.includes(note.id));
+    assert.match(discoveryPrompt(p, context), /"possibleLoop":true/);
+    const job = store.beginJob(p.id, p.revision).job;
+    store.claimJob(job.id, Date.now() + 60000);
+    w.attempts++;
+    acceptSubmissionStage(m, w, draft, { submissionEvidence: { recordIDs: [notes[0]!.id] } }, job);
+    store.checkpointSubmission(job.id, w, submissionStageContext(m, w, draft).manifest);
+    store.failJob(job.id, "interrupted", "Paused after paid lookup");
+    const state = continuationState(p, store.jobs(p.id), store.submissions(p.id), revision => store.get(p.id, revision));
+    const wire = renderWorkspace(p, undefined, state);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 88);
+    assert.deepEqual(decodePortable(wire, p.model).continuation.jobs.find(j => j.id === job.id)!.submissionWork, w);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 87 }) }, p.model), /format 88/);
+  } finally { store.close(); }
+});
+
 test("linked-question checkpoints survive reopen and portable recovery without repeating a paid proposal; future seed policy rolls back upgrade", async () => {
   const directory = mkdtempSync(resolve(".reqwizit-state/tests/seed-upgrade-")), file = join(directory, "state.sqlite");
   const f = fixture(file, "answer", false, 19, false, undefined, true, false, true);
@@ -500,7 +544,7 @@ test("linked-question checkpoints survive reopen and portable recovery without r
     const future = JSON.parse(payload); future.submissionWork.proposalRead.seedPolicy = "future-seed";
     const futurePayload = JSON.stringify(future);
     db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(futurePayload, job.id);
-    db.exec("DELETE FROM migration_history WHERE version=120; DROP INDEX startup_jobs_submission_seed_policy; PRAGMA user_version=119;");
+    db.exec("DELETE FROM migration_history WHERE version>=120; DROP INDEX startup_jobs_submission_seed_policy; PRAGMA user_version=119;");
     db.close();
     assert.throws(() => new ProjectStore(file), /literal|seed/i);
     const failed = new Database(file);
@@ -2968,6 +3012,254 @@ test("pre-upgrade 36k schedules reopen twice and resume with exact paid receipts
       } finally { store.close(); }
     }
   } finally { if (!closed) f.store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("large verification moves duplicate inventory to the dispatch schema and preserves paid v1 checks across upgrade", () => {
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/verification-upgrade-")), file = join(directory, "state.sqlite");
+  const f = supplementalInventoryFixture(file);
+  let store = f.store;
+  try {
+    const { m, draft } = f, original = structuredClone(f.w);
+    assert.equal(original.verification!.policy, "frozen-draft-exact-packing-v1");
+    assert.equal(packSubmissionVerification(m, f.w, draft), false);
+    assert.deepEqual(f.w, original);
+    const w = structuredClone(original);
+    w.receipts.length = w.verification!.fromReceipt;
+    delete w.verification;
+    w.attempts = 0;
+    assert.deepEqual(replaySubmissionStages(m, w).draft, draft);
+    assert.ok(packSubmissionVerification(m, w, draft));
+    const plan = submissionWorkSchema.parse(w).verification!;
+    assert.equal(plan.policy, "frozen-draft-schema-inventory-v2");
+    assert.ok(plan.batches.length < original.verification!.batches.length);
+    assert.deepEqual(new Set(plan.batches.flat()), new Set(original.verification!.batches.flat()));
+    const context = submissionStageContext(m, w, draft);
+    assert.ok(context.manifest.characters <= 96000 - 8192 + 128);
+    assert.equal(decodeWire(context.data).submissionStage.availableEvidenceIDs, undefined);
+    const prompt = discoveryPrompt(f.project, context);
+    for (const id of m.evidenceIDs) assert.ok(prompt.includes(id));
+    const changed = structuredClone(w);
+    changed.verification!.policy = "frozen-draft-exact-packing-v1";
+    assert.throws(() => replaySubmissionStages(m, changed), /verification plan/);
+    store.close();
+    const db = new Database(file);
+    const paid = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(f.job.id) as { payload: string }).payload;
+    db.exec("DELETE FROM migration_history WHERE version>=121; DROP INDEX startup_jobs_submission_verification; PRAGMA user_version=120;");
+    const future = JSON.parse(paid);
+    future.submissionWork.verification.policy = "future";
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), f.job.id);
+    db.close();
+    assert.throws(() => new ProjectStore(file), /policy|enum/i);
+    const restore = new Database(file);
+    assert.equal(restore.pragma("user_version", { simple: true }), 120);
+    restore.prepare("UPDATE jobs SET payload=? WHERE id=?").run(paid, f.job.id);
+    restore.close();
+    for (let i = 0; i < 2; i++) {
+      store = new ProjectStore(file);
+      assert.deepEqual(store.getJob(f.job.id).submissionWork, original);
+      store.close();
+    }
+    store = new ProjectStore(file);
+    const job = store.beginJob(f.project.id, f.project.revision).job;
+    store.claimJob(job.id, Date.now() + 60000);
+    w.attempts++;
+    acceptSubmissionStage(m, w, draft, { submissionCheck: { valid: true, reason: "Fixture evidence checked" } }, job);
+    store.checkpointSubmission(job.id, w, submissionStageContext(m, w, draft).manifest);
+    store.failJob(job.id, "interrupted", "Fixture pause after first check");
+    const state = continuationState(f.project, store.jobs(f.project.id), store.submissions(f.project.id), revision => store.get(f.project.id, revision));
+    const wire = renderWorkspace(f.project, undefined, state);
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 87);
+    const retained = decodePortable(wire, f.project.model).continuation.jobs.find(j => j.id === job.id)!.submissionWork!;
+    assert.deepEqual(retained, w);
+    assert.deepEqual(replaySubmissionStages(m, retained).draft, draft);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 86 }) }, f.project.model), /format 87/);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("incremental verification keeps exact paid contexts only for edits confined to unseen requirements", () => {
+  const f = fixture(":memory:", "answer", false, 12);
+  try {
+    const p = structuredClone(f.project);
+    for (let i = 0; i < 36; i++) p.requirements.push({ ...p.requirements[0]!, id: `rule-${i}`,
+      epicID: "project", statement: randomBytes(4000).toString("hex"), status: "accepted" });
+    const original = submissionMaterials(p, f.item, f.task);
+    const w = planSubmissionStages(original, { proposalFirst: true, answerFirst: true });
+    const job = f.store.beginJob(p.id, p.revision).job;
+    let { draft } = replaySubmissionStages(original, w);
+    w.attempts++;
+    draft = acceptSubmissionStage(original, w, draft, f.output(), job).draft;
+    assert.ok(packSubmissionVerification(original, w, draft));
+    w.attempts++;
+    acceptSubmissionStage(original, w, draft, { submissionCheck: { valid: true, reason: "Exact originals checked" } }, job);
+    const candidate = structuredClone(p);
+    candidate.revision++;
+    const id = w.verification!.batches.slice(1).flat().find(id => id.startsWith("rule-"))!;
+    const edited = candidate.requirements.find(r => r.id === id)!;
+    edited.rationale = "Changed explanation.";
+    const current = submissionMaterials(candidate, f.item, f.task);
+    const next = continueUnseenRequirements(original, current, w)!;
+    assert.deepEqual(next.receipts, w.receipts);
+    assert.notEqual(next.planKey, w.planKey);
+    assert.deepEqual(replaySubmissionStages(current, next).draft, draft);
+    assert.ok(next.verification!.batches.slice(1).flat().includes(id));
+    edited.status = "needs-review";
+    assert.equal(continueUnseenRequirements(original, submissionMaterials(candidate, f.item, f.task), w), undefined);
+    edited.status = "accepted";
+    candidate.requirements[0]!.statement += " Changed pin.";
+    assert.equal(continueUnseenRequirements(original, submissionMaterials(candidate, f.item, f.task), w), undefined);
+  } finally { f.store.close(); }
+});
+
+for (const failure of [0, 2, 3, "cancel"] as const) test(`independent checks commit in order and retain paid replies across interruption (failure ${failure})`, async () => {
+  const f = fixture(":memory:", "answer", false, 36);
+  const { store, project: p } = f;
+  try {
+    const steps: number[] = [];
+    let active = 0, peak = 0;
+    const controller = new AbortController();
+    const run = (fail: number | "cancel") => new DiscoveryService(store, { parallelVerification: true,
+      async analyze(project, options) {
+        const step = options.context.manifest.submissionStage!.step;
+        steps.push(step);
+        peak = Math.max(peak, ++active);
+        try {
+          if (step === 2) await new Promise(resolve => setImmediate(resolve));
+          if (step === 2 && fail === "cancel") controller.abort();
+          if (step === fail) throw new Error("fixture interruption");
+          return await adapter(f).analyze(project, options);
+        } finally { active--; }
+      },
+    }).analyze(p.id, p.revision, { ...f.task, submissionIDs: [f.item.id], research: false, signal: fail === "cancel" ? controller.signal : undefined });
+    let result = await run(failure || -1);
+    assert.equal(peak, 2, result.diagnostic);
+    if (failure) {
+      assert.equal(result.status, failure === "cancel" ? "cancelled" : "failed");
+      assert.deepEqual(steps, [0, 1, 2, 3]);
+      const work = result.submissionWork!;
+      assert.equal(work.attempts, 1);
+      if (failure !== 3) {
+        assert.ok(work.verification!.ahead?.response);
+        const wire = renderWorkspace(p, undefined, continuationState(p, store.jobs(p.id), store.submissions(p.id), r => store.get(p.id, r)));
+        assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 90);
+        assert.deepEqual(decodePortable(wire, p.model).continuation.jobs.find(j => j.id === result.id)!.submissionWork, work);
+        assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 89 }) }, p.model), /format 90/);
+        const corrupt = structuredClone(work);
+        corrupt.verification!.ahead!.contextKey = "0".repeat(64);
+        assert.throws(() => replaySubmissionStages(submissionMaterials(p, f.item, work.task, undefined, work.supportPolicy), corrupt), /parallel verification/);
+      }
+      result = await run(-1);
+      assert.equal(result.submissionWork!.receipts[failure === "cancel" ? 2 : failure]!.attempt, 2);
+    }
+    assert.equal(result.status, "completed", result.diagnostic);
+    const work = result.submissionWork!;
+    assert.equal(work.verification!.ahead, undefined);
+    assert.deepEqual(work.receipts.map(r => r.step), Array.from({ length: submissionTotalSteps(work) }, (_, i) => i));
+    assert.equal(steps.length, work.receipts.length + Number(!!failure));
+    assert.equal(steps.filter(s => s === 3).length, failure === 3 ? 2 : 1);
+  } finally { store.close(); }
+});
+
+test("capacity-checked frozen verification reduces requests only after every complete prompt fits and survives recovery", async () => {
+  const directory = mkdtempSync(resolve(".reqwizit-state/tests/model-capacity-")), file = join(directory, "state.sqlite");
+  const f = fixture(file, "answer", false, 24);
+  let store = f.store, open = true;
+  try {
+    const p = f.project;
+    const job = store.beginJob(p.id, p.revision).job;
+    store.claimJob(job.id, Date.now() + 60000);
+    const planned: string[] = [];
+    const dispatches: string[] = [];
+    let capacity = 340000;
+    const runtime = new OpenCodeDiscovery("fixture", async () => ({
+      directory: "fixture", close: async () => {}, client: {
+        provider: { list: async () => ({ verificationBytes: capacity, data: {
+          connected: ["openai"], all: [{ id: "openai", models: { fixture: { name: "Fixture" } } }] } }) },
+        session: { create: async () => { dispatches.push("session"); return { data: { id: "fixture" } }; },
+          prompt: async () => { dispatches.push("prompt"); return { data: { info: { providerID: "openai", modelID: "fixture" },
+            parts: [{ type: "text", text: "{}" }] } }; } },
+        event: { subscribe: async () => ({ stream: (async function* () {})() }) },
+      },
+    }) as never);
+    const paused = await runSubmissionStages(store, { async analyze(project, options) {
+      if (options.context.manifest.submissionStage!.phase === "read") {
+        await runtime.analyze(project, { ...options, onSession() {}, onVerificationCapacity: fits =>
+          options.onVerificationCapacity!(candidate => {
+            assert.equal(candidate.manifest.budget, 160000);
+            assert.ok(candidate.manifest.characters <= 160000);
+            planned.push(discoveryPrompt(project, candidate));
+            return fits(candidate);
+          }) });
+        return adapter(f).analyze(project, options);
+      }
+      assert.equal(discoveryPrompt(project, options.context), planned[0]);
+      assert.ok(options.context.manifest.characters > 96000);
+      capacity = 0;
+      await assert.rejects(runtime.analyze(project, options), /cannot safely fit/);
+      assert.deepEqual(dispatches, ["session", "prompt"]);
+      capacity = 340000;
+      await runtime.analyze(project, { ...options, onSession() {} });
+      assert.deepEqual(dispatches, ["session", "prompt", "session", "prompt"]);
+      return { submissionCheck: { valid: true, reason: "First complete check" } };
+    } }, p, job, f.item, f.task, { signal: AbortSignal.timeout(30000), research: false, limits: { requests: 2, durationMs: 30000 } });
+    assert.equal(paused.status, "interrupted");
+    const work = paused.submissionWork!, v = work.verification!;
+    const m = submissionMaterials(p, f.item, work.task, undefined, work.supportPolicy);
+    assert.equal(v.largeCheck?.characters, 160000);
+    assert.equal(planned.length, v.batches.length);
+    const base = structuredClone(work);
+    base.receipts.length = v.fromReceipt;
+    delete base.verification;
+    const { draft } = replaySubmissionStages(m, base);
+    const denied = structuredClone(base);
+    let count = 0;
+    packSubmissionVerification(m, denied, draft, true, () => ++count !== planned.length);
+    assert.equal(count, planned.length);
+    packSubmissionVerification(m, base, draft);
+    assert.deepEqual(denied, base);
+    assert.ok(submissionTotalSteps(work) < submissionTotalSteps(denied));
+    assert.deepEqual(v.batches.flat().sort(), work.batches.flat().filter(id => !m.pins.has(id)).sort());
+    const changed = structuredClone(work);
+    changed.verification!.largeCheck!.modelID = "another";
+    assert.throws(() => replaySubmissionStages(m, changed), /verification plan/);
+    const wire = renderWorkspace(p, undefined, continuationState(p, store.jobs(p.id), store.submissions(p.id), rev => store.get(p.id, rev)));
+    assert.equal(JSON.parse(wire["state.json"]!).formatVersion, 89);
+    assert.deepEqual(decodePortable(wire, p.model).continuation.jobs.find(j => j.id === job.id)!.submissionWork, work);
+    assert.throws(() => decodePortable({ ...wire, "state.json": JSON.stringify({ ...JSON.parse(wire["state.json"]!), formatVersion: 88 }) }, p.model), /format 89/);
+    store.close(); open = false;
+    const db = new Database(file);
+    db.exec("DELETE FROM migration_history WHERE version>=124; PRAGMA user_version=123;");
+    const saved = (db.prepare("SELECT payload FROM jobs WHERE id=?").get(job.id) as { payload: string }).payload;
+    const future = JSON.parse(saved);
+    future.submissionWork.verification.largeCheck.characters = 200000;
+    db.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(future), job.id);
+    db.close();
+    assert.throws(() => new ProjectStore(file), /literal|160000/);
+    const restore = new Database(file);
+    assert.equal(restore.pragma("user_version", { simple: true }), 123);
+    restore.prepare("UPDATE jobs SET payload=? WHERE id=?").run(saved, job.id);
+    restore.close();
+    const upgraded = new ProjectStore(file);
+    upgraded.close();
+    const prior = new Database(file);
+    prior.exec("DELETE FROM migration_history WHERE version>=125; PRAGMA user_version=124;");
+    const badReservation = JSON.parse(saved);
+    badReservation.submissionWork.verification.ahead = { format: 2 };
+    prior.prepare("UPDATE jobs SET payload=? WHERE id=?").run(JSON.stringify(badReservation), job.id);
+    prior.close();
+    assert.throws(() => new ProjectStore(file), /literal|format/);
+    const rolledBack = new Database(file);
+    assert.equal(rolledBack.pragma("user_version", { simple: true }), 124);
+    rolledBack.prepare("UPDATE jobs SET payload=? WHERE id=?").run(saved, job.id);
+    rolledBack.close();
+    for (let i = 0; i < 2; i++) {
+      store = new ProjectStore(file); open = true;
+      const retained = store.getJob(job.id).submissionWork!;
+      assert.deepEqual(retained, work);
+      assert.deepEqual(replaySubmissionStages(m, retained).draft, draft);
+      assert.equal(submissionStageContext(m, retained, draft).manifest.budget, 160000);
+      store.close(); open = false;
+    }
+  } finally { if (open) store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("frozen verification repacking saves checks while retaining every exact record, original reads and failure gates", async () => {

@@ -12,7 +12,7 @@ import { safeMessage } from "../runtime/contract.js";
 import { explorationResponseSchema, explorationResponseV3Schema } from "../core/specification-exploration.js";
 import { designExplorationSchema, designReportSchema, type DesignExploration } from "../core/design-exploration.js";
 import { importLegacyOpportunityTopics, opportunityReviewSchema } from "../core/design-opportunities.js";
-import { designCollectionLimits, sustainedDesignCollectionLimits, designCollectionReceiptSchema } from "../core/design-collection.js";
+import { designCollectionLimits, sustainedDesignCollectionLimits, singleDesignReviewLimits, designCollectionReceiptSchema } from "../core/design-collection.js";
 import { collectDesignQuestions } from "./design-collection.js";
 import type { DesignProgressSummary } from "../core/design-progress.js";
 
@@ -33,7 +33,7 @@ type Receipt = z.infer<typeof receiptSchema>;
 const packetIDSchema = z.string().regex(/^spec-review-[a-zA-Z0-9_-]+$/);
 export const designStartSchema = z.object({ requestID: z.string().uuid(), revision: z.number().int().positive(),
   consent: z.literal(true), questionTarget: z.number().int().min(1).max(50),
-  collectionPolicy: z.enum(["target-collection-v1", "target-collection-v2"]).optional(),
+  collectionPolicy: z.enum(["single-review", "target-collection-v1", "target-collection-v2"]).optional(),
   focusEpicID: z.string().min(1).max(500).optional(), previousReport: explorationSourceSchema.optional() }).strict();
 const designHeadSchema = z.object({ format: z.literal(1), projectID: z.string(), requestID: z.string().uuid(),
   checkpointReport: explorationSourceSchema.optional(), checkpointRevision: z.number().int().positive().optional() }).strict();
@@ -111,7 +111,8 @@ export class BrowserSpecificationExploration {
       ...(previousReport ? { previousReport } : {}) },
     { format: collect ? 3 : 2, maxQuestions: Math.min(5, input.questionTarget - pending), ...(input.focusEpicID ? { focusEpicID: input.focusEpicID } : {}) },
     collect ? { questionTarget: input.questionTarget, pendingAtStart: pending,
-      limits: input.collectionPolicy === "target-collection-v2" ? sustainedDesignCollectionLimits : designCollectionLimits } : undefined);
+      limits: input.collectionPolicy === "single-review" ? singleDesignReviewLimits
+        : input.collectionPolicy === "target-collection-v2" ? sustainedDesignCollectionLimits : designCollectionLimits } : undefined);
   }
   async publishSavedDesign(projectID: string, requestID: string) {
     if (this.active(projectID)) throw new Error("Stop the active review before recovering saved questions.");
@@ -184,7 +185,7 @@ export class BrowserSpecificationExploration {
   }
   async start(projectID: string, raw: unknown, design?: DesignExploration, collection?: {
     questionTarget: number; pendingAtStart: number;
-    limits: { maxRounds: 50; maxEmptyRounds?: 3; durationMs: number };
+    limits: { maxRounds: 1 | 50; maxEmptyRounds?: 3; durationMs: number };
   }) {
     const input = browserExplorationStartSchema.parse(raw);
     if (this.closing) throw new Error("Specification review service is closing.");

@@ -6,10 +6,11 @@ import { ConnectionManager, connectionError } from "./connections.js";
 import { generate, ProviderError, providerStage } from "./chatgpt.js";
 import { verifyDefinitionReviewScopeContext } from "../core/definition-review-scope.js";
 import { verifyDefinitionMixedReviewContext } from "../core/definition-mixed-review.js";
-import {needsJointInputAdmission,JointInputCapacityError} from "../runtime/input-capacity.js";
+import {needsJointInputAdmission,needsVerificationAdmission,JointInputCapacityError} from "../runtime/input-capacity.js";
 
 /** Explicit selection dispatch: a disconnected direct account never falls back to OpenCode. */
 export class ConnectedDiscovery implements DiscoveryAdapter {
+  get parallelVerification() { return this.legacy.parallelVerification; }
   beginAction(signal: AbortSignal) { return this.legacy.beginAction?.(signal) ?? (async () => {}); }
   async close() { await this.legacy.close?.(); }
   async recoverAnswerGroup(project: Project, options: Parameters<NonNullable<DiscoveryAdapter["recoverAnswerGroup"]>>[1]) {
@@ -30,6 +31,7 @@ export class ConnectedDiscovery implements DiscoveryAdapter {
       verifyDefinitionReviewScopeContext(project, options.context);
     }
     if (!project.model.connectionID) return this.legacy.analyze(project, options);
+    if (needsVerificationAdmission(options.context)) throw new ProviderError("Large saved-answer checks require the original capacity-checked OpenCode model.");
     if(needsJointInputAdmission(options.context))throw new JointInputCapacityError("larger joint packets are not qualified for the selected direct-provider route.");
     if (options.research) throw new ProviderError("Direct ChatGPT research is not available yet. Turn off targeted research in Settings before exploring.");
     return this.direct(project, options, options.scan ? scanPrompt(project, options.context) : discoveryPrompt(project, options.context, false));

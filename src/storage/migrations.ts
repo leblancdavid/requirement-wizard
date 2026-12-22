@@ -609,6 +609,20 @@ const migrations = [{ version: 2, name: "execution-schema-and-assessment-identit
   db.exec(`CREATE INDEX IF NOT EXISTS startup_jobs_submission_seed_policy ON jobs
     ((json_extract(payload, '$.submissionWork.proposalRead.seedPolicy')))
     WHERE json_type(payload, '$.submissionWork.proposalRead.seedPolicy') IS NOT NULL;`);
+} }, { version: 121, name: "frozen-check-schema-inventory", apply(db: Database.Database) {
+  // Preserve existing plans verbatim. Validate both layouts through the same
+  // startup reader without scanning unrelated jobs on every subsequent open.
+  db.exec(`CREATE INDEX IF NOT EXISTS startup_jobs_submission_verification ON jobs
+    ((json_extract(payload, '$.submissionWork.verification.policy')))
+    WHERE json_type(payload, '$.submissionWork.verification') IS NOT NULL;`);
+} }, { version: 122, name: "question-example-drafts", apply() {
+  // Reader fence for the new help action. No historical help or evidence rewrite.
+} }, { version: 123, name: "linked-answer-pair-proposals", apply() {
+  // Reuse the exact proposal seed index and transactional startup validation.
+} }, { version: 124, name: "model-bound-verification-capacity", apply() {
+  // Reader fence; indexed verification validation below rejects future limits.
+} }, { version: 125, name: "independent-verification-receipt", apply() {
+  // Indexed verification validation also covers the reserved second attempt.
 } }];
 
 /** Ordered, synchronous, transactional startup upgrades; never performs model calls
@@ -795,7 +809,7 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       THEN json_extract(payload, '$.submissionWork.proposalRead.seedPolicy') END AS policy
       FROM jobs INDEXED BY startup_jobs_submission_seed_policy
       WHERE json_type(payload, '$.submissionWork.proposalRead.seedPolicy') IS NOT NULL`).iterate() as Iterable<{ policy: string | null }>) {
-      z.literal("linked-question-originals-v1").parse(row.policy);
+      z.enum(["linked-question-originals-v1", "linked-answer-pairs-v1"]).parse(row.policy);
     }
     for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.packetPolicy') AS BLOB)) <= 4096
       THEN json_extract(payload, '$.submissionWork.packetPolicy') END AS policy
@@ -805,7 +819,7 @@ export function migrateDatabase(db: Database.Database, progress?: StartupProgres
       submissionWorkSchema.shape.packetPolicy.unwrap().parse(JSON.parse(row.policy));
     }
     for (const row of db.prepare(`SELECT CASE WHEN length(CAST(json_extract(payload, '$.submissionWork.verification') AS BLOB)) <= 4194304
-      THEN json_extract(payload, '$.submissionWork.verification') END AS verification FROM jobs
+      THEN json_extract(payload, '$.submissionWork.verification') END AS verification FROM jobs INDEXED BY startup_jobs_submission_verification
       WHERE json_type(payload, '$.submissionWork.verification') IS NOT NULL`).iterate() as Iterable<{ verification: string | null }>) {
       if (!row.verification) throw new Error("Unsupported saved-response verification plan. Saved work was not overwritten.");
       submissionWorkSchema.shape.verification.unwrap().parse(JSON.parse(row.verification));

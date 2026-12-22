@@ -2,6 +2,8 @@ import { OpenCode, ClientError, type OpenCodeClient, type SessionMessageInfo, ty
 import { safeMessage } from "./contract.js";
 import { runtimeFetch, runtimeOperation, transportCode } from "./http.js";
 import { createHash } from "node:crypto";
+import { verificationPromptBytes } from "./input-capacity.js";
+import type { Project } from "../core/model.js";
 
 /** Strict read-only, no-tools completed-session contract. Never prompts. */
 export function completedAnswerGroupResponse(history: SessionMessageInfo[], prompt: string, model: { providerID: string; modelID: string }) {
@@ -93,11 +95,12 @@ export function runtimeClient(native: OpenCodeClient, directory: string) {
       return { data: { permission: config.flatMap((entry) => entry.type === "document" ? entry.info.permissions ?? [] : []) } };
     } },
     provider: {
-      list: async (_input = {}, options: Options = {}) => {
+      list: async (input: { capacityFor?: Project["model"] } = {}, options: Options = {}) => {
         // V2 initializes active providers while loading the model catalog.
         const models = await native.model.list({ location }, options);
         const [providers, integrations] = await Promise.all([native.provider.list({ location }, options), native.integration.list({ location }, options)]);
-        return { data: { connected: providers.data.filter((p) => p.activation !== "disabled" && (p.activation === "enabled" || integrations.data.some((i) => i.id === (p.integrationID ?? p.id) && i.connections.length))).map((p) => p.id),
+        return { ...(input.capacityFor ? { verificationBytes: verificationPromptBytes(input.capacityFor, models.data) } : {}),
+          data: { connected: providers.data.filter((p) => p.activation !== "disabled" && (p.activation === "enabled" || integrations.data.some((i) => i.id === (p.integrationID ?? p.id) && i.connections.length))).map((p) => p.id),
           all: providers.data.map((p) => ({ id: p.id, name: p.name, models: Object.fromEntries(models.data.filter((m) => m.providerID === p.id && m.enabled).map((m) => [m.id, { name: m.name }])) })) } };
       },
       auth: async () => ({ data: Object.fromEntries((await native.integration.list({ location })).data.map((i) => [i.id, i.methods.map((m) => ({ type: m.type, label: "label" in m ? m.label : m.type }))])) }),

@@ -55,7 +55,8 @@ export function importLegacyOpportunityTopics(pass: ExplorationPass, raw: unknow
     reviews: (legacy.scenarioReviews ?? []).map(({ featureID, explanation, outcome }) => ({ featureID, topic: explanation, outcome, report })) }) };
 }
 
-/** Metadata-only priority: least visited first, then thinly specified, stable ties.
+/** Metadata-only priority: least visited first, then unrepresented features,
+ * review needs and feature interactions, then thinly specified, stable ties.
  * No evidence-body scan, history lookup, inferred completeness or feature exclusion. */
 export function planOpportunityFocus(project: Project, pass: ExplorationPass, focusFeatureID?: string): OpportunityFocus {
   if ((pass.opportunities?.reviews.length ?? 0) > 197)
@@ -63,11 +64,17 @@ export function planOpportunityFocus(project: Project, pass: ExplorationPass, fo
   const visits = new Map<string, number>(), requirements = new Map<string, number>();
   for (const item of [...pass.reviewed, ...pass.opportunities?.reviews ?? []])
     visits.set(item.featureID, (visits.get(item.featureID) ?? 0) + 1);
-  for (const item of project.requirements) if (item.status !== "rejected")
+  const review = new Set<string>();
+  for (const item of project.requirements) if (item.status !== "rejected") {
     requirements.set(item.epicID, (requirements.get(item.epicID) ?? 0) + 1);
+    if (item.status === "needs-review") review.add(item.epicID);
+  }
   const features = project.epics.filter(e => !e.archived && (!focusFeatureID || e.id === focusFeatureID));
   if (!features.length) throw new Error("Choose an active feature for Design exploration.");
   features.sort((a, b) => (visits.get(a.id) ?? 0) - (visits.get(b.id) ?? 0)
+    || Number(requirements.has(a.id)) - Number(requirements.has(b.id))
+    || Number(review.has(b.id)) - Number(review.has(a.id))
+    || Number(!!b.dependencies.length) - Number(!!a.dependencies.length)
     || (requirements.get(a.id) ?? 0) - (requirements.get(b.id) ?? 0));
   return { featureIDs: features.slice(0, 8).map(e => e.id) };
 }

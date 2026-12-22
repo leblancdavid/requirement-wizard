@@ -190,7 +190,66 @@ the separate **Download Design discovery report** under **Technical processing
 controls and retained preferences → Question discovery diagnostics**; its
 download URL remains valid long enough for the browser to start.
 
-Normal updated **Discover/Find more** sends an explicit target-collection grant.
+For interpreted OpenCode projects with Design discovery enabled, **Discover**
+defaults to **Quick** when opening a project. It runs one review, publishes up
+to five new questions (50 pending maximum in scope), and stops even on an empty
+result. The last numeric target remains available. When there are no questions
+to answer, Design offers the appropriate next step for saved answers or pending
+specification decisions. Idle requirement lists index open question links once
+for display; applying a decision still checks the full current evidence.
+
+Selecting an answer option saves its label. New Design and staged question
+prompts ask for choices that state an actual answer. If a saved option sounds
+like a request for details (for example, “List the resources”), the editor
+suggests entering those details. The hint never blocks saving or changes history.
+
+### Working through a repeated question
+
+Open the question, or use **Previous answers → Edit answer**. Check **Related
+answers and accepted rules** for linked decisions. A similarity notice is a
+prompt to compare the wording; it cannot dismiss a question or decide whether
+two choices are equivalent. Original response text is shown even when an old
+option was an instruction to supply details.
+
+**Draft an example** requests one hypothetical answer with assumptions. It
+uses the saved question, current answer when present, up to eight linked
+question/answer pairs and three linked accepted rules. It excludes unsaved
+edits, other help and broader constraints. **Help me decide** still requires
+the full advisory evidence. Both paths stop before inference above 48,000
+characters. Example drafts cannot approve a requirement or resolve a conflict.
+
+**Show saved example** reopens a current example in loaded help history without
+another request. **Use as editable draft** is available only for the current
+revision with an empty, unchanged **My answer** field. To replace a previous
+answer, clear the editor first. Review the assumptions and edit before saving.
+Only explicit saving submits the response through normal verification.
+
+### Verification size
+
+If a saved answer consists of a choice such as “List all three collectors
+now”, open **Design → Needs attention → Edit answer**. Supply the list and
+save changes. **Clear option text** clears only the editable field; it leaves
+the saved answer in history. **Draft an example** can suggest a starting
+point. Review it before saving. For an instruction that genuinely describes
+the intended product behavior, confirm that the wording is complete.
+
+After drafting a saved answer or review, Reqwizit can combine verification
+checks when the selected OpenCode OpenAI model has room. Progress shows the
+actual evidence limit: 96,000 characters normally, up to 160,000 when doing
+so saves requests and every planned prompt fits. The same evidence remains
+mandatory. This does not expand question help, discovery or proposal limits.
+If capacity drops after a larger plan is saved, dispatch stops before sending
+an oversized prompt. Completed work stays saved.
+
+For repacked saved-answer and review checks, the owned OpenCode OpenAI route
+starts with one check, then can run two at a time after a successful verdict.
+Both count toward the request limit. If one check rejects the draft, another
+may already have consumed allowance. Results apply in order and publication
+still requires every check. Extra evidence requests return processing to one
+at a time. A failed request stops the run; continuing explicitly retains valid
+replies and spent attempts.
+
+Selecting a numbered target authorizes a longer search on **Discover**.
 It continues through new-area reviews until the selected pending-question count
 is reached, Stop is pressed, or a safety stop occurs (50 reviews, 15 minutes,
 exhausted memory, failure or stale input). New v2 grants continue past consecutive

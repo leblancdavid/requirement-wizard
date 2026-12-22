@@ -12,6 +12,8 @@ export class DiscoveryMeasurement {
     planningDecisions: null, initialContext: null, requests: [], build: applicationBuildIdentification() };
   private readonly started: number;
   private lastRequestEnd?: number;
+  private active = 0;
+  private overlapStart = 0;
   private persistenceMs = 0;
   constructor(private readonly save: (value: DiscoveryMetrics) => void, private readonly now = () => performance.now()) {
     this.started = this.now(); this.checkpoint();
@@ -76,7 +78,8 @@ export class DiscoveryMeasurement {
       context: this.bookkeeping("requestContext", () => contextDiagnostics(context)) };
     this.value.requests.push(request); this.checkpoint();
     const start = this.now();
-    request.gapBeforeMs = start - (this.lastRequestEnd ?? this.started);
+    request.gapBeforeMs = this.active ? 0 : start - (this.lastRequestEnd ?? this.started);
+    if (this.active++ === 1) this.overlapStart = start;
     try {
       const raw = await captureRuntimeTimings(run, value => { request.runtimeMs = value; });
       request.outcome = "returned";
@@ -87,7 +90,13 @@ export class DiscoveryMeasurement {
           || "answerGroupDraft" in raw || "answerGroupRepair" in raw || "answerGroupKeep" in raw || "answerGroupCheck" in raw ? "analysis" : "other" : "other";
       return raw;
     } catch (error) { request.outcome = signal.aborted ? "cancelled" : "failed"; throw error; }
-    finally { this.lastRequestEnd = this.now(); request.durationMs = this.lastRequestEnd - start; this.checkpoint(); }
+    finally {
+      this.lastRequestEnd = this.now();
+      request.durationMs = this.lastRequestEnd - start;
+      if (--this.active === 1) this.value.concurrentRequestOverlapMs =
+        (this.value.concurrentRequestOverlapMs ?? 0) + this.lastRequestEnd - this.overlapStart;
+      this.checkpoint();
+    }
   }
   finish() {
     if (this.value.state === "finished") return;

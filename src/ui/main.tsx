@@ -6,6 +6,8 @@ import { definitionClarificationInputs } from "../core/definition-clarification-
 import type { Job, Project, Submission } from "../core/model.js";
 import type { DefinitionCombinationApplyResult } from "../core/definition-combination-apply.js";
 import { captureAnswerScope } from "../core/input-scope.js";
+import { suggestAnswerDetails } from "./user-messages.js";
+import { interviewIndex } from "../core/interview.js";
 import type { coverage } from "../core/coverage.js";
 import type { ExplorationProgress } from "../core/exploration.js";
 import { ExplorationProgressPanel } from "./exploration-progress.js";
@@ -34,7 +36,7 @@ import type { WorkflowDecision } from "../core/workflow.js";
 import "./maintenance-controls.css";
 import type { MaintenanceView } from "../core/maintenance.js";
 import { IssueDialog } from "./issue-dialog.js";
-import { attentionGroups, attentionSummary } from "./attention.js";
+import { attentionGroups, attentionSummary, needsAnswerDetails } from "./attention.js";
 import { queueActivities, executionContinuation, latestExecutionTask } from "./queue-activity.js";
 import { ImplementationTab } from "./implementation.js";
 import { ProjectProgress, openAssessmentTools } from "./project-progress.js";
@@ -47,7 +49,7 @@ import { projectProgress } from "../core/progress.js";
 import { ActivityProvider, ActivityFeedback, HeaderActivity, Spinner, useActivity } from "./activity.js";
 import { createExecutionIndex, deliveredRequirement, type ExecutionEvaluation, type ExecutionState, type WorkspaceRepository } from "../core/execution.js";
 import { executionEvaluation } from "./execution-state.js";
-import { SnapshotRefresh } from "./snapshot.js";
+import { indexAnswers, SnapshotRefresh } from "./snapshot.js";
 import type { SnapshotTokens } from "../web/snapshot.js";
 import { questionReviewFingerprint } from "../core/model.js";
 import { ReviewUpdateNotice, SpecificationChanges } from "./review-update.js";
@@ -146,11 +148,13 @@ function App() {
   const [research, setResearch] = useState(localStorage.getItem("reqwizit-research") !== "false");
   const [evidencePilot, setEvidencePilot] = useState(false);
   const [questionTarget, setQuestionTarget] = useState(5);
+  const [extendedSearchProject, setExtendedSearchProject] = useState<string>();
   const [designRequest, setDesignRequest] = useState<{ projectID: string; id: string }>();
   const [inspectDesignReport, setInspectDesignReport] = useState<{ projectID: string; id: string }>();
   const [designSource, setDesignSource] = useState<{ projectID: string; reportID: string }>();
   const [designEmpty, setDesignEmpty] = useState<{ projectID: string; empty: boolean }>();
   useEffect(() => {
+    setExtendedSearchProject(undefined);
     const saved = Number(localStorage.getItem(`reqwizit-question-target:${id}`));
     setQuestionTarget(Number.isInteger(saved) && saved >= 1 && saved <= 50 ? saved : 5);
   }, [id]);
@@ -204,6 +208,11 @@ function App() {
     closeLogs();
     const submission = data.submissions.find(s => s.id === submissionID);
     navigate("workspace");
+    if (submission?.input.type === "answer" && needsAnswerDetails(project, submission)) {
+      setIssue(undefined); setTab("discover"); setEpicID("all"); setQuestionFilter("attention");
+      setExpandedQuestion(submission.input.questionID);
+      return;
+    }
     if (focusSavedConflict([submissionID])) return;
     if (additionalReview(project, data.submissions, data.jobs)?.item.id === submissionID) {
       setIssue(undefined); setReviewNavigation(undefined); setEpicID("all");
@@ -272,12 +281,22 @@ function App() {
   const needsInitialization = !!project && !project.scans.length && (!!project.origin || !!lastScan);
   const wholeSpecDesign = !!data?.designDiscovery && !!project && !project.model.connectionID && project.analysisRevision !== null
     && project.requirements.some(r => r.status !== "rejected");
+  const quickSearch = wholeSpecDesign && extendedSearchProject !== project?.id;
+  const pendingInScope = useMemo(() => project?.questions.filter(q => q.status === "pending" && (epicID === "all" || q.epicID === epicID)).length ?? 0, [project, epicID]);
+  const searchTarget = quickSearch ? Math.min(50, pendingInScope + 5) : questionTarget;
+  const targetReached = wholeSpecDesign && pendingInScope >= searchTarget;
   const busyReason = pending ? "A workspace request is being saved. Wait for it to finish." : data?.implementationActive ? executionBlockReason : data?.active ? discoveryBlockReason : "";
   const discoveryReason = busyReason || (connectionChanged ? "Save or revert your AI connection selection in Settings first." : needsInitialization ? "Complete the folder scan before exploring gaps." : "");
   const automaticGuideAttempts = useRef(new Set<string>());
   const [preparingGuide, setPreparingGuide] = useState<{ projectID: string; submissionID: string; key: string }>();
   const [automaticGuideError, setAutomaticGuideError] = useState<{ projectID: string; submissionID: string; message: string }>();
+  const interview = useMemo(() => {
+    if (!project) return;
+    let lookup: ReturnType<typeof interviewIndex> | undefined;
+    return (question: Project["questions"][number]) => (lookup ??= interviewIndex(project))(question);
+  }, [project]);
   const help: HelpControls = {
+    interview,
     jobs: data?.helpJobs ?? [], revision: project?.revision ?? 1,
     busy: !!data?.helpJobs.some((j) => ["pending", "running"].includes(j.status)),
     preparingConflictID: preparingGuide?.projectID === project?.id ? preparingGuide?.submissionID : undefined,
@@ -380,7 +399,7 @@ function App() {
     if (connectionChanged && !creating) throw new Error("Save your connection and model selection in Settings before exploring.");
     if (project) await api(`projects/${project.id}/analyze`, { revision: project.revision, ...(target === undefined ? {} : { questionTarget: target }), research: project.model.connectionID ? false : research, savedEvidencePolicy: evidencePilot ? "prefix-aux-v1" : "prefix", ...(epicID !== "all" ? { focusEpicID: epicID } : {}) });
   }
-  async function reviewEpic(target = questionTarget) {
+  async function reviewEpic(target = searchTarget) {
     if (data && focusSavedConflict(data.submissions.map(s => s.id))) return;
     if (connectionChanged && !creating) throw new Error("Save your connection and model selection in Settings before reviewing.");
     if (project && wholeSpecDesign) {
@@ -388,10 +407,12 @@ function App() {
       const requestID = crypto.randomUUID();
       try {
         await api(`projects/${project.id}/design-discovery`, { operation: "start", input: {
-           requestID, revision: project.revision, consent: true, questionTarget: target, collectionPolicy: "target-collection-v2",
+           requestID, revision: project.revision, consent: true, questionTarget: target, collectionPolicy: quickSearch ? "single-review" : "target-collection-v2",
           ...(epicID !== "all" ? { focusEpicID: epicID } : {}),
           ...(designSource?.projectID === project.id && designSource.reportID.trim() ? { previousReport: designSource.reportID.trim() } : {}),
         } });
+        setQuestionFilter("open");
+        setExpandedQuestion(null);
         setDesignSource(undefined);
       } finally { setDesignRequest({ projectID: project.id, id: requestID }); }
       return;
@@ -480,8 +501,8 @@ function App() {
   }
   const epics = project?.epics.filter((item) => !item.archived) ?? [];
   const selectedEpic = epics.find((item) => item.id === epicID);
-  const queuedQuestionIDs = useMemo(() => new Set(data?.submissions.flatMap((item) => item.input.type === "answer" && ["queued", "processing"].includes(item.status) ? [item.input.questionID] : []) ?? []), [data?.submissions]);
-  const protectedQuestionIDs = useMemo(() => new Set(data?.submissions.flatMap((item) => item.input.type === "answer" && ["queued", "processing", "saved", "needs-attention"].includes(item.status) ? [item.input.questionID] : []) ?? []), [data?.submissions]);
+  const { latest: latestAnswers, queued: queuedQuestionIDs, protectedIDs: protectedQuestionIDs } =
+    useMemo(() => indexAnswers(data?.submissions ?? []), [data?.submissions]);
   const pendingReviewCount = useMemo(() => project && data ? reviewItems(project, data.submissions, "pending").length + definitionDecisions(project, data.jobs).filter((finding) => pendingDefinitionDecision(finding, data.submissions)).length : 0, [project, data?.submissions, data?.jobs]);
   const sharedConflicts = project && data ? currentSharedConflicts(project, data.jobs, data.submissions) : [];
   const designAttention = project && data ? attentionGroups(project, data.submissions).map(group => group.latest)
@@ -496,6 +517,10 @@ function App() {
   const visibleQuestions = questionFilter === "attention" ? attentionQuestions : scopedQuestions.filter((item) => questionFilter === "submitted" ? queuedQuestionIDs.has(item.id) : !queuedQuestionIDs.has(item.id) && (questionFilter === "open" ? item.status === "pending" : questionFilter === "answered" ? item.status === "answered" : ["deferred", "delegated"].includes(item.status)));
   const questionPaging = usePagination(visibleQuestions.map((q) => q.id), `${project?.id}:${epicID}:${questionFilter}`, expandedQuestion);
   const pagedQuestions = visibleQuestions.slice(questionPaging.start, questionPaging.end);
+  const targetedQuestions = tab === "discover" && project ? pagedQuestions.flatMap(question => {
+    const scope = captureAnswerScope(project, question.id);
+    return scope ? [{ question, count: scope.requirementIDs.length }] : [];
+  }) : [];
   // Keep a ready-to-answer card open as submissions leave the list, including
   // changes arriving through polling. Explicit navigation can still open another.
   const activeQuestionID = pagedQuestions.some((question) => question.id === expandedQuestion)
@@ -533,7 +558,7 @@ function App() {
       && clarificationResult?.questions.some((newQuestion) => newQuestion.text === q.text));
     if (question) { setExpandedQuestion(question.id); openedClarification.current = token; }
   }, [project, definitionClarification, clarificationFinished, clarificationResult]);
-  const latestSubmission = (questionID: string) => [...(data?.submissions ?? [])].reverse().find((item) => item.input.type === "answer" && item.input.questionID === questionID && ["queued", "processing"].includes(item.status));
+  const latestSubmission = (questionID: string) => queuedQuestionIDs.get(questionID);
   const requirements = project?.requirements.filter((item) => epicID === "all" || item.epicID === epicID) ?? [];
   const implementationRemaining = useMemo(() => {
     if (!project || !evaluation || !executionIndex) return 0;
@@ -542,7 +567,7 @@ function App() {
   const lastJob = data?.jobs.at(-1);
   const reusedClarification = currentReusedClarification(project, lastJob, definitionClarification);
   const pausedQuestions = pausedClarification(data?.jobs ?? []);
-  const responseStatus = (questionID: string) => [...(data?.submissions ?? [])].reverse().find((item) => item.input.type === "answer" && item.input.questionID === questionID && ["queued", "processing"].includes(item.status))?.status;
+  const responseStatus = (questionID: string) => latestSubmission(questionID)?.status;
   const inspectRepository = useCallback(() => api<WorkspaceRepository>(`projects/${project?.id}/execution-repository`), [project?.id]);
   const implementationAction = useCallback((name: string, body: Record<string, unknown>) => act(async () => {
     if (project) await api(`projects/${project.id}/${name}`, { ...(name === "execution-start" || name === "execution-config" ? { revision: project.revision } : {}), ...body });
@@ -726,6 +751,12 @@ function App() {
   for (const item of designAttention) designItems.add(item.input.type === "answer" ? `question:${item.input.questionID}` : `submission:${item.id}`);
   if (reviewPermission && reviewPermission.item.input.type !== "review") designItems.add(reviewPermission.item.input.type === "answer" ? `question:${reviewPermission.item.input.questionID}` : `submission:${reviewPermission.item.id}`);
   const specificationAttention = pendingReviewCount + sharedConflicts.length + (project?.organizationReviews.filter(item => item.status === "pending").length ?? 0);
+  function openPendingReviews() {
+    setEpicID("all");
+    setReviewNavigation(previous => ({ itemID: "", request: (previous?.request ?? 0) + 1 }));
+    setTab("review");
+  }
+  const emptySearch = designEmpty?.projectID === project?.id && designEmpty?.empty;
   const savedExecution = data ? executionContinuation(data.execution, lastJob) : undefined;
   const refineRequirements = () => void act(async () => {
     if (project) await api(`projects/${project.id}/analyze`, { revision: project.revision, refinementOnly: true, research: false, ...(epicID !== "all" ? { focusEpicID: epicID } : {}) });
@@ -809,11 +840,8 @@ function App() {
         {!showSettings && project && summary && data && !creating && <div className="tabs main-tabs" role="tablist" aria-label="Workspace">{([ ["discover", "Design"], ["review", "Specification"], ["implementation", "Implement"], ["progress", "Progress"], ["history", "Activity & logs"] ] as const).map(([key, label]) => {
           const active = logState.open ? key === "history" : tab === key || key === "history" && tab === "research";
           return <button key={key} role="tab" aria-selected={active} className={active ? "active" : ""} onClick={() => {
-            if (key === "review" && specificationAttention > 0) {
-              setEpicID("all");
-              setReviewNavigation(previous => ({ itemID: "", request: (previous?.request ?? 0) + 1 }));
-            }
-            setTab(key);
+            if (key === "review" && specificationAttention > 0) openPendingReviews();
+            else setTab(key);
           }}>{label}{key === "discover" && <span title="Questions and reviews needing attention">{designItems.size}</span>}{key === "review" && <span title="Requirements and conflicts needing a decision">{specificationAttention}</span>}{key === "implementation" && <span>{implementationRemaining}</span>}</button>;
         })}</div>}
       </header>
@@ -821,19 +849,21 @@ function App() {
       {!showSettings && !logState.open && !creating && project && summary && data && (tab === "discover" || tab === "review") && <footer className="design-footer" role="contentinfo" aria-label={tab === "discover" ? "Discovery controls" : "Refinement controls"}>
         <div className="design-footer-inner gap-controls">
           <label className="area-filter">Epic<select aria-label={tab === "discover" ? "Filter by feature" : "Refinement scope"} value={epicID} onChange={event => setEpicID(event.target.value)}><option value="all">All epics</option>{epics.map(epic => <option key={epic.id} value={epic.id}>{areaTitle(epic)}</option>)}</select></label>
-          {tab === "discover" && !answersToProcess.length && <label className="area-filter question-target" title="How many unanswered questions you would like ready. Changing this starts no work.">Questions<select aria-label="Question batch target" value={questionTarget} disabled={busy} onChange={event => {
+          {tab === "discover" && !answersToProcess.length && <label className="area-filter question-target" title={wholeSpecDesign ? "Quick runs one review for up to five new questions. A numbered target runs successive reviews for up to 15 minutes." : "How many unanswered questions you would like ready."}>{wholeSpecDesign ? "Search" : "Questions"}<select aria-label="Question batch target" value={quickSearch ? "quick" : questionTarget} disabled={busy} onChange={event => {
+            if (event.target.value === "quick") { setExtendedSearchProject(undefined); return; }
+            if (wholeSpecDesign) setExtendedSearchProject(project.id);
             const value = Number(event.target.value); setQuestionTarget(value); localStorage.setItem(`reqwizit-question-target:${project.id}`, String(value));
-          }}>{[...new Set([1, 5, 10, questionTarget])].sort((a, b) => a - b).map(value => <option key={value} value={value}>{value}</option>)}</select></label>}
+          }}>{wholeSpecDesign && <option value="quick">Quick</option>}{[...new Set([1, 5, 10, questionTarget])].sort((a, b) => a - b).map(value => <option key={value} value={value}>{wholeSpecDesign ? `To ${value}` : value}</option>)}</select></label>}
           {tab === "discover" && answersToProcess.length > 0 ? <ActionButton className="primary" reason={discoveryReason}
             tooltip={`Update requirements using up to 128 saved answers across all features. Uses your connected account. New answer batches start automatically when every active question is answered; use this button to process earlier or explicitly resume held work.${answerAllowance ? " Continuing this saved step includes up to four additional requests; previous usage is retained." : ""}`}
             disabled={busy || connectionChanged || needsInitialization || !answerIDsToProcess.length}
             onClick={() => processBlocking(answerIDsToProcess, false)}>Process answers</ActionButton>
-             : tab === "discover" ? <ActionButton className="primary" reason={discoveryReason} tooltip={`Find unanswered decisions for ${selectedEpic ? areaTitle(selectedEpic) : "your project"} toward the selected target. Uses your connected account for successive reviews until the target or a safety limit; Stop is available.`} tooltipDelay={2000} disabled={busy || !!data.specificationExploration || connectionChanged || needsInitialization} onClick={() => void act(() => reviewEpic(), "Finding questions…")}>Discover</ActionButton>
+             : tab === "discover" ? <ActionButton className="primary" reason={discoveryReason || (targetReached ? "Target reached. Answer a question or choose a larger target." : "")} tooltip={quickSearch ? "Run one review using your connected account. Get up to five new questions, then stop." : `Find unanswered decisions for ${selectedEpic ? areaTitle(selectedEpic) : "your project"} toward the selected target. Uses your connected account for successive reviews until the target or a safety limit; Stop is available.`} tooltipDelay={2000} disabled={busy || targetReached || !!data.specificationExploration || connectionChanged || needsInitialization} onClick={() => void act(() => reviewEpic(), "Finding questions…")}>Discover</ActionButton>
             : <ActionButton className="primary" reason={discoveryReason} tooltip="Suggest clearer wording and flag conflicting requirements. You review changes before applying them. Uses your connected account." tooltipDelay={2000} disabled={busy || connectionChanged || needsInitialization} onClick={refineRequirements}>Refine</ActionButton>}
-          {tab === "discover" && !answersToProcess.length && epicID === "all" && data.workflow?.canCollectMore && <ActionButton className="secondary" disabled={busy || connectionChanged || needsInitialization}
+          {tab === "discover" && !answersToProcess.length && epicID === "all" && data.workflow?.canCollectMore && (!wholeSpecDesign || targetReached && pendingInScope < 50) && <ActionButton className="secondary" disabled={busy || connectionChanged || needsInitialization}
             tooltip="Look for more questions without processing your saved answers. Uses your connected account."
             onClick={() => project && wholeSpecDesign
-              ? void act(() => reviewEpic(Math.min(50, Math.max(questionTarget, project.questions.filter(q => q.status === "pending" && (epicID === "all" || q.epicID === epicID)).length + 5))), "Finding more Design questions…")
+              ? void act(() => reviewEpic(Math.min(50, pendingInScope + 5)), "Finding more Design questions…")
               : configureWorkflow("collect-more")}>Find more before processing answers</ActionButton>}
         </div>
       </footer>}
@@ -977,20 +1007,36 @@ function App() {
               <div className="filter-row" aria-label="Question filters">{([ ["open", "To answer"], ["answered", "Previous answers"], ["later", "Deferred / delegated"], ["submitted", "Submitted"] ] as const).map(([key, label]) => <button key={key} aria-pressed={questionFilter === key} className={questionFilter === key ? "active" : ""} onClick={() => { setQuestionFilter(key); setExpandedQuestion(null); }}>{label} <span>{scopedQuestions.filter((q) => key === "submitted" ? queuedQuestionIDs.has(q.id) : !queuedQuestionIDs.has(q.id) && (key === "open" ? q.status === "pending" : key === "answered" ? q.status === "answered" : ["deferred", "delegated"].includes(q.status))).length}</span></button>)}{(attentionQuestions.length > 0 || questionFilter === "attention") && <button aria-pressed={questionFilter === "attention"} className={questionFilter === "attention" ? "active" : ""} onClick={() => { setQuestionFilter("attention"); setExpandedQuestion(null); }}>Needs attention <span>{attentionQuestions.length}</span></button>}</div>
               {questionFilter === "attention" && <p>Saved answers needing review across all epics. Open a question below to review its saved response.</p>}
               {savedMessage && <div className="save-notice" role="status">{savedMessage.text} <button className="quiet" onClick={() => { const q = project.questions.find((q) => q.id === savedMessage.id); setQuestionFilter(queuedQuestionIDs.has(savedMessage.id) ? "submitted" : q?.status === "answered" ? "answered" : "later"); setExpandedQuestion(savedMessage.id); }}>Edit answer</button><button className="quiet" aria-label="Dismiss saved message" onClick={() => setSavedMessage(null)}>×</button></div>}
-              {visibleQuestions.length === 0 && <div className="empty-card"><h3>{questionFilter !== "open" ? "No responses in this view yet." : attentionQuestions.length ? "A saved answer needs your attention." : queuedQuestionIDs.size ? "Your responses are in the queue." : designEmpty?.projectID === project.id && designEmpty.empty ? "No new questions found in this review." : "Ready for the next questions?"}</h3><p>{questionFilter === "open" ? attentionQuestions.length ? "Choose Needs attention above to review your saved answers. You do not need to enter them again." : designEmpty?.projectID === project.id && designEmpty.empty ? "You can add more detail to your idea or choose another feature." : "Choose a feature above, then Discover to find questions." : "Use the filters above to answer questions or revisit a saved response."}</p></div>}
+              {visibleQuestions.length === 0 && <div className="empty-card">
+                {questionFilter !== "open" ? <><h3>No responses in this view yet.</h3>
+                  <button className="secondary" onClick={() => { setQuestionFilter("open"); setExpandedQuestion(null); }}>Back to questions</button></>
+                : attentionQuestions.length ? <><h3>A saved answer needs your attention.</h3>
+                  <button className="secondary" onClick={() => { setQuestionFilter("attention"); setExpandedQuestion(attentionQuestions[0]!.id); }}>Review saved answer</button></>
+                : answersToProcess.length || queuedQuestionIDs.size ? <><h3>Your responses are in the queue.</h3>
+                  <p>{busy || !answerIDsToProcess.length ? "Your answers are saved. You can track processing in Activity & logs." : "Choose Process answers above to update the specification from your saved responses."}</p></>
+                : data.specificationExploration ? <h3>Review in progress…</h3>
+                : <><h3>{emptySearch ? "No new questions found in this review." : "Ready for the next questions?"}</h3>
+                  {specificationAttention > 0 && <button className="secondary" onClick={openPendingReviews}>Review pending decisions ({specificationAttention})</button>}
+                  <p>{emptySearch ? "Add detail to your idea or try another epic." : quickSearch ? "Choose Discover for one review and up to five new questions." : "Choose an epic above, then Discover to find questions."}</p></>}
+              </div>}
               {project.questions.filter((question) => question.status === "retired" && drafts.current.get(question.id)?.text.trim()).map((question) => <article className="question-card" key={question.id}><h3>Draft retained: {question.text}</h3><p>This question was retired during discovery. Your draft is still here; you can save it as a project note.</p><p className="source-excerpt">{drafts.current.get(question.id)!.text}</p><button className="secondary" disabled={sending.includes(question.id)} onClick={() => void submit({ type: "note", text: drafts.current.get(question.id)!.text, epicID: "project" }, question.id).then((saved) => { if (saved) { drafts.current.delete(question.id); void load(); } })}>Save draft as note</button></article>)}
               <Pagination paging={questionPaging} label="Design" onNavigate={() => setExpandedQuestion(null)} />
-              {pagedQuestions.some((q) => captureAnswerScope(project, q.id)) && <aside className="save-notice" aria-label="Targeted answer scope"><p>Some questions here explicitly link to requirements. Their queued follow-up is limited to those linked records; broader feature/shared constraints belong in Add information.</p><details><summary>Which answers are targeted?</summary>{pagedQuestions.filter((q) => captureAnswerScope(project, q.id)).map((q) => <p key={q.id}>{q.text} · {captureAnswerScope(project, q.id)!.requirementIDs.length} linked requirements</p>)}</details></aside>}
+              {targetedQuestions.length > 0 && <aside className="save-notice" aria-label="Targeted answer scope"><details><summary>Some answers update only linked requirements</summary>
+                <p>Use Add information for changes that affect the wider project.</p>
+                {targetedQuestions.map(({ question, count }) => <p key={question.id}>{question.text} · {count} linked requirements</p>)}</details></aside>}
               {pagedQuestions.map((question, pageIndex) => {
                 const index = questionPaging.start + pageIndex;
                 const submission = latestSubmission(question.id);
                 const response = submission?.input.type === "answer" ? submission.input.answer : undefined;
                 const source = project.sources.find((item) => item.id === question.sourceID);
-                const followup = [...data.submissions].reverse().find(s => s.input.type === "answer" && s.input.questionID === question.id);
+                const followup = latestAnswers.get(question.id);
                 const decision = followup && data.jobs.some(j => j.id === followup.jobID && j.submissionConflict);
-                const notice = <><ItemProcessingNotice error={itemErrors[question.id]} submission={followup}
+                const notice = <>{needsAnswerDetails(project, followup)
+                  ? <><p className="save-notice">The saved option asks for details. Edit this answer and save changes. Continuing the same review cannot supply missing choices.</p>
+                    <ItemProcessingNotice error={itemErrors[question.id]} /></>
+                  : <ItemProcessingNotice error={itemErrors[question.id]} submission={followup}
                   resume={followup ? () => processBlocking([followup.id]) : undefined}
-                  resolve={decision ? () => focusSavedConflict([followup!.id]) : undefined} disabled={busy || connectionChanged} />
+                  resolve={decision ? () => focusSavedConflict([followup!.id]) : undefined} disabled={busy || connectionChanged} />}
                   <ReviewUpdateNotice project={project} recordType="question" recordID={question.id} /></>;
                 return <QuestionCard key={`${project.id}:${question.id}:${submission?.id ?? question.sourceID ?? "new"}`} question={question} area={areaTitle(epics.find((epic) => epic.id === question.epicID))} purpose={epics.find((epic) => epic.id === question.epicID)?.purpose} expanded={activeQuestionID === question.id} onToggle={() => setExpandedQuestion(activeQuestionID === question.id ? null : question.id)} onCancel={() => { drafts.current.delete(question.id); setExpandedQuestion(null); }} help={help} draft={drafts.current.get(question.id)} onDraft={(draft) => drafts.current.set(question.id, draft)} initialText={response?.text ?? source?.text} initialKind={response?.kind ?? (source && ["answer", "delegation", "deferral"].includes(source.kind) ? source.kind as Draft["kind"] : undefined)} number={index + 1} disabled={sending.includes(question.id)} dismissDisabled={busy || connectionChanged} onDismiss={question.status === "pending" && !question.sourceID && !protectedQuestionIDs.has(question.id) ? () => act(() => dismissQuestions([question.id])) : undefined} status={sending.includes(question.id) ? "Saving…" : responseStatus(question.id)} onSave={(kind, text) => saveAnswer(question, kind, text)} notice={notice} />;
               })}
@@ -1048,10 +1094,15 @@ function QuestionCard({ question, area, purpose, expanded, onToggle, onCancel, h
   const fingerprint = useMemo(() => questionReviewFingerprint(question), [question]);
   const [basis, setBasis] = useState(draft?.fingerprint ?? fingerprint);
   const changed = basis !== fingerprint;
+  const asksForDetails = kind === "answer" && suggestAnswerDetails(text, question.options);
+  const [confirmedLabel, setConfirmedLabel] = useState("");
+  useEffect(() => { setConfirmedLabel(""); }, [text, kind, fingerprint, expanded]);
+  const confirmNeeded = asksForDetails && confirmedLabel !== text;
   const onDraft = (next: Draft) => persistDraft({ ...next, fingerprint: basis });
   const updateText = (value: string) => { setText(value); onDraft({ kind, text: value }); };
   const updateKind = (value: Draft["kind"]) => { setKind(value); onDraft({ kind: value, text }); };
   const currentQuestion = number === 1 && question.status === "pending" && !status;
+  const history = useMemo(() => expanded ? help.interview?.(question) : undefined, [help.interview, question, expanded]);
   const [helpReveal, setHelpReveal] = useState(0);
   const [explaining, setExplaining] = useState(false);
   const explanationInFlight = useRef(false);
@@ -1077,13 +1128,27 @@ function QuestionCard({ question, area, purpose, expanded, onToggle, onCancel, h
     {changed && <p role="status">This question or its choices changed after processing. Your draft is retained. Read the updated question, then <button type="button" className="quiet" onClick={() => { setBasis(fingerprint); persistDraft({ kind, text, fingerprint }); }}>Use draft with updated question</button>.</p>}
     {disabled && <ActivityFeedback label="Saving response…" />}
     <p className="word-help-hint">Unclear wording? Click any word, then ? to ask what it means. Underlined concepts explain instantly.</p>
-    <QuestionHelp questionID={question.id} help={help} reveal={helpReveal} requesting={explaining} />
-    <form onSubmit={(event) => { event.preventDefault(); if (!disabled && !changed && text.trim()) void onSave(kind, text); }}>
+    {history?.possibleLoop && <p className="save-notice">This looks similar to an earlier question. Check your earlier answers below, or draft an example to edit.</p>}
+    {history && (history.answers.length > 0 || history.rules.length > 0) && <details className="question-context">
+      <summary>Related answers and accepted rules</summary>
+      {history.rules.map(rule => <p key={rule.id}><b>Accepted rule:</b> {rule.statement}</p>)}
+      {history.answers.map(item => <div key={item.question.id}><p>{item.question.text}</p>
+        <p className="source-excerpt"><b>Your answer:</b> {item.source.text}</p></div>)}
+    </details>}
+    <QuestionHelp questionID={question.id} help={help} reveal={helpReveal} requesting={explaining}
+      draftExample={!inline && (question.status === "pending" || question.status === "answered")}
+      useExample={!disabled && !changed && !text && kind === "answer" ? updateText : undefined} />
+    <form onSubmit={(event) => { event.preventDefault(); if (!disabled && !changed && !confirmNeeded && text.trim()) void onSave(kind, text); }}>
+      {asksForDetails && <div className="save-notice">
+        <p role="status">Only the text below will be saved. Add the requested details in your own words, or clear the option and use an editable example.</p>
+        <button type="button" className="secondary" disabled={disabled || changed} onClick={() => updateText("")}>Clear option text</button>
+        <label><input type="checkbox" checked={!confirmNeeded} onChange={e => setConfirmedLabel(e.target.checked ? text : "")} /> This wording is my complete answer.</label>
+      </div>}
       <label className="sr-only">Your answer to {question.text}</label><textarea aria-label={`Your answer to ${question.text}`} value={text} onChange={(event) => updateText(event.target.value)} rows={2} maxLength={12000} placeholder={kind === "delegation" ? "Describe exactly which choice the AI may make, and its limits…" : kind === "deferral" ? "What should remain open, and why?" : "Choose an option above, or write it in your own words…"} required />
       <div className="answer-actions"><select aria-label={`Response type for ${question.text}`} value={kind} disabled={disabled} onChange={(event) => updateKind(event.target.value as typeof kind)}><option value="answer">My answer</option><option value="deferral">Defer for now</option><option value="delegation">Delegate within limits</option></select>
         <button type="button" className="quiet" disabled={disabled} onClick={() => { setText(initialText ?? ""); setKind(initialKind ?? "answer"); setBasis(fingerprint); onCancel(); }}>Cancel</button>
         {onDismiss && <button type="button" className="quiet" disabled={disabled || dismissDisabled} onClick={() => void onDismiss()} aria-label={`Dismiss unrelated question: ${question.text}`}>Unrelated / dismiss</button>}
-        <ActionButton className="primary" reason={changed ? "Review the updated question and choose Use draft with updated question first." : !text.trim() ? "Choose an option or write a response first." : undefined} disabled={disabled || changed || !text.trim()}>{initialText ? "Save changes →" : "Save response →"}</ActionButton></div>
+        <ActionButton className="primary" reason={changed ? "Review the updated question and choose Use draft with updated question first." : confirmNeeded ? "Add the requested details or confirm the option is complete." : !text.trim() ? "Choose an option or write a response first." : undefined} disabled={disabled || changed || confirmNeeded || !text.trim()}>{initialText ? "Save changes →" : "Save response →"}</ActionButton></div>
       {kind === "delegation" && <small className="delegation-note">This lets the AI choose only within the limits you describe. It does not record a specific choice as your decision.</small>}
     </form></div>}
     {notice}

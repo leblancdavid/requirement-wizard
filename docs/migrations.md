@@ -1,5 +1,121 @@
 # Data migrations and upgrade compatibility
 
+## Supplemental saved-answer clarification (2026-12-22)
+
+SQLite 125 and portable state 90 remain unchanged. Only a previously
+undispatchable, over-limit indexed format-3 clarification with a schema
+inventory can use the compact finding links. Each link is either a detailed
+ID or the zero-based position of an original missing ID in the same request's
+ordered schema enum. No bodies or draft actions move. Earlier receipt hashes,
+layout, attempt counts and review authority remain unchanged. Older readers
+cannot replay an over-limit step completed with these links; continue with
+the updated app. No automatic model dispatch or project rewrite.
+
+Read-only replay of Rust Grind Galaxy revision 4498 preserved ten lookup
+receipts and all 63 detailed records. The next packet decreased from 97,720
+to 86,243 characters under the existing 96,000 limit. The synthetic regression
+reconstructs 600 links from the rendered prompt and replays the next receipt.
+
+## Incremental and independent verification (2026-12-21)
+
+SQLite **124 → 125** adds a reader fence. The existing indexed verification
+validator covers two optional fields. Portable state **90** is required for
+either field. Older layouts and receipts keep their hashes and need no rewrite.
+
+- `verification.ahead` reserves attempt one of the next check and can retain
+  its validated reply before the preceding check finishes. Replay reconstructs
+  its exact packet. Promotion requires the same model, draft and ordered step.
+  After interruption an unanswered reservation remains spent. A rejection
+  prevents publication; a repair never applies a pending reply to changed text.
+- `verification.originalMaterialKey` keeps the frozen layout ID stable when
+  only unseen requirement prose changes. The new submission plan binds both
+  material identities. Replay must validate the original and current snapshots
+  and every paid packet; an earlier lookup containing an edit prevents reuse.
+  Changed authority, inventory, model, pins or already checked evidence do not
+  qualify. Original jobs retain the prior results.
+
+Optional numeric `usage.cache` counters and `concurrentRequestOverlapMs`
+preserve provider-reported cache usage and time spent in overlapping requests.
+Older missing measurements stay unknown. No credentials or prompt text enter
+these fields.
+
+## Model-bound frozen verification (2026-12-21)
+
+SQLite **123 → 124** adds a reader fence for optional
+`submissionWork.verification.largeCheck` (`openai`, exact model ID, 160,000
+characters). Transactional startup uses the existing partial verification
+index. Unknown limits fail the upgrade without overwriting saved work.
+Portable state **89** is required only for continuations carrying the marker.
+Previous plans keep their format, hashes and limits. The marker participates
+in the verification key only when present. No historical plan is rewritten.
+
+Only unstarted frozen checks can opt in after a read supplies model capacity.
+The layout must save checks over the ordinary plan and every initial prompt
+must fit. A retained large layout requires its original model and fresh capacity
+on dispatch; if unavailable, restore that route/capacity before continuing.
+No automatic replan of paid work, switch, retry or attempt refund. Upgrade
+tests cover unknown limits and rollback, repeated reopen, exact paid-prefix
+replay, model mismatch, portable round trip and rejection of a format downgrade.
+
+## Interview examples and linked answers (2026-12-21)
+
+SQLite **121 → 122** fences the `draft-example` question-help action. The
+`interview-example-v1` context is advisory; the existing response stores the
+example in `explanation` and caveats in `assumptions`. Older help stays
+unchanged. Help jobs remain local and excluded from portable continuation.
+
+SQLite **122 → 123** accepts `linked-answer-pairs-v1` using the existing
+indexed startup validation. Only fresh unscoped answer proposals without a
+conflict decision try this fallback when full linked support cannot be added.
+It takes up to six whole current question/answer pairs from the mandatory
+inventory, in explicit link order, within the existing 12,000 extra encoded
+characters, 512 records and full draft reserve. Failure retains the minimal
+proposal. Omitted support still requires exact lookup before use and every
+mandatory check remains scheduled. Replay binds the policy and exact ordered
+IDs; existing layouts and paid receipts are untouched. Portable **88** is
+required when retaining this policy. Unsupported policies roll back upgrade;
+reopen with a compatible build. Tests cover previous help and new draft reopen,
+rejected future policies, a paid lookup round trip and downgraded imports.
+
+Offline replay on Rust Grind Galaxy (revision 4496): the last ten collector
+questions fit the example scope in 10,392–17,102 characters each. Full decision
+help for the last one required 924,599 characters before enforcing its cap.
+These requests have different purposes. Replanning ten historical answer jobs
+included 9–15 proposal records instead of 3, retained the original 16–17
+preliminary batch count per job and raised a possible repeat or missing-detail
+hint on nine proposals. Some boundaries shifted; the full ordered evidence
+sequence stayed identical. The first prompts added 61,692 characters total
+(8,086 maximum per job) compared with rendering the saved plans today. No live
+reduction in follow-ups or improvement in answer quality has been established.
+
+## Compact saved-answer verification (2026-12-21)
+
+SQLite **120 → 121** adds a transactional reader fence and a partial index on
+jobs containing verification plans. Startup validates both layouts. Unknown
+policies abort the upgrade; reopen with a compatible build. No historical job,
+attempt, approval, original input, project revision or paid receipt is rewritten.
+Portable state **87** is required only for continuations retaining
+`frozen-draft-schema-inventory-v2`; older exports retain their existing format.
+
+For unstarted verification with at least 16,384 serialized inventory characters
+and no packet recovery, v2 keeps the missing IDs in the response schema and
+loaded IDs in the prompt, removing their duplicate list from the working body.
+Packing reserves 8,192 characters for additional evidence and falls back to
+v1 if it cannot reduce the original batch count. Plan hashes bind the policy,
+draft, paid prefix and exact batches. Existing v1 checks replay unchanged.
+The upgrade test covers rollback, repeated reopen, a paid v1 prefix, v2
+portable continuation and rejection of a falsely downgraded export.
+
+## Quick Design search (2026-12-21)
+
+Browser receipt format 3 accepts `collection.limits.maxRounds` of 1 for
+single-review grants in addition to 50. Old grants, including the optional
+three-empty stop, are read unchanged. No SQLite, identity, checkpoint, evidence
+or fingerprint migration. Recovery reads the saved grant without new inference.
+Older builds only accept 50 and may reject Quick receipts; reopen in an updated
+build to inspect or recover them. The numeric browser preference remains intact;
+longer searches are selected explicitly when opening a project.
+
 ## Last-answer processing dispatch (2026-12-07)
 
 No persisted format, schema version, identity, fingerprint or freshness rule

@@ -5,6 +5,16 @@ import { resolvedReviewAttempts } from "../core/review-attempts.js";
 import { PagedList } from "./pagination.js";
 import { SubmissionOverlapStatus } from "./submission-overlap.js";
 import { LogLink } from "./log-access.js";
+import { suggestAnswerDetails } from "../core/interview.js";
+
+export function needsAnswerDetails(project: Project, item?: Submission) {
+  if (!item?.applied || item.conflict || item.status !== "needs-attention" || item.overlapFollowup?.state === "pending") return false;
+  const { input } = item;
+  if (input.type !== "answer" || input.answer.kind !== "answer") return false;
+  const question = project.questions.find(q => q.id === input.questionID);
+  return !!question && question.status === "answered" && question.sourceID === item.appliedSourceID
+    && suggestAnswerDetails(input.answer.text, question.options);
+}
 
 /** Group by stable identity, never by similar wording or inferred intent. */
 export function attentionGroups(project: Project, submissions: Submission[]) {
@@ -29,6 +39,7 @@ export function attentionGroups(project: Project, submissions: Submission[]) {
 }
 
 export function attentionSummary(project: Project, submissions: Submission[], item: Submission, jobs: Job[] = []) {
+  if (needsAnswerDetails(project, item)) return "You saved an option that asks for details. Add the requested information to the original answer before processing again.";
   if (item.contextBlock) return "Your response is saved, but there is too much related information to review in one step. Repeating the same review won’t fix this; technical help may be needed.";
   if (item.input.type !== "review") return "Review this saved response and check why its review needs attention.";
   if (item.applied || !item.conflict) return "Your decision is saved. Retry its review rather than submitting the decision again.";
@@ -37,6 +48,7 @@ export function attentionSummary(project: Project, submissions: Submission[], it
 }
 
 export function attentionAction(project: Project, submissions: Submission[], item: Submission, jobs: Job[] = []) {
+  if (needsAnswerDetails(project, item)) return "Edit saved answer";
   if (item.contextBlock) return "Review the problem";
   if (item.input.type !== "review") return item.conflict ? "Review response" : "Retry processing";
   if (item.applied || !item.conflict) return "Retry processing";

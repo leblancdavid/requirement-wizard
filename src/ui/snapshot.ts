@@ -1,4 +1,19 @@
 import type { SnapshotTokens } from "../web/snapshot.js";
+import type { Submission } from "../core/model.js";
+
+/** Keep the latest follow-up separate from the latest editable queue entry. */
+export function indexAnswers(submissions: Iterable<Submission>) {
+  const latest = new Map<string, Submission>(), queued = new Map<string, Submission>();
+  const protectedIDs = new Set<string>();
+  for (const item of submissions) {
+    if (item.input.type !== "answer") continue;
+    const id = item.input.questionID;
+    latest.set(id, item);
+    if (item.status === "queued" || item.status === "processing") queued.set(id, item);
+    if (["queued", "processing", "saved", "needs-attention"].includes(item.status)) protectedIDs.add(id);
+  }
+  return { latest, queued, protectedIDs };
+}
 
 // Keep equal sections referentially stable across JSON polling responses. Do not
 // compare only revisions: job/lease/workspace outcomes can change independently.

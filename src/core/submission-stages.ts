@@ -8,6 +8,7 @@ import { submissionClarificationQuestions } from "./readiness-questions.js";
 import { assertSpecificationAuthorization, specificationAuthorizationSources } from "./specification.js";
 import { refinementEvidenceRecords } from "./refinement-context.js";
 import { canonicalJSON } from "./assessment-identity.js";
+import { interviewIndex } from "./interview.js";
 import { validateScopedAnswerResult } from "./input-scope.js";
 import { currentSavedResponseResolution, savedResponseDecisionLineage, savedResponseConflict, savedResponseNeedsScopeDecision } from "./submission-resolution.js";
 import { PackingSizes } from "./packing-sizes.js";
@@ -79,9 +80,16 @@ export const submissionWorkSchema = z.object({ format: z.literal(1), policy: z.l
     atRevision: z.number().int().positive() }).strict().optional(),
   proposalRead: z.object({ format: z.literal(1), policy: z.enum(["scoped-target-v1", "scoped-review-target-v1", "saved-answer-first-v1"]),
     decisionSupport: z.enum(["named-conflict-originals-v1", "decision-lineage-v1"]).optional(),
-    seedPolicy: z.literal("linked-question-originals-v1").optional(),
+    seedPolicy: z.enum(["linked-question-originals-v1", "linked-answer-pairs-v1"]).optional(),
     recordIDs: z.array(z.string().min(1)).min(1).max(512).refine(ids => new Set(ids).size === ids.length) }).strict().optional(),
-  verification: z.object({ format: z.literal(1), policy: z.literal("frozen-draft-exact-packing-v1"),
+  verification: z.object({ format: z.literal(1), policy: z.enum(["frozen-draft-exact-packing-v1", "frozen-draft-schema-inventory-v2"]),
+    originalMaterialKey: key.optional(),
+    ahead: z.object({ format: z.literal(1), step: z.number().int().min(1).max(63), contextKey: key,
+      attempt: z.literal(1), jobID: z.string().min(1), atRevision: z.number().int().positive(),
+      model: z.object({ providerID: z.literal("openai"), modelID: z.string().min(1) }).strict(),
+      response: z.union([submissionStageResponseSchema.options[2], submissionStageResponseSchema.options[3],
+        submissionStageResponseSchema.options[4]]).optional() }).strict().optional(),
+    largeCheck: z.object({ characters: z.literal(160000), providerID: z.literal("openai"), modelID: z.string().min(1) }).strict().optional(),
     fromReceipt: z.number().int().min(1).max(512), prefixKey: key, draftKey: key, planKey: key,
     batches: z.array(z.array(z.string().min(1)).min(1)).min(1).max(32) }).strict().optional(),
   publicationSupport: z.object({ format: z.literal(1), contextKey: key, attempts: z.number().int().min(0).max(4),
@@ -116,7 +124,8 @@ export const submissionWorkSchema = z.object({ format: z.literal(1), policy: z.l
     atRevision: z.number().int().positive(), jobID: z.string().min(1) }).strict()).max(64).optional() }).strict();
 export type SubmissionWork = z.infer<typeof submissionWorkSchema>;
 export const submissionReadSteps = (w: SubmissionWork) => w.proposalRead ? 1 : w.batches.length;
-const submissionPlanKey = (w: SubmissionWork) => hash([w.policy, w.materialKey, w.batches, ...(w.proposalRead ? [w.proposalRead] : [])]);
+const submissionPlanKey = (w: SubmissionWork) => hash([w.policy, w.materialKey, w.batches, ...(w.proposalRead ? [w.proposalRead] : []),
+  ...(w.verification?.originalMaterialKey ? [w.verification.originalMaterialKey] : [])]);
 
 /** A new explicit answer can supersede an incompatible draft plan, never its
  * original human input or immutable evidence receipts. No answer, no new plan. */
@@ -300,11 +309,12 @@ export function submissionStageContext(m: SubmissionMaterials, w: SubmissionWork
   return renderSubmissionStageContext(m, w, draft, undefined, profile);
 }
 function renderSubmissionStageContext(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, forecastBatch?: string[], profile = false,
-  allowOversize = false): ContextPack {
-  const step = forecastBatch ? submissionReadSteps(w) : submissionStep(w), phase = forecastBatch ? "check" : submissionProgress({ ...w, publicationSupport: undefined }).phase;
+  allowOversize = false, forecastIndex = 0): ContextPack {
+  const step = forecastBatch ? submissionReadSteps(w) + forecastIndex : submissionStep(w), phase = forecastBatch ? "check" : submissionProgress({ ...w, publicationSupport: undefined }).phase;
   if (step >= submissionTotalSteps(w) || phase === "complete") throw new Error("No unfinished saved-response stage.");
   const supplemental = w.receipts.slice(repairActive(w) ? w.draftRepair!.fromReceipt : 0).filter((r) => r.step === step).flatMap((r) => "submissionEvidence" in r.response ? r.response.submissionEvidence.recordIDs : []);
   const verification = phase === "check" && !repairActive(w) ? w.verification : undefined;
+  const budget = verification?.largeCheck?.characters ?? stageLimit;
   const reads = submissionReadSteps(w);
   const batch = forecastBatch ?? (repairRead(w) ? w.draftRepair!.evidenceIDs : verification ? verification.batches[step - reads]!
     : w.proposalRead && phase === "read" ? w.proposalRead.recordIDs
@@ -332,7 +342,7 @@ function renderSubmissionStageContext(m: SubmissionMaterials, w: SubmissionWork,
         : "Propose only the update authorized by this exact saved answer, using the linked targets and their original supporting evidence. Other mandatory evidence has not been read here and will independently check the frozen draft before publication. Do not infer missing preferences or widen scope. No original full-evidence reads are credited by this proposal." } } : {}),
     ...(verification ? { verificationPlan: { key: verification.planKey, batch: step - reads + 1, batches: verification.batches.length,
       instruction: "Frozen-draft verification uses a losslessly repacked exact evidence batch. Check against every detailed record here. All original mandatory evidence is assigned to verification batches; omitted evidence is not presumed checked. This check cannot add or rewrite proposals." } } : {}),
-    ...(w.packetPolicy && w.receipts.length >= w.packetPolicy.fromReceipt ? { lookupInventory: {
+    ...(verification?.policy === "frozen-draft-schema-inventory-v2" || w.packetPolicy && w.receipts.length >= w.packetPolicy.fromReceipt ? { lookupInventory: {
       policy: "schema-lookup-inventory-v1",
       instruction: "The duplicate task-ID list is not repeated in this body. Exact detailed IDs are in the manifest and original records; ALL exact missing/requestable IDs are enumerated by submissionEvidence.recordIDs in the stage response schema. That schema is the complete lookup inventory, not evidence/read credit. All mandatory originals remain scheduled; no original, draft or joint comparison was omitted.",
     } } : { availableEvidenceIDs: m.evidenceIDs }),
@@ -361,10 +371,16 @@ function renderSubmissionStageContext(m: SubmissionMaterials, w: SubmissionWork,
   // components to the final encoded packet size or interpret them as tokens.
   if (submissionPacket) submissionPacket.envelopeRawCharacters = JSON.stringify(data).length - submissionPacket.pinnedRawCharacters
     - submissionPacket.otherRawCharacters - submissionPacket.draftRawCharacters;
-  for (const encode of [shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure]) { const next = encode(data).data; if (JSON.stringify(next).length < JSON.stringify(data).length) data = next; }
+  let characters = JSON.stringify(data).length;
+  for (const encode of [shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure]) {
+    const next = encode(data).data;
+    if (next === data) continue;
+    const size = JSON.stringify(next).length;
+    if (size < characters) { data = next; characters = size; }
+  }
   const includedIDs = records.map((r) => r.record.id);
-  const manifest: ContextPack["manifest"] = { revision: m.revision, focusEpicID: m.task.focusEpicID ?? null, characters: JSON.stringify(data).length,
-    budget: stageLimit, includedIDs, omittedIDs: m.evidenceIDs.filter((id) => !selected.has(id)), epicIDs: m.base.areas.map((e) => e.id),
+  const manifest: ContextPack["manifest"] = { revision: m.revision, focusEpicID: m.task.focusEpicID ?? null, characters,
+    budget, includedIDs, omittedIDs: m.evidenceIDs.filter((id) => !selected.has(id)), epicIDs: m.base.areas.map((e) => e.id),
     partial: true, isolatedTask: true, submissionIDs: [m.submissionID], taskRecordIDs: m.task.recordIDs,
     submissionAuthorizationSourceIDs: [...specificationAuthorizationSources(m.project, [m.item], includedIDs)],
     ...(phase === "check" ? { submissionDraftPolicy: legacySubmissionDraft(w) ? "legacy" as const : "product-rationale-v1" as const } : {}),
@@ -372,12 +388,13 @@ function renderSubmissionStageContext(m: SubmissionMaterials, w: SubmissionWork,
       ? (w.receipts[w.draftRepair!.fromReceipt - 1]!.response as { submissionCheck: { reason: string } }).submissionCheck.reason : undefined } : {}),
     submissionStage: { policy: w.policy, planKey: w.planKey, step, phase },
     selectionReason: "Saved-response exact batches; publication requires replay of every read and frozen-draft check, not a claim that omitted evidence fitted this request." };
-  if (manifest.characters > stageLimit && !allowOversize) {
+  if (manifest.characters > budget && !allowOversize) {
     const error = new ContextBudgetError(manifest);
-    if (supplemental.length) error.message = `Exact supplemental saved-response evidence exceeds this batch (${manifest.characters.toLocaleString("en-US")} / 96,000 characters). No additional request was made for this oversized stage; earlier requests and accepted receipts remain saved. No evidence was truncated.`;
+    if (supplemental.length) error.message = `Exact supplemental saved-response evidence exceeds this batch (${manifest.characters.toLocaleString("en-US")} / ${budget.toLocaleString("en-US")} characters). No additional request was made for this oversized stage; earlier requests and accepted receipts remain saved. No evidence was truncated.`;
     throw error;
   }
-  return { data, manifest, ...(submissionPacket ? { submissionPacket } : {}) };
+  return { data, manifest, ...(verification?.largeCheck ? { verificationCapacity: { modelID: verification.largeCheck.modelID } } : {}),
+    ...(submissionPacket ? { submissionPacket } : {}) };
 }
 
 /** Local representation recovery only. Keep the complete joint evidence/draft,
@@ -390,7 +407,7 @@ export function compactSubmissionLookupInventory(m: SubmissionMaterials, w: Subm
   const replay = replaySubmissionStages(m, w);
   if (replay.blocked || canonicalJSON(replay.draft) !== canonicalJSON(draft)) return false;
   const original = renderSubmissionStageContext(m, w, draft, undefined, false, true);
-  if (original.manifest.characters <= stageLimit) return false;
+  if (original.verificationCapacity || original.manifest.characters <= stageLimit) return false;
   const packetPolicy: NonNullable<SubmissionWork["packetPolicy"]> = { format: 1, policy: "schema-lookup-inventory-v1",
     fromReceipt: w.receipts.length, prefixKey: verificationHash(w.receipts), draftKey: verificationHash(draft),
     step: submissionStep(w), priorAttempts: w.attempts, originalContextKey: hash(original.data),
@@ -487,10 +504,22 @@ function linkedQuestionOriginals(m: SubmissionMaterials, original: Set<string>):
   }
   return ids.size > original.size ? ids : undefined;
 }
-function scopedProposalRecords(m: SubmissionMaterials, review = false, answerFirst = false, decisionSupport = false, lineage = false, seeded = false): string[] | undefined {
+type SeedPolicy = NonNullable<SubmissionWork["proposalRead"]>["seedPolicy"];
+function scopedProposalRecords(m: SubmissionMaterials, review = false, answerFirst = false, decisionSupport = false, lineage = false, seed?: SeedPolicy): string[] | undefined {
   if (answerFirst && (m.item.input.type !== "answer" || m.item.answerScope)) return;
   let ids = scopedProposalInventory(m, review, answerFirst, decisionSupport, lineage); if (!ids) return;
-  if (seeded) { ids = linkedQuestionOriginals(m, ids); if (!ids) return; }
+  if (seed === "linked-question-originals-v1") { ids = linkedQuestionOriginals(m, ids); if (!ids) return; }
+  if (seed === "linked-answer-pairs-v1") {
+    const input = m.item.input;
+    if (input.type !== "answer" || !answerFirst || decisionSupport) return;
+    const question = m.project.questions.find(q => q.id === input.questionID);
+    if (!question) return;
+    const original = ids.size;
+    // Navigation by complete pairs only. No read credit for deeper dependencies.
+    const pairs = interviewIndex(m.project, new Set(m.evidenceIDs))(question).answers.slice(0, 6);
+    for (const pair of pairs) { ids.add(pair.question.id); ids.add(pair.source.id); }
+    if (ids.size === original) return;
+  }
   if ([...ids].some(id => !m.evidenceIDs.includes(id)) || ids.size > 512) return;
   return m.records.filter(r => ids.has(r.record.id)).map(r => r.record.id);
 }
@@ -544,7 +573,7 @@ export function planSubmissionStages(m: SubmissionMaterials, options: { proposal
     if (ids.size > 512) { diagnostic.proposal = "record-limit"; return; }
     return m.records.filter(r => ids.has(r.record.id)).map(r => r.record.id);
   };
-  const proposal = (recordIDs: string[], seedPolicy?: "linked-question-originals-v1") => {
+  const proposal = (recordIDs: string[], seedPolicy?: SeedPolicy) => {
     const policy = m.item.input.type === "review" ? "scoped-review-target-v1" as const
       : m.item.answerScope ? "scoped-target-v1" as const : "saved-answer-first-v1" as const;
     const proposalRead = { format: 1 as const, policy, ...(seedPolicy ? { seedPolicy } : {}),
@@ -570,14 +599,15 @@ export function planSubmissionStages(m: SubmissionMaterials, options: { proposal
         if (!w.batches[0]!.length) w.batches = [[...m.pins]];
         let proposalRead = proposal(recordIDs);
         if (proposalRead && options.linkedQuestionSupport) {
-          const seeded = scopedProposalRecords(m, false, options.answerFirst && !m.item.answerScope, decisionSupport, lineage, true);
-          if (seeded) {
+          for (const seed of ["linked-question-originals-v1", "linked-answer-pairs-v1"] as const) {
+            const seeded = scopedProposalRecords(m, false, options.answerFirst && !m.item.answerScope, decisionSupport, lineage, seed);
+            if (!seeded) continue;
             const minimal = diagnostic.proposalCharacters!;
-            const expanded = proposal(seeded, "linked-question-originals-v1");
+            const expanded = proposal(seeded, seed);
             // Do not turn a small navigation saving into a huge prompt. The
             // full draft reserve and every original check remain unchanged.
             if (expanded && diagnostic.proposalCharacters! <= minimal + 12000) {
-              proposalRead = expanded; diagnostic.proposalRecords = seeded.length;
+              proposalRead = expanded; diagnostic.proposalRecords = seeded.length; break;
             }
             else { diagnostic.proposal = "selected"; diagnostic.proposalCharacters = minimal; }
           }
@@ -655,48 +685,172 @@ export function planSubmissionStages(m: SubmissionMaterials, options: { proposal
 }
 
 const verificationHash = (value: unknown) => createHash("sha256").update(canonicalJSON(value)).digest("hex");
-const verificationPlanKey = (w: SubmissionWork, v: NonNullable<SubmissionWork["verification"]>) => verificationHash([v.policy, w.planKey, v.fromReceipt, v.prefixKey, v.draftKey, v.batches]);
+const verificationPlanKey = (w: SubmissionWork, v: NonNullable<SubmissionWork["verification"]>) => {
+  const layout = v.originalMaterialKey ? submissionPlanKey({ ...w, materialKey: v.originalMaterialKey, verification: undefined }) : w.planKey;
+  return verificationHash([v.policy, layout, v.fromReceipt, v.prefixKey, v.draftKey, v.batches, ...(v.largeCheck ? [v.largeCheck] : [])]);
+};
+
+/** Continue only if edited prose belongs entirely to still-unseen evidence.
+ * Replay both snapshots: even one changed proposal, pin, supplemental lookup
+ * or previously checked body invalidates the entire reuse candidate. */
+export function continueUnseenRequirements(original: SubmissionMaterials, current: SubmissionMaterials, work: SubmissionWork) {
+  const v = work.verification;
+  if (!v || v.ahead || work.attempts || work.draftRepair || work.publicationSupport || work.packetPolicy
+    || work.reconciliation || work.humanResolution || work.supportRecovery || work.transportRecovery
+    || work.allowanceExtensions?.length || work.permissionRecovery || work.legacyStyleRecovery || work.checkScopeRecovery
+    || submissionStep(work) >= submissionTotalSteps(work) || original.revision >= current.revision
+    || hash(original.project.model) !== hash(current.project.model)
+    || hash(original.base) !== hash(current.base) || hash(original.evidenceIDs) !== hash(current.evidenceIDs)
+    || hash([...original.pins]) !== hash([...current.pins]) || hash(original.task) !== hash(current.task)
+    || hash(specificationUpdateTargets(original.project, original.evidenceIDs)) !== hash(specificationUpdateTargets(current.project, current.evidenceIDs))) return;
+  const remaining = new Set(v.batches.slice(submissionStep(work) - submissionReadSteps(work)).flat());
+  let edits = 0;
+  for (const [i, { record, field }] of current.records.entries()) {
+    const old = original.records[i];
+    if (!old || old.field !== field || old.record.id !== record.id) return;
+    if (JSON.stringify(old.record) === JSON.stringify(record)) continue;
+    if (!remaining.has(record.id) || field !== "requirements" || !("statement" in record)
+      || hash({ ...old.record, statement: record.statement, rationale: record.rationale, acceptance: record.acceptance }) !== hash(record)) return;
+    edits++;
+  }
+  if (!edits || replaySubmissionStages(original, work).blocked) return;
+  const next = structuredClone(work);
+  next.verification!.originalMaterialKey ??= work.materialKey;
+  next.materialKey = current.materialKey;
+  next.planKey = submissionPlanKey(next);
+  const replay = replaySubmissionStages(current, next);
+  if (replay.blocked) return;
+  // Check remaining layouts before adopting a changed snapshot.
+  for (let i = submissionStep(work) - submissionReadSteps(work); i < v.batches.length; i++)
+    renderSubmissionStageContext(current, next, replay.draft, v.batches[i]!, false, false, i);
+  return next;
+}
 
 /** Repack only entirely unstarted verification, never paid reads/checks. The
  * exact frozen draft needs no reserve for hypothetical future additions. Every
  * mandatory record is still assigned to a check, and pins stay in every request. */
-export function packSubmissionVerification(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis): boolean {
+export function packSubmissionVerification(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, useSchemaInventory = true,
+  admits?: (context: ContextPack) => boolean): boolean {
   if (w.verification || w.draftRepair || w.publicationSupport || w.attempts !== 0 || w.batches.length < 2
     || submissionStep(w) !== submissionReadSteps(w) || w.receipts.some(r => r.step >= submissionReadSteps(w))
     || w.allowanceExtensions?.some(g => g.step >= submissionReadSteps(w))) return false;
-  const v: NonNullable<SubmissionWork["verification"]> = { format: 1, policy: "frozen-draft-exact-packing-v1", fromReceipt: w.receipts.length,
+  const standard = verificationCandidate(m, w, draft, useSchemaInventory, false);
+  const model = m.project.model;
+  if (admits && !model.connectionID && model.providerID === "openai" && !w.packetPolicy && (standard?.batches.length ?? w.batches.length) > 1) {
+    const large = verificationCandidate(m, w, draft, true, true);
+    if (large && large.batches.length < (standard?.batches.length ?? w.batches.length) &&
+      large.batches.every((ids, index) => admits(renderSubmissionStageContext(m, { ...w, verification: large }, draft, ids, false, false, index)))) {
+      w.verification = large;
+      return true;
+    }
+  }
+  if (!standard) return false;
+  w.verification = standard;
+  return true;
+}
+
+function verificationCandidate(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, useSchemaInventory: boolean,
+  large: boolean): SubmissionWork["verification"] {
+  // Only the duplicate navigation inventory moves. All providers send the
+  // complete missing-ID enum and the loaded IDs; every body remains scheduled.
+  // Spend part of the reclaimed space on headroom for supplemental originals.
+  const compact = large || useSchemaInventory && !w.packetPolicy && JSON.stringify(m.evidenceIDs).length >= 16384;
+  const reserve = compact ? 8192 : 128;
+  const v: NonNullable<SubmissionWork["verification"]> = { format: 1,
+    ...(large ? { largeCheck: { characters: 160000, providerID: "openai", modelID: m.project.model.modelID } as const } : {}),
+    policy: compact ? "frozen-draft-schema-inventory-v2" : "frozen-draft-exact-packing-v1", fromReceipt: w.receipts.length,
     prefixKey: verificationHash(w.receipts), draftKey: verificationHash(draft), planKey: "0".repeat(64), batches: [] };
   const ids = w.batches.flat().filter(id => !m.pins.has(id));
+  // Check the edited rules, linked questions and their exact sources first.
+  // An absent link never establishes independence: every other record stays.
+  const affected = new Set([...m.pins, ...w.proposalRead?.recordIDs ?? [],
+    ...draft.questions.flatMap(q => q.evidenceIDs ?? []), ...draft.requirements.flatMap(r => r.sourceIDs)]);
+  for (const change of draft.specificationUpdates?.changes ?? []) if ("requirementID" in change) affected.add(change.requirementID);
+  for (const { record } of m.records) if ("sourceIDs" in record && affected.has(record.id))
+    for (const source of record.sourceIDs) affected.add(source);
+  const priority = new Set(affected);
+  for (const { record } of m.records) {
+    if ("sourceIDs" in record && record.sourceIDs.some(id => affected.has(id))
+      || "evidenceIDs" in record && record.evidenceIDs?.some(id => affected.has(id))) priority.add(record.id);
+  }
   const fits = (batch: string[]) => {
-    try { return submissionStageContext(m, { ...w, verification: { ...v, batches: [batch] } }, draft).manifest.characters + 128 <= stageLimit; }
+    try { return submissionStageContext(m, { ...w, verification: { ...v, batches: [batch] } }, draft).manifest.characters + reserve <= (v.largeCheck?.characters ?? stageLimit); }
     catch (error) { if (!(error instanceof ContextBudgetError)) throw error; return false; }
   };
-  if (!ids.length) return false;
+  if (!ids.length) return;
+  const fallback = () => compact && !large ? verificationCandidate(m, w, draft, false, false) : undefined;
   for (let offset = 0; offset < ids.length;) {
     let low = offset + 1, high = ids.length, end = offset;
     while (low <= high) {
       const middle = Math.floor((low + high) / 2);
       if (fits(ids.slice(offset, middle))) { end = middle; low = middle + 1; } else high = middle - 1;
     }
-    if (end === offset) return false; // Original exact check layout remains available.
+    if (end === offset) return fallback();
     v.batches.push(ids.slice(offset, end)); offset = end;
-    if (v.batches.length >= w.batches.length) return false;
+    if (v.batches.length >= w.batches.length) return fallback();
   }
-  v.planKey = verificationPlanKey(w, v); w.verification = v;
-  return true;
+  const score = new Map(v.batches.map(batch => [batch, batch.reduce((n, id) =>
+    n + (affected.has(id) ? ids.length + 1 : Number(priority.has(id))), 0)]));
+  v.batches.sort((a, b) => score.get(b)! - score.get(a)!);
+  v.planKey = verificationPlanKey(w, v);
+  return v;
+}
+
+/** The second lane never invents a successful predecessor. Render the real
+ * next batch against the same frozen draft without changing the receipt log. */
+export function nextVerificationContext(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, step: number) {
+  const index = step - submissionReadSteps(w), batch = w.verification?.batches[index];
+  if (!batch || w.draftRepair || index < 1 || step < submissionStep(w) || step > submissionStep(w) + 1)
+    throw new Error("Invalid parallel verification boundary.");
+  return renderSubmissionStageContext(m, w, draft, batch, false, false, index);
+}
+
+export function reserveVerification(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, job: Job) {
+  const step = submissionStep(w) + 1;
+  const context = nextVerificationContext(m, w, draft, step);
+  if (w.verification!.ahead || w.attempts || job.model.providerID !== "openai" || job.model.connectionID)
+    throw new Error("Cannot reserve parallel verification.");
+  w.verification!.ahead = { format: 1, step, contextKey: hash(context.data), attempt: 1, jobID: job.id,
+    atRevision: m.revision, model: { providerID: "openai", modelID: job.model.modelID } };
+  return context;
+}
+
+export function retainVerification(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, context: ContextPack, raw: unknown) {
+  const pending = w.verification!.ahead!;
+  if (pending.response || hash(context.data) !== pending.contextKey) throw new Error("Parallel verification context changed.");
+  const { response } = accept(m, w, draft, context, raw, true, true);
+  if ("questions" in response || "submissionKeep" in response) throw new Error("Verification cannot change the draft.");
+  pending.response = response;
+}
+
+export function consumeVerification(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis) {
+  const v = w.verification!, pending = v.ahead!;
+  const context = submissionStageContext(m, w, draft);
+  if (w.draftRepair || w.attempts || submissionStep(w) !== pending.step || hash(context.data) !== pending.contextKey)
+    throw new Error("Saved parallel verification no longer matches the exact unfinished step.");
+  const next = pending.response && accept(m, w, draft, context, pending.response, true, true);
+  if (pending.response) {
+    const { format, ...receipt } = pending;
+    w.receipts.push({ ...receipt, response: pending.response, permissionPolicy: "staged-target-evidence-v1", checkPolicy: "staged-check-scope-v2" });
+  }
+  w.attempts = pending.response && complete(pending.response) ? 0 : pending.attempt;
+  delete v.ahead;
+  return next?.blocked;
 }
 
 function validateVerificationPlan(m: SubmissionMaterials, w: SubmissionWork) {
   const v = w.verification; if (!v) return;
-  const expected = m.evidenceIDs.filter(id => !m.pins.has(id)), actual = v.batches.flat();
+  const expected = new Set(m.evidenceIDs.filter(id => !m.pins.has(id))), actual = v.batches.flat();
   if (v.fromReceipt > w.receipts.length || v.planKey !== verificationPlanKey(w, v)
-    || v.batches.length >= w.batches.length || actual.length !== expected.length || new Set(actual).size !== expected.length
-    || actual.some(id => !expected.includes(id)) || w.receipts.slice(0, v.fromReceipt).some(r => r.step >= submissionReadSteps(w)))
+    || v.largeCheck && (v.policy !== "frozen-draft-schema-inventory-v2" || !!m.project.model.connectionID
+      || m.project.model.providerID !== v.largeCheck.providerID || m.project.model.modelID !== v.largeCheck.modelID)
+    || v.batches.length >= w.batches.length || actual.length !== expected.size || new Set(actual).size !== expected.size
+    || actual.some(id => !expected.has(id)) || w.receipts.slice(0, v.fromReceipt).some(r => r.step >= submissionReadSteps(w)))
     throw new Error("Frozen-draft verification plan changed or omits exact evidence. Paid work was retained.");
 }
-function accept(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, raw: unknown, requireTargetSupport = false, live = false) {
+function accept(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, context: ContextPack, raw: unknown, requireTargetSupport = false, live = false) {
   if ((JSON.stringify(raw)?.length ?? 0) > draftLimit) throw new Error("Saved-response output exceeds its bounded reserve; no output was truncated or applied.");
-  const response = submissionStageResponseSchema.parse(raw), context = submissionStageContext(m, w, draft);
+  const response = submissionStageResponseSchema.parse(raw);
   if ("submissionEvidence" in response) {
     const ids = response.submissionEvidence.recordIDs;
     const known = new Set(m.evidenceIDs), loaded = new Set(context.manifest.includedIDs);
@@ -792,12 +946,14 @@ export function replaySubmissionStages(m: SubmissionMaterials, w: SubmissionWork
     || w.planKey !== submissionPlanKey(w)) throw new Error("Saved response evidence or stage plan changed; completed calls were retained, not repeated.");
   if (w.proposalRead && JSON.stringify(w.proposalRead.recordIDs) !== JSON.stringify(scopedProposalRecords(m,
     w.proposalRead.policy === "scoped-review-target-v1", w.proposalRead.policy === "saved-answer-first-v1", !!w.proposalRead.decisionSupport,
-    w.proposalRead.decisionSupport === "decision-lineage-v1", !!w.proposalRead.seedPolicy)))
+    w.proposalRead.decisionSupport === "decision-lineage-v1", w.proposalRead.seedPolicy)))
     throw new Error("Scoped proposal evidence changed or omitted original target support; paid work was retained.");
   validateVerificationPlan(m, w);
-  const expected = m.evidenceIDs.filter((id) => !m.pins.has(id)), actual = w.batches.flat().filter((id) => !m.pins.has(id));
-  if (actual.length !== expected.length || new Set(actual).size !== expected.length || actual.some((id) => !expected.includes(id))
-    || w.batches.flat().some((id) => !m.evidenceIDs.includes(id))) throw new Error("Saved-response batches must cover every mandatory record exactly once.");
+  const all = new Set(m.evidenceIDs), remaining = new Set(m.evidenceIDs.filter(id => !m.pins.has(id)));
+  for (const batch of w.batches) for (const id of batch) {
+    if (!all.has(id) || (!m.pins.has(id) && !remaining.delete(id))) throw new Error("Saved-response batches must cover every mandatory record exactly once.");
+  }
+  if (remaining.size) throw new Error("Saved-response batches must cover every mandatory record exactly once.");
   const prefix = { ...w, receipts: [] as SubmissionWork["receipts"], attempts: 0 };
   let draft = empty(), blocked: string | undefined, priorAttempt = 0;
   const packetBoundary = () => {
@@ -852,8 +1008,10 @@ export function replaySubmissionStages(m: SubmissionMaterials, w: SubmissionWork
     if (index === w.packetPolicy?.fromReceipt) packetBoundary();
     if (index === w.verification?.fromReceipt) verifyBoundary();
     if (index === w.draftRepair?.fromReceipt) enterRepair();
-    if (blocked || r.step !== submissionStep(prefix) || r.attempt > submissionRequestLimit(prefix, r.step) || r.attempt <= priorAttempt || r.contextKey !== hash(submissionStageContext(m, prefix, draft).data)) throw new Error("Invalid saved-response transition; no completed call repeated.");
-    const next = accept(m, prefix, draft, r.response, !!r.permissionPolicy); draft = next.draft; blocked = next.blocked;
+    if (blocked || r.step !== submissionStep(prefix) || r.attempt > submissionRequestLimit(prefix, r.step) || r.attempt <= priorAttempt) throw new Error("Invalid saved-response transition; no completed call repeated.");
+    const context = submissionStageContext(m, prefix, draft);
+    if (r.contextKey !== hash(context.data)) throw new Error("Invalid saved-response transition; no completed call repeated.");
+    const next = accept(m, prefix, draft, context, r.response, !!r.permissionPolicy); draft = next.draft; blocked = next.blocked;
     if (w.permissionRecovery?.receiptIndex === index) {
       if (!blocked || r.permissionPolicy || !("submissionBlocked" in r.response) || !hasSubmissionPermissionGap(m, prefix, draft))
         throw new Error("Saved permission recovery does not match an affected legacy read blocker.");
@@ -879,6 +1037,14 @@ export function replaySubmissionStages(m: SubmissionMaterials, w: SubmissionWork
   if (w.checkScopeRecovery && w.checkScopeRecovery.receiptIndex >= w.receipts.length) throw new Error("Saved verification recovery is missing its original receipt.");
   if (w.legacyStyleRecovery && w.legacyStyleRecovery.receiptIndex >= w.receipts.length) throw new Error("Saved style compatibility recovery is missing its original receipt.");
   if (w.packetPolicy && w.packetPolicy.fromReceipt > w.receipts.length) throw new Error("Saved packet recovery is missing its paid prefix.");
+  const pending = w.verification?.ahead;
+  if (pending && !w.draftRepair) {
+    const context = nextVerificationContext(m, w, draft, pending.step);
+    if (pending.atRevision > m.revision || pending.model.modelID !== m.project.model.modelID || m.project.model.providerID !== "openai"
+      || m.project.model.connectionID || pending.contextKey !== hash(context.data) || pending.step === submissionStep(w) && w.attempts)
+      throw new Error("Saved parallel verification differs from its original context or model.");
+    if (pending.response) accept(m, w, draft, context, pending.response, true, true);
+  }
   return { draft, blocked };
 }
 
@@ -970,7 +1136,7 @@ export function recoverSubmissionPermissions(m: SubmissionMaterials, w: Submissi
   return replaySubmissionStages(m, w);
 }
 export function acceptSubmissionStage(m: SubmissionMaterials, w: SubmissionWork, draft: Analysis, raw: unknown, job: Job) {
-  const context = submissionStageContext(m, w, draft), next = accept(m, w, draft, raw, true, true);
+  const context = submissionStageContext(m, w, draft), next = accept(m, w, draft, context, raw, true, true);
   assertSpecificationAuthorization(next.draft, specificationAuthorizationSources(m.project, [m.item], m.evidenceIDs));
   w.receipts.push({ step: submissionStep(w), contextKey: hash(context.data), attempt: w.attempts,
     atRevision: m.revision, jobID: job.id, model: { providerID: job.model.providerID, modelID: job.model.modelID }, response: next.response,

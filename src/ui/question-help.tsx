@@ -4,6 +4,7 @@ import { ActivityFeedback, useActivity } from "./activity.js";
 import { ActionScope } from "./action-button.js";
 import { DiagnosticNotice } from "./diagnostic-notice.js";
 import { issueSummary, statusLabel } from "./user-messages.js";
+import type { interviewIndex } from "../core/interview.js";
 
 function ConceptTip({ concept }: { concept: Concept }) {
   const id = useId();
@@ -89,9 +90,10 @@ const actions = [
   ["rephrase", "Rephrase simply"], ["why", "Explain why it matters"],
   ["example", "Show an example"], ["decide", "Help me decide"],
 ] as const;
-const actionLabel = (action: QuestionHelpRequest["action"]) => action === "define" ? "Word explanation" : actions.find(([key]) => key === action)?.[1] ?? "Your follow-up";
+const actionLabel = (action: QuestionHelpRequest["action"]) => action === "draft-example" ? "AI example" : action === "define" ? "Word explanation" : actions.find(([key]) => key === action)?.[1] ?? "Your follow-up";
 
 export type HelpControls = {
+  interview?: ReturnType<typeof interviewIndex>;
   jobs: Job[]; revision: number; busy: boolean;
   preparingConflictID?: string;
   automaticError?: { submissionID: string; message: string };
@@ -99,17 +101,22 @@ export type HelpControls = {
   cancel: (jobID: string) => Promise<void>;
 };
 
-export function QuestionHelp({ questionID, help, reveal = 0, requesting = false }: { questionID: string; help: HelpControls; reveal?: number; requesting?: boolean }) {
+export function QuestionHelp({ questionID, help, reveal = 0, requesting = false, draftExample, useExample }: {
+  questionID: string; help: HelpControls; reveal?: number; requesting?: boolean; draftExample?: boolean; useExample?: (text: string) => void;
+}) {
   const panel = useRef<HTMLDetailsElement>(null);
   useEffect(() => { if (reveal && panel.current) panel.current.open = true; }, [reveal]);
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const jobs = help.jobs.filter((j) => j.helpRequest?.questionID === questionID);
+  const savedExample = jobs.find(j => j.helpRequest?.action === "draft-example" && j.status === "completed"
+    && j.expectedRevision === help.revision && j.helpResponse);
   const active = jobs.find((j) => ["pending", "running"].includes(j.status));
   const disabled = sending || requesting || help.busy;
   useActivity(sending || requesting, "Requesting question help…");
   async function request(action: QuestionHelpRequest["action"]) {
+    if (panel.current) panel.current.open = true;
     const submitted = message;
     setSending(true); setError("");
     try {
@@ -118,19 +125,33 @@ export function QuestionHelp({ questionID, help, reveal = 0, requesting = false 
     } catch (error) { setError(error instanceof Error ? error.message : "Could not request help. Try again."); }
     finally { setSending(false); }
   }
-  return <ActionScope reason="A question-help request is already running. Wait for it to finish, or stop the clarification."><details className="question-help" ref={panel}>
+  return <ActionScope reason="A question-help request is already running. Wait for it to finish, or stop the clarification.">
+    {draftExample && <div className="help-actions">
+      {savedExample ? <button type="button" className="secondary" onClick={() => {
+        if (panel.current) panel.current.open = true;
+        document.getElementById(`example-${savedExample.id}`)?.scrollIntoView({ block: "nearest" });
+      }}>Show saved example</button> : <>
+        <button type="button" className="secondary" disabled={disabled || !!active} onClick={() => void request("draft-example")}>Draft an example</button>
+        <small>Uses AI for the saved question and selected links only. Unsaved edits stay private.</small>
+      </>}
+    </div>}
+    <details className="question-help" ref={panel}>
     <summary>Help me with this question</summary>
     <p>Get a simpler explanation or work through the tradeoffs. Your answer stays yours.</p>
     <div className="help-actions">{actions.map(([action, label]) => <button type="button" className="secondary" key={action} disabled={disabled} onClick={() => void request(action)}>{label}</button>)}</div>
     <small>Asking for help uses some of your AI plan’s usage. Explanations of underlined terms open instantly without an AI request.</small>
     {(sending || requesting) && !active && <p role="status" className="help-loading"><span className="help-spinner" aria-hidden="true" /> Asking for clarification…</p>}
     <div className="help-history" aria-live="polite">
-      {jobs.map((job) => <section className="help-exchange" key={job.id} aria-label={actionLabel(job.helpRequest!.action)}>
+      {jobs.map((job) => <section className="help-exchange" id={`example-${job.id}`} key={job.id} aria-label={actionLabel(job.helpRequest!.action)}>
         <strong>{actionLabel(job.helpRequest!.action)}</strong><small>{job.expectedRevision !== help.revision ? "Based on an earlier version of your project" : "Based on your project when you asked"}</small>
+        {job.helpRequest?.action === "draft-example" && <small>Illustration only. Wider project constraints haven’t been checked.</small>}
         {job.helpRequest?.message && <blockquote className="source-excerpt">{job.helpRequest.message}</blockquote>}
         {job.helpRequest?.word && <blockquote className="source-excerpt">{wordHelpContext(job.helpRequest.word.phrase, job.helpRequest.word.text).trim()}</blockquote>}
         {job.helpResponse ? <><p className="source-excerpt">{job.helpResponse.explanation}</p>{job.helpResponse.assumptions.length > 0 && <><b>Assumptions to check</b><ul>{job.helpResponse.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}{job.helpResponse.followUp && <p><b>Something to consider:</b> {job.helpResponse.followUp}</p>}<small>AI guidance · No answer selected or requirement confirmed.</small></>
           : ["pending", "running"].includes(job.status) ? <ActivityFeedback label="Preparing clarification…" /> : <><p role="status">{statusLabel(job.status)}. You can ask for help again; your draft answer is unchanged.</p>{job.diagnostic && <DiagnosticNotice detail={job.diagnostic} summary="The explanation couldn’t finish." />}</>}
+        {draftExample && job.helpRequest?.action === "draft-example" && job.status === "completed" && job.helpResponse && job.expectedRevision === help.revision &&
+          (useExample ? <button type="button" className="secondary" onClick={() => useExample(job.helpResponse!.explanation)}>Use as editable draft</button>
+            : <small>To use this example, start with an empty My answer field. Your draft is unchanged.</small>)}
       </section>)}
     </div>
     {active && <button type="button" className="quiet" onClick={() => void help.cancel(active.id).catch((error: Error) => setError(error.message))}>Stop clarification</button>}

@@ -1,14 +1,37 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeSnapshotSections, shareSnapshot, SnapshotRefresh } from "./snapshot.js";
+import { indexAnswers, mergeSnapshotSections, shareSnapshot, SnapshotRefresh } from "./snapshot.js";
 import { SnapshotEncoder, parseSnapshotTokens } from "../web/snapshot.js";
 import { executionEvaluation } from "./execution-state.js";
 import { emptyExecution } from "../core/execution.js";
-import { projectSchema } from "../core/model.js";
+import { projectSchema, type Submission } from "../core/model.js";
 import { implementationPlan, createExecutionIndex } from "../core/execution.js";
 import { projectProgress } from "../core/progress.js";
 import { requirementFingerprint } from "../core/implementation.js";
 import { assessmentContextFingerprint } from "../core/execution-context.js";
+
+test("one pass over answer history serves repeated page lookups without losing queued edits", () => {
+  const answer = (id: string, questionID: string, status: Submission["status"]): Submission => ({
+    id, projectID: "project", status, auto: false, research: false, applied: false, submittedAt: "2026-12-21",
+    input: { type: "answer", questionID, questionText: "What?", sourceID: null, answer: { kind: "answer", text: id } },
+  });
+  let visits = 0;
+  function* history() {
+    for (let i = 0; i < 10000; i++) { visits++; yield answer(String(i), String(i % 100), "completed"); }
+    yield answer("first", "0", "processing");
+    yield answer("edit", "0", "queued");
+    yield answer("followup", "0", "needs-attention");
+    yield answer("saved", "1", "saved");
+  }
+  const index = indexAnswers(history());
+  for (let i = 0; i < 100; i++) {
+    assert.equal(index.latest.get("0")?.id, "followup");
+    assert.equal(index.queued.get("0")?.id, "edit");
+    assert.equal(index.latest.get("99")?.id, "9999");
+  }
+  assert.deepEqual([...index.protectedIDs], ["0", "1"]);
+  assert.equal(visits, 10000);
+});
 
 test("unchanged polls retain sections while independent checkpoint and worker changes arrive", () => {
   const previous = { project: { revision: 7 }, execution: { version: 3, status: "running" }, jobs: [{ progress: "Checking" }], active: true, workspace: null };

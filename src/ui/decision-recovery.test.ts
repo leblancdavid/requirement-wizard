@@ -179,6 +179,19 @@ test("focused recovery opens the exact reviewed requirement beyond 600 items reg
   assert.match(html, /Current blocker:/);
 });
 
+test("an applied instruction-like option opens the answer editor instead of suggesting the same retry", () => {
+  const { project, submission } = fixture();
+  const q = project.questions[0]!;
+  q.status = "answered"; q.sourceID = "saved";
+  q.options[0]!.label = "List all three collectors now";
+  const item: Submission = { ...submission, applied: true, appliedSourceID: "saved", conflict: false, status: "needs-attention",
+    input: { type: "answer", questionID: q.id, questionText: q.text, sourceID: null, answer: { kind: "answer", text: q.options[0]!.label } } };
+  assert.equal(attentionAction(project, [item], item), "Edit saved answer");
+  assert.match(attentionSummary(project, [item], item)!, /Add the requested information/);
+  q.sourceID = "newer";
+  assert.equal(attentionAction(project, [item], item), "Retry processing");
+});
+
 test("attention paging bounds large inboxes and never merges different IDs with identical text", () => {
   const { project, submission } = fixture();
   const items = Array.from({ length: 600 }, (_, index): Submission => ({ ...submission, id: `attempt-${index}`, input: { ...submission.input, type: "review", requirementID: `requirement-${index}`, requirementText: "Identical wording", fingerprint: "legacy", action: "accepted", note: "" } }));

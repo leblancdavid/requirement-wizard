@@ -145,6 +145,8 @@ try {
   await expect(review).toBeVisible();
   await expect(review).toHaveAccessibleDescription(/Find unanswered decisions/);
   await page.getByRole("tab", { name: /^Specification/ }).click();
+  // Opening pending decisions resets the shared scope to all epics.
+  await page.getByLabel("Refinement scope", { exact: true }).selectOption("orders");
   await runQueueAction(page, "Discover missing decisions");
   await expect.poll(() => calls).toBe(2);
   await page.getByRole("tab", { name: /^Design/ }).click();
@@ -396,7 +398,7 @@ try {
   assert.ok(await refreshRuntime.evaluate((button) => button.getBoundingClientRect().height >= 44));
   await refreshRuntime.click();
   await expect.poll(() => largeAssessmentCalls).toBe(2);
-  const refreshStatus = overview.getByRole("region", { name: "Definition assessment refresh", exact: true });
+  const refreshStatus = overview.locator(".progress-review-status[role=status]");
   await expect(refreshStatus).toContainText("Reviewing how clearly your product is defined");
   await expect.poll(() => store.jobs(large.id).at(-1)?.definitionWork?.receipts.length).toBe(1);
   assert.equal(largeAssessmentCalls, 2, "Inspecting assessment evidence never starts a request");
@@ -428,7 +430,7 @@ try {
   await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await expect(refreshStatus).toContainText("The latest definition review is saved");
   assert.equal(coverage(store.get(large.id)).epics.filter(area => area.assessed && !area.stale).length, 1);
-  await expect(overview.locator("details.progress-stage").filter({ has: page.locator("summary strong", { hasText: "Definition coverage" }) }).locator(":scope > summary")).toContainText("Assessment incomplete");
+  await expect(overview.locator("details.progress-stage").filter({ has: page.locator("summary strong", { hasText: "Definition coverage" }) }).locator(":scope > summary")).toContainText(/assessment incomplete/i);
   assert.deepEqual(store.get(large.id).sources, large.sources);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(resumedAssessment.definitionWork!.receipts.length > 1, "Completed exact evidence receipts remain available after continuation");

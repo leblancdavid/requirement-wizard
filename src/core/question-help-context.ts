@@ -1,11 +1,32 @@
 import type { Job, Project, QuestionHelpRequest } from "./model.js";
 import { ContextBudgetError, type ContextPack } from "./context.js";
+import { interviewIndex } from "./interview.js";
 
 /** Advisory explanations need exact local evidence, not a discovery working set. */
 export function questionHelpContext(project: Project, request: QuestionHelpRequest, jobs: Job[], budget = 48000): ContextPack {
   const question = project.questions.find((item) => item.id === request.questionID);
   if (!question) throw new Error("Question-help question is missing.");
   if (request.action === "define") return wordDefinitionContext(project, question, request, budget);
+  if (request.action === "draft-example") {
+    const { answers, rules, possibleLoop, currentAnswer } = interviewIndex(project)(question);
+    const data = { question, currentAnswer, linkedAnswers: answers.map(({ question, source }) => ({ question, source })),
+      linkedAcceptedRules: rules, possibleLoop,
+      limitations: "Hypothetical example only. Selected linked records only; wider project constraints and history have not been checked. No recommendation or verification." };
+    const included = new Set([question.id, ...answers.flatMap(a => [a.question.id, a.source.id]), ...rules.map(r => r.id)]);
+    if (currentAnswer) included.add(currentAnswer.id);
+    const manifest: ContextPack["manifest"] = { version: "interview-example-v1", revision: project.revision,
+      focusEpicID: question.epicID, budget, characters: JSON.stringify(data).length + JSON.stringify(request).length,
+      includedIDs: [...included], omittedIDs: [...project.sources, ...project.questions, ...project.requirements, ...project.research]
+        .filter(r => !included.has(r.id)).map(r => r.id),
+      epicIDs: [...new Set([question.epicID, ...answers.map(a => a.question.epicID), ...rules.map(r => r.epicID)])],
+      taskRecordIDs: [question.id], selectionReason: data.limitations };
+    if (manifest.characters > budget) {
+      const error = new ContextBudgetError(manifest);
+      error.message = "This question and its linked examples are too large to draft together. No AI call was made. You can still write your own answer.";
+      throw error;
+    }
+    return { data, manifest };
+  }
   const areas = new Set(["project", question.epicID]);
   const dependencies = (id: string) => {
     for (const dependency of project.epics.find((epic) => epic.id === id)?.dependencies ?? []) {

@@ -4,7 +4,7 @@ import { openLogs, recordLog } from "./log-access.js";
 type Request = <T>(path: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
 type Status = { requestID: string; reportID?: string; active: boolean; interrupted?: boolean; diagnostic?: string;
   publication?: { revision: number; questionIDs: string[] }; progress?: string;
-  collection?: { found: number; pendingAtStart: number; questionTarget: number; startedAt: string; elapsedMs?: number;
+   collection?: { limits?: { maxRounds: number }; found: number; pendingAtStart: number; questionTarget: number; startedAt: string; elapsedMs?: number;
     stopReason?: string; rounds: { reportID: string }[] };
   report?: { status: string; diagnostic?: string; createdAt?: string; elapsedMs?: number; revision?: number;
     proposals?: { summary: string; conflicts: { description: string }[]; limitations: string[] } } };
@@ -60,7 +60,7 @@ export function DesignDiscovery({ projectID, requestID, request, changed, inspec
     if (status?.active) return null; // The shared running-task card owns progress/Stop.
     const failed = error || status?.diagnostic || status?.report?.diagnostic;
      const stopped = status?.interrupted || status?.report?.status === "cancelled" || status?.collection?.stopReason === "cancelled";
-     const shortfall = status?.collection && status.collection.pendingAtStart + status.collection.found < status.collection.questionTarget;
+     const shortfall = status?.collection && status.collection.limits?.maxRounds !== 1 && status.collection.pendingAtStart + status.collection.found < status.collection.questionTarget;
     const conflicts = status?.report?.proposals?.conflicts ?? [];
     const empty = status?.publication?.questionIDs.length === 0;
      if (!failed && !conflicts.length && (!empty || !hasQuestions) && !recoverable && !stopped && !shortfall) return null;
@@ -82,9 +82,9 @@ export function DesignDiscovery({ projectID, requestID, request, changed, inspec
   }
   return <section className="save-notice" aria-label="Design discovery">
     <strong>Whole-specification Design questions</strong>
-     <p>Discover uses OpenCode to explore your specification until the selected question target is reached, within safety limits.
+     <p>Quick uses one OpenCode review to find up to five new questions. Choose a numbered target to keep searching until that many questions are pending.
       Your later answers use the existing specification-update process. No new questions is not proof of completeness.</p>
-     <p>One click authorizes successive new-area reviews toward your target: at most 50 reviews or 15 minutes. Empty reviews do not end the search.
+     <p>Numbered targets allow up to 50 reviews or 15 minutes, even after empty reviews.
        Stop retains valid completed results. Failed calls are never retried automatically. No research or requirement edits.</p>
     <details><summary>Reuse an existing exploration checkpoint</summary>
       <p>Optional: continue a completed same-revision terminal or Specification-panel scenario report without repeating its reviewed pairs.

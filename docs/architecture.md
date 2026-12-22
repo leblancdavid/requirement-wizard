@@ -1994,6 +1994,13 @@ implemented under `src/`. See [decisions.md](decisions.md),
   Structured word-definition requests instead load exact displayed wording only,
   validate it against the current question, and explicitly disallow decision advice
   based on unloaded evidence. This lexical scope uses `word-help-v1` manifests.
+- `src/core/interview.ts`: builds a local index of the current snapshot for
+  expanded question cards, `interview-example-v1` help and saved-answer proposals.
+  It walks explicit links in breadth-first order, checks current answer ownership,
+  deduplicates cycles and stops at eight pairs. Two similar linked questions, or
+  one similar question answered with an instruction-like option, trigger a
+  possible repeat notice. This heuristic grants no authority and never changes
+  approved evidence. Proposal hints use only detailed records.
 - `src/storage/store.ts`: SQLite transactions, revision snapshots, and analysis jobs.
 - `src/desktop/backend-host.ts` and `backend.ts`: owned service worker lifecycle.
   SQLite, providers and portable publication run off Electron's native-window event

@@ -9,7 +9,7 @@ import { ExplorationTools, explorationPermissions, explorationPermissionsCurrent
 import { runSpecificationExploration } from "./specification-exploration.js";
 import { openExplorationSnapshot, writeExplorationWorkspace, verifyExplorationWorkspace, explorationFiles } from "../storage/specification-exploration.js";
 import { databaseSchemaVersion } from "../storage/schema-version.js";
-import { OpenCodeExploration, explorationPrompt, explorationTargetReadPlan, type ExplorationAdapter } from "../runtime/specification-exploration.js";
+import { OpenCodeExploration, explorationPrompt, explorationTargetReadPlan, opportunityNavigation, type ExplorationAdapter } from "../runtime/specification-exploration.js";
 import type { startRuntime } from "../runtime/server.js";
 import { admitExplorationRuntime } from "../runtime/exploration-location.js";
 import type { OwnedRuntime } from "../runtime/server.js";
@@ -241,6 +241,41 @@ test("full opportunity memory stops before export or adapter dispatch, preservin
   { async explore() { assert.fail("Saturation must stop before spending allowance"); } }), /memory is full/);
   assert.deepEqual(previousPass, before); assert.deepEqual(await readdir(directory), []);
 }));
+
+test("Design 3 supplies bounded owner navigation without reading originals or granting evidence", () => {
+  const { project, workspace, pass, focus } = opportunityFixture();
+  const input = structuredClone(workspace);
+  for (const doc of input.documents) Object.defineProperty(doc, "text", { get() { throw new Error("Body scan"); } });
+  const navigation = opportunityNavigation(input, focus)!;
+  const parsed = JSON.parse(navigation);
+  assert.deepEqual(parsed.candidates.map((c: { recordID: string }) => c.recordID), focus.featureIDs);
+  assert.equal(parsed.initialSourceRef, workspace.documents.find(d => d.recordID === "idea")!.navigation!.ref);
+  const mission = parsed.candidates.find((c: { recordID: string }) => c.recordID === "missions");
+  assert.equal(mission.examples.answered.ref, workspace.documents.find(d => d.recordID === "question")!.navigation!.ref);
+  assert.equal(mission.examples.acceptedRule.status, "accepted");
+  assert.ok(mission.investigate);
+  assert.equal(mission.examples.open, undefined);
+  const question = input.documents.find(d => d.recordID === "question")!;
+  const pending = { ...question.navigation!, ref: "nopen", status: "pending" };
+  input.documents.push({ path: "pending", recordID: "pending", text: "", navigation: pending });
+  const updated = () => JSON.parse(opportunityNavigation(input, focus)!).candidates.find((c: { recordID: string }) => c.recordID === "missions");
+  assert.equal(updated().examples.open.ref, "nopen");
+  pending.status = "retired";
+  assert.equal(updated().examples.open, undefined);
+  pending.status = "deferred"; pending.label = "x".repeat(4096);
+  assert.ok(opportunityNavigation(input, focus)!.length <= 4096);
+  assert.equal(updated().examples, undefined);
+  input.documents.pop();
+  assert.ok(!navigation.includes(project.sources[0]!.text));
+  const prompt = explorationPrompt(input, pass, undefined, { format: 3, maxQuestions: 5 }, focus);
+  assert.ok(prompt.includes(navigation));
+  assert.match(prompt, /no read or citation credit/);
+  assert.doesNotMatch(prompt, /Start with overview.md/);
+  assert.match(explorationPrompt(input, pass, undefined, { format: 2, maxQuestions: 5 }, focus), /Start with overview.md/);
+  assert.equal(opportunityNavigation(input, { featureIDs: ["missing"] }), undefined);
+  input.documents.find(d => d.recordID === "missions")!.navigation!.label = "x".repeat(4096);
+  assert.match(explorationPrompt(input, pass, undefined, { format: 3, maxQuestions: 5 }, focus), /Start with overview.md/);
+});
 
 test("opportunity priorities rotate away from visited features, include empty features and cap navigation on large projects", () => {
   const f = opportunityFixture();

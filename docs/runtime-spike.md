@@ -1,5 +1,64 @@
 # OpenCode runtime spike
 
+## Empty startup catalog during saved-answer processing (2026-12-22)
+
+Rust Grind Galaxy revision 4497 stopped at provider selection before any
+prompt. The owned OpenCode 2.5.1 server returned zero providers and models
+on a successful initial read, then exposed the connected OpenAI selection.
+The npm 2.6.3 CLI also exposed a partial catalog at startup. This explains
+the earlier empty catalog observations below.
+
+Startup now waits for the exact enabled selection, or a stable populated
+listing for Settings, with at most six metadata reads and 5 seconds of
+backoff within the existing timeout. No automatic inference retry, provider
+change, credential access or attempt reset. An empty catalog at the bound
+reports a startup problem. The normal connection check still runs.
+
+Live metadata checks passed for both Settings and `openai/gpt-6.1-terra-fast`,
+including agent and model selection in a disposable session. No prompt was
+sent. The catalog reports a distinct underlying model ID (`gpt-6.1-terra`),
+so the existing strict capacity guard retains ordinary verification limits.
+No database or continuation format change.
+
+## Interactive runtime and independent checks (2026-12-21)
+
+Healthy owned discovery processes now stay available for five idle minutes
+after a successful action. The pool holds at most two idle workers, including
+two of one model/profile for concurrent checks. Each acquisition checks health;
+each call creates a new session. A successful catalog selection is reusable
+for 60 seconds on that worker for ordinary saved-input checks only. Large
+checks always fetch current limits. A verification runtime failure disables
+parallel scheduling for subsequent jobs for five minutes. Design exploration
+still uses a separate short-lived runtime bound to its private export and
+one-run authenticated tool endpoint.
+
+The deterministic ten-action test used two startups for twenty leases in
+pairs with 299,999 ms between actions. Both workers expired at five minutes.
+This is a lifecycle test. Actual startup savings depend on interview gaps,
+process health, model availability and machine memory.
+
+## Saved-answer verification capacity (2026-12-21)
+
+The existing V2 catalog call can return a numeric prompt allowance for the
+exact enabled OpenAI model without another metadata request. Only the owned
+OpenCode route can opt in. Ambiguous, inconsistent or missing limits leave
+new plans at 96,000 characters. Before planning larger checks, use the smaller
+of 80% of input and 80% of context less full output, with 32,768 additional
+units reserved for runtime overhead. When input is absent use context minus
+output. Compare this allowance to complete app-prompt UTF-8 bytes as a
+conservative proxy. Planning leaves another 8,192 bytes free. Recheck the
+actual prompt against fresh limits before each session, including supplemental
+requests. These measurements are not tokenizer counts.
+
+Read-only offline replay of ten Rust Grind Galaxy drafts under simulated
+628k context / 500k input / 128k output limits reduced 109 checks to 60 and
+13,241,658 rendered characters to 10,827,272, retaining all mandatory evidence.
+Planning both layouts and checking prompt sizes took 6.69 seconds total versus
+3.26 seconds for the ordinary layout. The local owned catalog exposed no
+enabled OpenAI models during the metadata check, including the project's
+`gpt-6.1-terra-fast`. No inference was attempted. Actual model capacity,
+latency and response quality for the project remain unverified.
+
 2026-11-28 latest: the approved two-request Terra/Fast end-to-end pair passed.
 Owned HTTP generation took 2.11 s; embedded SDK took 4.47 s. Both wire receipts
 show priority/medium and identical model-input hashes. Exact SDK completed-result

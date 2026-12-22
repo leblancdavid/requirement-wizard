@@ -57,11 +57,12 @@ export type Concept = z.infer<typeof conceptSchema>;
 
 export const questionHelpRequestSchema = z.object({
   questionID: z.string().min(1),
-  action: z.enum(["rephrase", "why", "example", "decide", "follow-up", "define"]),
+  action: z.enum(["rephrase", "why", "example", "decide", "follow-up", "define", "draft-example"]),
   message: z.string().min(1).max(4000).refine((value) => !!value.trim()).optional(),
   word: z.object({ phrase: z.string().trim().min(1).max(160), text: z.string().min(1).max(12000) }).strict().optional(),
   conflictGuide: z.object({ format: z.literal(1), jobID: z.string().uuid(), conflictKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
-}).strict().refine((value) => value.action !== "follow-up" || !!value.message, "A follow-up needs a message.")
+}).strict().refine(value => value.action !== "draft-example" || value.message === undefined, "Example drafts use the saved question.")
+  .refine((value) => value.action !== "follow-up" || !!value.message, "A follow-up needs a message.")
   .refine((value) => value.action === "define" ? !!value.word && !value.message : !value.word, "Only word definitions require a word and its displayed text.")
   .refine(value => !value.conflictGuide || value.action === "decide" && !value.message && !value.word,
     "Conflict guidance is one explicit decision-help request.");
@@ -333,7 +334,8 @@ export type Submission = z.infer<typeof submissionSchema> & {
 export const telemetrySchema = z.object({
   actualModel: z.object({ providerID: z.string(), modelID: z.string() }),
   usage: z.object({ input: z.number().finite().nonnegative(), output: z.number().finite().nonnegative(),
-    reasoning: z.number().finite().nonnegative() }).nullable(),
+    reasoning: z.number().finite().nonnegative(),
+    cache: z.object({ read: z.number().finite().nonnegative(), write: z.number().finite().nonnegative() }).optional() }).nullable(),
   runtimeReportedCost: z.number().finite().nonnegative().nullable(),
 });
 export type Telemetry = z.infer<typeof telemetrySchema>;

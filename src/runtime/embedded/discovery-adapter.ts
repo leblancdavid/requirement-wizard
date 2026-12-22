@@ -1,7 +1,7 @@
 import type { DiscoveryAdapter, DiscoveryOptions } from "../../service/discovery.js";
 import type { Project } from "../../core/model.js";
 import { discoveryPrompt } from "../discovery.js";
-import { needsJointInputAdmission } from "../input-capacity.js";
+import { needsJointInputAdmission, needsVerificationAdmission } from "../input-capacity.js";
 import { startEmbeddedDiscoveryHelper } from "./discovery-client.js";
 import { timeRuntimePhase } from "../timings.js";
 
@@ -17,7 +17,7 @@ export class EmbeddedDiscoveryAdapter implements DiscoveryAdapter {
   async analyze(project: Project, options: DiscoveryOptions): Promise<unknown> {
     options.signal.throwIfAborted();
     if (this.closing || this.busy) throw new Error("Embedded discovery pilot is busy or closing; no fallback was attempted.");
-    if (project.model.providerID !== "openai" || project.model.connectionID || options.research || options.scan || needsJointInputAdmission(options.context))
+    if (project.model.providerID !== "openai" || project.model.connectionID || options.research || options.scan || needsJointInputAdmission(options.context) || needsVerificationAdmission(options.context))
       throw new Error("Embedded discovery pilot requires an explicit OpenCode-style OpenAI selection, no scan/research and ordinary bounded input. No fallback was attempted.");
     const prompt = discoveryPrompt(project, options.context, false);
     this.busy = true;
@@ -50,7 +50,7 @@ export class EmbeddedDiscoveryAdapter implements DiscoveryAdapter {
   }
   async recoverAnswerGroup(project: Project, options: Parameters<NonNullable<DiscoveryAdapter["recoverAnswerGroup"]>>[1]) {
     options.signal.throwIfAborted();
-    if (this.busy || project.model.providerID !== "openai" || project.model.connectionID || needsJointInputAdmission(options.context))
+    if (this.busy || project.model.providerID !== "openai" || project.model.connectionID || needsJointInputAdmission(options.context) || needsVerificationAdmission(options.context))
       throw new Error("Embedded SDK recovery selection is unsupported or busy. No fallback was attempted.");
     this.busy = true;
     let helper: Awaited<ReturnType<Start>> | undefined;

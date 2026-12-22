@@ -527,7 +527,11 @@ export function portableStateShape(project: Project, execution: ExecutionState, 
   const boundedRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairContexts);
   const responseCapacityState = !!continuation?.jobs.some(j => j.answerGroupWork?.responseCapacity || j.answerGroupWork?.responseRecovery || j.answerGroupWork?.receipts.some(r => r.recovery));
   const progressRepairState = !!continuation?.jobs.some(j => j.answerGroupWork?.repairPolicy);
-  const sharedFormat = continuation?.jobs.some(j => j.submissionWork?.proposalRead?.seedPolicy) ? 86
+  const sharedFormat = continuation?.jobs.some(j => j.submissionWork?.verification?.ahead || j.submissionWork?.verification?.originalMaterialKey) ? 90
+    : continuation?.jobs.some(j => j.submissionWork?.verification?.largeCheck) ? 89
+    : continuation?.jobs.some(j => j.submissionWork?.proposalRead?.seedPolicy === "linked-answer-pairs-v1") ? 88
+    : continuation?.jobs.some(j => j.submissionWork?.verification?.policy === "frozen-draft-schema-inventory-v2") ? 87
+    : continuation?.jobs.some(j => j.submissionWork?.proposalRead?.seedPolicy) ? 86
     : continuation?.jobs.some(j => j.submissionWork?.proposalRead?.decisionSupport === "decision-lineage-v1"
       || j.submissionWork?.draftRepair?.policy === "saved-decision-correction-v1") ? 85
     : continuation?.jobs.some(j => j.readinessWork?.lookupPolicy || j.submissionWork?.proposalRead?.decisionSupport) ? 84
@@ -719,8 +723,8 @@ export type PortableProject = { project: Project; execution: ExecutionState; con
 const portableRecordFields = ["epics", "sources", "questions", "requirements", "research", "scans"] as const;
 export function decodePortable(files: Record<string, string>, selection: ModelSelection): PortableProject {
   const read = (name: string) => { if (!files[name]) throw new Error(`Portable project is missing ${name}. Legacy exports must first be upgraded by the originating app.`); return JSON.parse(files[name]); };
-  const state = z.object({ formatVersion: z.number().int().min(1).max(86), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
-  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–86 require exact record ordering; older formats cannot carry that new metadata.");
+  const state = z.object({ formatVersion: z.number().int().min(1).max(90), project: z.record(z.unknown()), recordOrder: z.record(z.array(z.string())).optional() }).strict().parse(read("state.json"));
+  if ((state.formatVersion >= 5) !== !!state.recordOrder) throw new Error("Portable state formats 5–90 require exact record ordering; older formats cannot carry that new metadata.");
   const projectIndex = z.object({ formatVersion: z.literal(2), projectID: z.string(), features: z.array(z.object({ id: z.string(), data: z.string() }).passthrough()) }).passthrough().parse(read("project.json"));
   if (state.project.id !== projectIndex.projectID) throw new Error("Portable project metadata identity mismatch.");
   for (const key of ["name", "summary", "goals", "actors", "assumptions", "origin"]) if (JSON.stringify(state.project[key]) !== JSON.stringify(projectIndex[key])) throw new Error(`Portable project metadata mismatch: ${key}. Resolve the shared checkpoint before opening.`);
@@ -764,6 +768,14 @@ export function decodePortable(files: Record<string, string>, selection: ModelSe
   }).strict().parse(decodeContinuationParts(files, rawContinuation)) as Continuation;
   if (state.formatVersion < 63 && requiresRequirementSplits(project, continuation))
     throw new Error("Requirement decomposition requires portable state format 63. Saved work was not overwritten.");
+  if (state.formatVersion < 90 && continuation.jobs.some(j => j.submissionWork?.verification?.ahead || j.submissionWork?.verification?.originalMaterialKey))
+    throw new Error("Incremental or parallel verification requires portable state format 90. Saved work was not overwritten.");
+  if (state.formatVersion < 89 && continuation.jobs.some(j => j.submissionWork?.verification?.largeCheck))
+    throw new Error("Model-bound verification requires portable state format 89. Saved work was not overwritten.");
+  if (state.formatVersion < 88 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.seedPolicy === "linked-answer-pairs-v1"))
+    throw new Error("Linked answer pairs require portable state format 88. Saved work was not overwritten.");
+  if (state.formatVersion < 87 && continuation.jobs.some(j => j.submissionWork?.verification?.policy === "frozen-draft-schema-inventory-v2"))
+    throw new Error("Compact saved-answer verification requires portable state format 87. Saved work was not overwritten.");
   if (state.formatVersion < 86 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.seedPolicy))
     throw new Error("Linked question originals require portable state format 86. Saved work was not overwritten.");
   if (state.formatVersion < 85 && continuation.jobs.some(j => j.submissionWork?.proposalRead?.decisionSupport === "decision-lineage-v1"

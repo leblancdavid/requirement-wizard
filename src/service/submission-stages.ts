@@ -6,13 +6,14 @@ import type { ProjectStore } from "../storage/store.js";
 import type { DiscoveryAdapter } from "./discovery.js";
 import type { DiscoveryMeasurement } from "./discovery-metrics.js";
 import { prepareSubmissionPublicationSupport, submissionPublicationEvidence, validateSubmissionPublicationSupport, submissionStageResponseSchema } from "../core/submission-stages.js";
-import { packSubmissionVerification, SubmissionLookupError } from "../core/submission-stages.js";
+import { consumeVerification, packSubmissionVerification, reserveVerification, retainVerification, SubmissionLookupError } from "../core/submission-stages.js";
 import { submissionCitationRepair, submissionScopedRepair } from "../core/submission-stages.js";
 import { replanUnansweredSubmission } from "../core/submission-stages.js";
 import { submissionOriginalSupportGap } from "../core/submission-stages.js";
 import { currentSavedResponseResolution, resolutionKey } from "../core/submission-resolution.js";
 import { compactSubmissionLookupInventory } from "../core/submission-stages.js";
 import type { SubmissionPlanningDiagnostic } from "../core/submission-planning-diagnostics.js";
+import { continueUnseenRequirements } from "../core/submission-stages.js";
 
 export async function runSubmissionStages(store: ProjectStore, adapter: DiscoveryAdapter, project: Project, job: Job, item: Submission, task: ContextTask,
   options: { signal: AbortSignal; continuous?: boolean; research: boolean; overflow?: ContextBudgetError; limits?: { requests: number; durationMs: number };
@@ -71,12 +72,20 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
     }
   }
   const priorRecovery = w.permissionRecovery;
+  if (previous && w.verification && w.materialKey !== m.materialKey && previous.expectedRevision < project.revision) {
+    const original = submissionMaterials(store.get(project.id, previous.expectedRevision), item, w.task, undefined, w.supportPolicy);
+    const retained = local("replay", () => continueUnseenRequirements(original, m, w));
+    if (retained) {
+      w = retained;
+      options.onProgress?.("Only unchecked requirement wording changed. Retained the identical draft and completed checks; all edited rules remain scheduled.");
+    }
+  }
   let { draft, blocked } = local("replay", () => recoverSubmissionPermissions(m, w, job));
   const priorCheckRecovery = w.checkScopeRecovery;
-  ({ draft, blocked } = local("replay", () => recoverSubmissionCheckScope(m, w)));
+  if (blocked) ({ draft, blocked } = local("replay", () => recoverSubmissionCheckScope(m, w)));
   if (!priorCheckRecovery && w.checkScopeRecovery) options.onProgress?.("Rechecking one legacy batch-local eligibility rejection under corrected verification instructions. Frozen wording, rejected receipts and spent attempts stay unchanged; the new check may still reject unsupported content. No approval or extra allowance was granted.");
   const priorStyleRecovery = w.legacyStyleRecovery;
-  ({ draft, blocked } = local("replay", () => recoverSubmissionLegacyStyle(m, w)));
+  if (blocked) ({ draft, blocked } = local("replay", () => recoverSubmissionLegacyStyle(m, w)));
   if (!priorStyleRecovery && w.legacyStyleRecovery) options.onProgress?.("Rechecking an older frozen draft without retroactively applying new prose-style guidance. Original wording, evidence and spent attempts are unchanged; factual conflicts and unauthorized changes still reject. No new draft pass or request allowance was granted.");
   if (blocked && !w.draftRepair) {
     const history = local("history", () => store.submissionRecoveryJobs(project.id, item.id));
@@ -105,12 +114,26 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
   const limits = options.limits ?? { requests: 32, durationMs: 900000 }, deadline = Date.now() + limits.durationMs;
   let calls = 0;
   let lookupCorrection: SubmissionLookupError["issues"] | undefined;
+  let admits: ((context: ReturnType<typeof submissionStageContext>) => boolean) | undefined;
+  let parallel = !!adapter.parallelVerification && project.model.providerID === "openai" && !project.model.connectionID;
+  const annotate = (context: ReturnType<typeof submissionStageContext>) => {
+    context.manifest.reviewSourceIDs = item.input.type === "review" ? [item.appliedSourceID!] : [];
+    context.manifest.scopedAnswerSourceIDs = item.answerScope ? [item.appliedSourceID!] : [];
+    context.manifest.reviewChangeSourceIDs = item.input.type === "review" && item.input.action !== "changes-requested" && item.input.note.trim() ? [item.appliedSourceID!] : [];
+    return context;
+  };
   const bookkeeping = <T>(phase: Parameters<DiscoveryMeasurement["bookkeeping"]>[0], run: () => T): T => options.measurement ? options.measurement.bookkeeping(phase, run) : run();
   const progress = (message: string) => bookkeeping("progress", () => options.onProgress?.(message));
   const current = () => bookkeeping("revisionChecks", () => { options.signal.throwIfAborted(); if (store.projectRevision(project.id) !== project.revision) throw new StaleRevisionError(); });
   for (;;) {
     current();
-    if (!blocked && local("preparation", () => packSubmissionVerification(m, w, draft)))
+    if (!blocked && !w.draftRepair && w.verification?.ahead?.step === submissionStep(w)) {
+      const pending = w.verification.ahead;
+      blocked = consumeVerification(m, w, draft);
+      if (!pending.response || "submissionEvidence" in pending.response) parallel = false;
+      if (pending.response) progress("Applied the retained independent check in order. No additional request was needed.");
+    }
+    if (!blocked && local("preparation", () => packSubmissionVerification(m, w, draft, true, admits)))
       progress(`The draft is frozen. Repacked all exact mandatory verification evidence into ${w.verification!.batches.length} checks instead of ${w.batches.length}; paid reads and spent attempts are unchanged. Every surviving action still requires every check.`);
     const done = submissionStep(w) === submissionTotalSteps(w);
     const supportContext = done ? local("context", () => prepareSubmissionPublicationSupport(m, w, draft)) : undefined;
@@ -156,9 +179,7 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
     if (lookupCorrection) context.submissionLookupCorrection = lookupCorrection;
     if (previous?.diagnostic === questionUpdateTargetsErrorMessage && context.manifest.submissionStage?.phase === "read")
       context.submissionQuestionTargetCorrection = true;
-    context.manifest.reviewSourceIDs = item.input.type === "review" ? [item.appliedSourceID!] : [];
-    context.manifest.scopedAnswerSourceIDs = item.answerScope ? [item.appliedSourceID!] : [];
-    context.manifest.reviewChangeSourceIDs = item.input.type === "review" && item.input.action !== "changes-requested" && item.input.note.trim() ? [item.appliedSourceID!] : [];
+    annotate(context);
     if (done) {
       context.manifest.includedIDs = submissionPublicationEvidence(m, w, draft); context.manifest.omittedIDs = [];
       context.manifest.selectionReason = "Publication authorized by replay of all exact saved-response batches and any required additional supporting-evidence check; original input is not reapplied.";
@@ -170,7 +191,7 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
       return local("publication", () => store.finishJob(job.id, publication));
     }
     if (blocked) throw new Error(`Saved-response follow-up blocked: ${blocked} Original input and completed steps remain saved.`);
-    if (w.receipts.length >= 512) throw new Error("Saved-response review reached its 512-receipt safety bound. Original replies and spent attempts remain saved; no further request was dispatched.");
+    if (w.receipts.length + Number(!!w.verification?.ahead?.response && !w.draftRepair) >= 512) throw new Error("Saved-response review reached its 512-receipt safety bound. Original replies and spent attempts remain saved; no further request was dispatched.");
     if (!options.continuous && (calls >= limits.requests || Date.now() >= deadline)) return store.pauseSubmission(job.id,
       `Saved-response follow-up paused: ${submissionStep(w)} / ${submissionTotalSteps(w)} steps saved. Continue processing explicitly; completed requests will not repeat.`);
     if (w.attempts >= submissionRequestLimit(w)) throw new Error(w.draftRepair
@@ -181,22 +202,54 @@ export async function runSubmissionStages(store: ProjectStore, adapter: Discover
        : w.supportRecovery ? "Saved-response original-support recovery exhausted its finite allowance. Original attempts and recovery consent remain saved; no further requests were granted."
        : "Saved-response transport recovery exhausted its twelve-request limit. Original attempts and recovery consent remain saved; no further requests were granted.");
     if (!calls) options.measurement?.planned(context);
-    w.attempts++; calls++; local("checkpoint", () => store.checkpointSubmission(job.id, w, context.manifest));
-    progress(`Following up on saved input · ${submissionStep(w)} / ${submissionTotalSteps(w)} exact read/check steps saved · ${context.manifest.characters.toLocaleString("en-US")} / 96,000 characters. No partial changes published.`);
+    const last = w.receipts.at(-1);
+    // Start serially. Widen only after a clean verdict on this exact plan.
+    const second = parallel && w.verification && !w.verification.ahead && !w.draftRepair && !w.attempts
+      && last?.jobID === job.id && "submissionCheck" in last.response && last.response.submissionCheck.valid
+      && submissionStep(w) + 1 < submissionTotalSteps(w) && w.receipts.length <= 510
+      && (options.continuous || calls + 2 <= limits.requests)
+      ? annotate(reserveVerification(m, w, draft, job)) : undefined;
+    w.attempts++; calls += second ? 2 : 1;
+    local("checkpoint", () => store.checkpointSubmission(job.id, w, context.manifest));
+    progress(`Following up on saved input · ${submissionStep(w)} / ${submissionTotalSteps(w)} exact read/check steps saved · ${context.manifest.characters.toLocaleString("en-US")} / ${context.manifest.budget.toLocaleString("en-US")} characters. No partial changes published.`);
     const timeout = AbortSignal.timeout(options.continuous ? 300000 : Math.max(1, Math.min(300000, deadline - Date.now())));
     const signal = AbortSignal.any([options.signal, timeout]);
     let abort: () => void = () => {};
     try {
       const interrupted = new Promise<never>((_resolve, reject) => { abort = () => reject(signal.reason); signal.addEventListener("abort", abort, { once: true }); });
-      const request = () => adapter.analyze(project, { context, signal, research: false,
-        onSession: (id) => { if (!signal.aborted) store.attachSession(job.id, id); },
-        onTelemetry: (value) => { if (!signal.aborted) store.attachTelemetry(job.id, value); },
-        onResearch: (evidence) => { if (evidence.length) throw new Error("Staged saved-input follow-up forbids research."); }, onProgress: options.onProgress ?? (() => {}) });
-      const raw = await Promise.race([options.measurement ? options.measurement.request(request, context, signal) : request(), interrupted]);
-      signal.throwIfAborted();
-      const next = local("validation", () => acceptSubmissionStage(m, w, draft, raw, job)); draft = next.draft; blocked = next.blocked;
-      lookupCorrection = undefined;
-      local("checkpoint", () => store.checkpointSubmission(job.id, w, context.manifest));
+      admits = undefined;
+      const execute = async (packet: typeof context) => {
+        const request = () => adapter.analyze(project, { context: packet, signal, research: false,
+          ...(packet.manifest.submissionStage?.phase === "read" && w.batches.length > 1 ? {
+            onVerificationCapacity: fits => { admits = candidate => fits(annotate(candidate)); },
+          } : {}),
+          onSession: (id) => { if (!signal.aborted) store.attachSession(job.id, id); },
+          onTelemetry: (value) => { if (!signal.aborted) store.attachTelemetry(job.id, value); },
+          onResearch: (evidence) => { if (evidence.length) throw new Error("Staged saved-input follow-up forbids research."); }, onProgress: options.onProgress ?? (() => {}) });
+        const raw = await Promise.race([options.measurement ? options.measurement.request(request, packet, signal) : request(), interrupted]);
+        signal.throwIfAborted();
+        if (packet === second) {
+          local("validation", () => retainVerification(m, w, draft, packet, raw));
+        } else {
+          const next = local("validation", () => acceptSubmissionStage(m, w, draft, raw, job)); draft = next.draft; blocked = next.blocked;
+          if ("submissionEvidence" in next.response) parallel = false;
+          lookupCorrection = undefined;
+        }
+        local("checkpoint", () => store.checkpointSubmission(job.id, w, context.manifest));
+      };
+      if (second) {
+        progress("Checking two independent evidence batches against the same frozen draft.");
+        const [first, other] = await Promise.allSettled([execute(context), execute(second)]);
+        if (other.status === "rejected") {
+          // Never let a later lookup error trigger correction of the preceding step.
+          if (first.status === "fulfilled" && !blocked && submissionStep(w) === w.verification!.ahead!.step) {
+            consumeVerification(m, w, draft);
+            local("checkpoint", () => store.checkpointSubmission(job.id, w, context.manifest));
+          }
+          throw first.status === "rejected" ? first.reason : new Error(`Independent check stopped: ${other.reason instanceof Error ? other.reason.message : "no valid reply"}`, { cause: other.reason });
+        }
+        if (first.status === "rejected") throw first.reason;
+      } else await execute(context);
     } catch (error) {
       if (timeout.aborted && !options.signal.aborted) return store.pauseSubmission(job.id, "Saved-response follow-up timed out. Continue explicitly; completed steps and the spent request are retained.");
       if (error instanceof SubmissionLookupError && !lookupCorrection && w.attempts < submissionRequestLimit(w)) {

@@ -4,6 +4,31 @@ import type { ContextPack } from "../core/context.js";
 
 const nativeModel = z.object({ id:z.string(),modelID:z.string(),providerID:z.string(),enabled:z.literal(true),
   limit:z.object({context:z.number().int().positive().safe(),input:z.number().int().positive().safe().optional(),output:z.number().int().positive().safe()}) });
+/** Only a number leaves the catalog adapter. Same conservative allowance as
+ * joint checks; bytes bound text input, they are not tokenizer measurements. */
+export function verificationPromptBytes(selected: Project["model"], models: unknown): number {
+  if (selected.connectionID || selected.providerID !== "openai" || !Array.isArray(models)) return 0;
+  const matches = models.filter(m => m?.id === selected.modelID && m.providerID === selected.providerID);
+  const result = nativeModel.safeParse(matches.length === 1 ? matches[0] : undefined);
+  if (!result.success || result.data.modelID !== selected.modelID) return 0;
+  const { input, context, output } = result.data.limit;
+  if (output >= context || input !== undefined && input > context) return 0;
+  return Math.max(0, Math.min(Math.floor((input ?? context - output) * 0.8), Math.floor(context * 0.8) - output) - 32768);
+}
+
+export function needsVerificationAdmission(context: ContextPack) {
+  return !!context.verificationCapacity || !!context.manifest.submissionStage &&
+    (context.manifest.budget > 96000 || context.manifest.characters > 96000 || JSON.stringify(context.data).length > 96000);
+}
+
+export function verificationFits(project: Project, context: ContextPack, prompt: string, capacity: number) {
+  const body = JSON.stringify(context.data);
+  return !!context.verificationCapacity && context.verificationCapacity.modelID === project.model.modelID &&
+    project.model.providerID === "openai" && !project.model.connectionID &&
+    context.manifest.submissionStage?.phase === "check" && !context.manifest.answerGroupStage &&
+    context.manifest.budget === 160000 && body.length === context.manifest.characters && body.length <= 160000 &&
+    prompt.includes(body) && Buffer.byteLength(prompt, "utf8") <= capacity;
+}
 export class JointInputCapacityError extends Error {
   constructor(reason:string){super(`Joint evidence was not sent: ${reason} Original evidence, paid replies and spent usage remain saved. No model or route fallback was made.`);}
 }

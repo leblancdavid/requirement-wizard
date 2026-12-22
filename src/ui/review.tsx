@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { reviewFingerprint, type Job, type Project, type Submission, type ReviewAction } from "../core/model.js";
 import { ChangeRequestForm } from "./change-request.js";
 import { captureAnswerScope } from "../core/input-scope.js";
-import { decisionAvailability, decisionClarifications, decisionContextKey, decisionEvidenceSources } from "../core/decision-availability.js";
+import { decisionAvailability, decisionClarifications, decisionContextKey, decisionEvidenceSources, requirementsWithOpenQuestions } from "../core/decision-availability.js";
 import { relatedRequirements, wordingSimilarity } from "../core/similarity.js";
 import { ActionButton, ActionScope } from "./action-button.js";
 import { refinementIsStale, refinementStaleReason } from "../core/resolution.js";
@@ -65,12 +65,32 @@ export function reviewReadiness(project: Project, item: ReviewItem, submissions:
   if (changed || item.kind === "refinement" && refinementIsStale(project, item.refinement)) return "changed";
   const availability = decisionAvailability(project, ids, submissions, jobs);
   if (availability.jobIDs.length) return "updating";
-  const latest = [...submissions].reverse().find((s) => s.input.type === "review" && ids.includes(s.input.requirementID));
+  let latest: Submission | undefined;
+  for (let i = submissions.length - 1; i >= 0; i--) {
+    const s = submissions[i]!;
+    if (s.input.type === "review" && ids.includes(s.input.requirementID)) { latest = s; break; }
+  }
   if (latest?.status === "needs-attention" && !latest.conflict && !resolvedReviewAttempts(project, submissions).has(latest.id)) return "attention";
   if (availability.submissionIDs.length) return submissions.some((s) => availability.submissionIDs.includes(s.id) && s.status === "needs-attention") ? "attention" : "updating";
-  if (decisionClarifications(project, ids).length) return "decision";
+  if (availability.questionIDs?.length || availability.state === "needs-review" && decisionClarifications(project, ids).length) return "decision";
   if (availability.state !== "ready") return "changed";
   return "ready";
+}
+
+export function reviewListReadiness(project: Project, pending: ReviewItem[], submissions: Submission[], jobs: Job[], drafts: Record<string, ReviewDraft>) {
+  const idle = !submissions.some(s => ["queued", "saved", "processing", "needs-attention"].includes(s.status))
+    && !jobs.some(j => !j.helpRequest && ["pending", "running"].includes(j.status));
+  const linked = idle ? requirementsWithOpenQuestions(project) : undefined;
+  const activeAreas = new Set(project.epics.filter(e => !e.archived).map(e => e.id));
+  const result = new Map<string, ReviewReadiness>();
+  for (const item of pending) {
+    const draft = item.kind === "requirement" ? drafts[item.requirement.id] : undefined;
+    const changed = !!draft && item.kind === "requirement" && (draft.fingerprint !== reviewFingerprint(item.requirement) || draft.contextKey !== decisionContextKey(project, [item.requirement.id]));
+    if (!changed && linked && item.kind === "requirement" && activeAreas.has(item.requirement.epicID)) {
+      result.set(item.id, linked.has(item.requirement.id) ? "decision" : "ready");
+    } else result.set(item.id, reviewReadiness(project, item, submissions, jobs, changed));
+  }
+  return result;
 }
 
 export function ReviewComparison({ original, current, project, evidenceIDs }: { original?: Project["requirements"][number]; current: Project["requirements"][number]; project: Project; evidenceIDs?: string[] }) {
@@ -234,11 +254,8 @@ export function ReviewQueue({ project, submissions, jobs = [], epicID, sending, 
     setSearch(""); setReadinessFilter("all"); setExpanded(navigation.itemID);
   }, [navigation]);
   useEffect(() => { if (!filterChosen.current) setFilter(pending.length || definitionFindings.length ? "pending" : "current"); }, [pending.length, definitionFindings.length]);
-  const readinessByID = useMemo(() => new Map(pending.map((item) => {
-    const draft = item.kind === "requirement" ? drafts.current[item.requirement.id] : undefined;
-    const changed = !!draft && item.kind === "requirement" && (draft.fingerprint !== reviewFingerprint(item.requirement) || draft.contextKey !== decisionContextKey(project, [item.requirement.id]));
-    return [item.id, reviewReadiness(project, item, submissions, jobs, changed)] as const;
-  })), [pending, project, submissions, jobs, drafts, draftVersion]);
+  const readinessByID = useMemo(() => reviewListReadiness(project, pending, submissions, jobs, drafts.current),
+    [pending, project, submissions, jobs, drafts, draftVersion]);
   const readiness = (item: ReviewItem) => readinessByID.get(item.id) ?? reviewReadiness(project, item, submissions, jobs);
   const focused = project.requirements.find((r) => r.id === focusRequirementID);
   const visible: ReviewItem[] = focusRequirementID ? [...(focused ? [{ id: `requirement:${focused.id}`, kind: "requirement" as const, requirement: focused }] : []), ...project.refinements.filter((p) => p.status === "pending" && (p.requirementID === focusRequirementID || p.resolution?.relatedRequirementID === focusRequirementID)).map((refinement): ReviewItem => ({ id: `refinement:${refinement.id}`, kind: "refinement", refinement }))] : filter === "current" ? current : filter === "pending" ? pending.filter((item) => readinessFilter === "all" || readiness(item) === readinessFilter) : filter === "refinements" ? refinements : filter === "reviewed" ? reviewed : [];

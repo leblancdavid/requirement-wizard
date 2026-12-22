@@ -73,6 +73,7 @@ try {
   await page.getByRole("button", { name: "Discover", exact: true }).click();
   await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible({ timeout: 15000 });
   assert.equal(calls, 1); assert.equal(store.get(project.id).questions[0]!.status, "pending");
+  await expect(page.getByRole("button", { name: "Discover", exact: true })).toBeDisabled();
   assert.deepEqual(store.get(project.id).requirements, originalRequirements);
   await page.getByRole("tab", { name: "Progress", exact: true }).click();
   const latestSearch = page.getByRole("region", { name: "Latest Design search", exact: true });
@@ -142,6 +143,8 @@ try {
   assert.equal(calls, 52);
   await (await workspaceMenu(page)).getByRole("button", { name: emptyProject.name, exact: true }).click();
   await expect(page.getByRole("heading", { name: "Ready for the next questions?", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review pending decisions (1)", exact: true })).toBeVisible();
+  await expect(page.getByText("Choose Discover for one review and up to five new questions.")).toBeVisible();
    assert.equal(calls, 52);
   await page.getByRole("button", { name: "Discover", exact: true }).click();
    await expect(page.getByRole("heading", { name: "No new questions found in this review.", exact: true })).toBeVisible({ timeout: 60000 });
@@ -151,12 +154,13 @@ try {
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   const visibleCopy = await page.locator(".tab-content").innerText();
   assert.ok(!/OpenCode|evidence-linked|bounded review|model request|exploration checkpoint|Review result:/.test(visibleCopy));
-    assert.equal(calls, 102);
+  await expect(page.getByLabel("Question batch target", { exact: true })).toHaveValue("quick");
+  assert.equal(calls, 53, "Quick stops after one empty review");
   await page.getByRole("tab", { name: "Progress", exact: true }).click();
   await expect(latestSearch).toContainText("0 questions added by this search");
   await expect(latestSearch).not.toContainText("1 question added by this search");
   await expect(page.getByRole("region", { name: "Definition overview", exact: true })).toContainText("0 of 0 active questions");
-  assert.equal(calls, 102, "Project switching cannot show another project's paid activity or start work");
+  assert.equal(calls, 53, "Project switching cannot show another project's paid activity or start work");
   await page.getByRole("tab", { name: /^Design/ }).click();
   const failedStatusRoute = `**/api/projects/${emptyProject.id}/design-discovery*`;
   await page.route(failedStatusRoute, route => route.fulfill({ status: 500, contentType: "application/json",
@@ -164,14 +168,17 @@ try {
   await page.reload();
   await expect(status).toContainText("We couldn’t check the latest results.");
   assert.ok(!/OpenCode|checkpoint protocol|Your work is saved/.test(await page.locator(".tab-content").innerText()));
-   assert.equal(calls, 102);
+   assert.equal(calls, 53);
   await page.unroute(failedStatusRoute);
   await status.getByRole("button", { name: "Check status", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No new questions found in this review.", exact: true })).toBeVisible();
-   assert.equal(calls, 102, "Status recovery never repeats the search");
+   assert.equal(calls, 53, "Status recovery never repeats the search");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.screenshot({ path: resolve(".reqwizit-state/browser-design-simple.png"), fullPage: true });
+  await page.getByRole("button", { name: "Review pending decisions (1)", exact: true }).click();
+  await expect(page.getByRole("tab", { name: /^Specification/ })).toHaveAttribute("aria-selected", "true");
+  assert.equal(calls, 53);
   assert.deepEqual(errors, []);
   console.log("Normal Design browser passed: plain idle/success/empty UI, hidden engine controls/header, explicit Logs-only diagnostics/export, normal answer cards, saved answers, reload, Stop, report navigation and mobile; no live inference.");
 } finally { await browser.close(); await app.close(); store.close(); await rm(directory, { recursive: true, force: true }); }

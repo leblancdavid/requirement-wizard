@@ -24,11 +24,20 @@ export class DiscoveryRuntimes {
   private retired = new WeakMap<Runtime, Promise<void>>();
   private closing = false;
   private shutdown?: Promise<void>;
-  constructor(private readonly start: typeof startRuntime, private readonly idleMs: number) {}
+  constructor(private readonly start: typeof startRuntime, private readonly idleMs: number, private readonly keepWarm = false) {}
+
+  private park(key: string, runtime: Runtime) {
+    const timer = setTimeout(() => {
+      if (this.idle.get(key)?.runtime !== runtime) return;
+      this.idle.delete(key);
+      void this.retire(runtime).catch(() => {});
+    }, this.idleMs);
+    timer.unref();
+    this.idle.set(key, { runtime, timer });
+  }
 
   /** Keep only owned processes warm across local planning in an explicit action.
-   * No prewarming, shared sessions, prompts or provider calls. Last owner release
-   * closes idle runtimes immediately instead of extending background lifetime. */
+   * Last owner release starts the idle timeout for warm interactive clients. */
   beginAction(signal: AbortSignal): () => Promise<void> {
     signal.throwIfAborted();
     if (this.closing) throw new Error("Discovery runtime is closing.");
@@ -38,6 +47,10 @@ export class DiscoveryRuntimes {
     const end = () => finished ??= (async () => {
       signal.removeEventListener("abort", abort); this.actions.delete(owner);
       if (this.actions.size) return;
+      if (this.keepWarm && !signal.aborted && !this.closing) {
+        for (const [key, { runtime }] of this.idle) this.park(key, runtime);
+        return;
+      }
       const idle = [...this.idle.values()]; this.idle.clear();
       await Promise.all(idle.map(saved => { clearTimeout(saved.timer); return this.retire(saved.runtime); }));
     })();
@@ -49,7 +62,8 @@ export class DiscoveryRuntimes {
   async acquire(model: string, workspace: string, signal: AbortSignal, research = false) {
     signal.throwIfAborted();
     if (this.closing) throw new Error("Discovery runtime is closing.");
-    const key = JSON.stringify([model, workspace, research]);
+    const primary = JSON.stringify([model, workspace, research]);
+    const key = this.idle.has(primary) ? primary : primary + ":second";
     const saved = this.idle.get(key);
     if (saved) { clearTimeout(saved.timer); this.idle.delete(key); }
     let runtime = saved?.runtime;
@@ -84,15 +98,12 @@ export class DiscoveryRuntimes {
     return { runtime, release: async (healthy: boolean) => {
       if (released) return;
       released = true;
-      if (!healthy || signal.aborted || this.closing || (!this.idleMs && !this.actions.size) || this.idle.has(key) || this.idle.size >= 2) {
+      const slot = this.keepWarm && this.idle.has(primary) ? primary + ":second" : primary;
+      if (!healthy || signal.aborted || this.closing || (!this.idleMs && !this.actions.size) || this.idle.has(slot) || this.idle.size >= 2) {
         await this.retire(runtime); return;
       }
-      if (this.actions.size) { this.idle.set(key, { runtime }); return; }
-      const timer = setTimeout(() => {
-        this.idle.delete(key);
-        void this.retire(runtime).catch(() => {});
-      }, this.idleMs);
-      timer.unref(); this.idle.set(key, { runtime, timer });
+      if (this.actions.size) { this.idle.set(slot, { runtime }); return; }
+      this.park(slot, runtime);
     } };
   }
 

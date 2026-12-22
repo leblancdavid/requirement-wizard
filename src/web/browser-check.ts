@@ -224,6 +224,10 @@ const app = await startApp({ store, connections, port: 0, catalog: {
     await new Promise<void>((accept) => { releaseWordHelp = accept; options.signal.addEventListener("abort", () => accept(), { once: true }); });
     return { explanation: "In this context, this word describes who can use your project's first version.\n\nMore detail: the full explanation and tradeoffs stay in the saved history below.", assumptions: [], followUp: null };
   }
+  if (request.action === "draft-example") {
+    assert.equal(options.context.manifest.version, "interview-example-v1");
+    return { explanation: "Start with two invited team members.", assumptions: ["Two people need access."], followUp: null };
+  }
   if (request.action === "decide") await new Promise<void>((accept) => { options.signal.addEventListener("abort", () => accept(), { once: true }); });
   return { explanation: request.action === "follow-up" ? "A small team could share job records with separate access." : "Will just you use the app, or will other people use it too?", assumptions: ["Team size is not confirmed yet."], followUp: "Will anyone else need access?" };
 } } });
@@ -682,6 +686,16 @@ try {
   await card.getByRole("button", { name: "Stop clarification" }).click();
   await expect(card.locator(".help-exchange").last()).toContainText("Stopped");
   await expect(answer).toHaveValue("My unfinished answer");
+  await card.getByRole("button", { name: "Draft an example" }).click();
+  await expect(card.locator(".help-exchange").last()).toContainText("Start with two invited team members.");
+  await expect(answer).toHaveValue("My unfinished answer");
+  await expect(card.getByRole("button", { name: "Use as editable draft" })).toHaveCount(0);
+  await answer.fill("");
+  await card.getByRole("button", { name: "Use as editable draft" }).click();
+  await expect(answer).toHaveValue("Start with two invited team members.");
+  await card.getByRole("button", { name: "Show saved example" }).click();
+  await expect(card.getByRole("button", { name: "Draft an example" })).toHaveCount(0);
+  await answer.fill("My unfinished answer");
   await page.setViewportSize({ width: 390, height: 844 });
   await (await applicationMenu(page)).getByRole("button", { name: "Settings", exact: true }).tap();
   await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeVisible();
@@ -958,7 +972,9 @@ try {
   await page.getByRole("button", { name: /Previous answers/ }).click();
   await card.getByRole("button", { name: "Edit answer", exact: true }).click();
   await card.locator(".question-help > summary").click();
-  await expect(card.locator(".help-exchange")).toHaveCount(5);
+  await expect(card.locator(".help-exchange")).toHaveCount(6);
+  await expect(card.locator(".help-exchange").filter({ hasText: "Start with two invited team members." })).toContainText("earlier version");
+  await expect(card.getByRole("button", { name: "Use as editable draft" })).toHaveCount(0);
   await expect(card.locator(".help-exchange").filter({ hasText: "What about a small team?" })).toHaveCount(1);
   await expect(card.locator(".help-exchange").filter({ hasText: "What do you mean by “release”" })).toHaveCount(1);
   await card.getByRole("button", { name: "Explain word release", exact: true }).click();

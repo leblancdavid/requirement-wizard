@@ -2376,6 +2376,28 @@ new login or credential copy was attempted. This requires a separately approved
 SDK upgrade/qualification, not a latency conclusion or another paid probe.
 See [exact preflight observations](embedded-helper-discovery.md#approved-terrafast-comparison-preflight-2026-11-28).
 
+## Interactive verification follow-up (2026-12-21)
+
+New verification layouts prioritize batches linked to the proposed edits,
+questions and their supporting sources. Every mandatory original remains
+scheduled. Repacked current drafts use a check-only prompt with stable
+instructions and authority before varying inventory, schema and evidence.
+The app avoids two redundant local receipt replays on unblocked continuation.
+See [runtime behavior](runtime-spike.md) and [recovery rules](migrations.md).
+
+Read-only replay of the same ten Rust Grind Galaxy drafts:
+
+| Evidence allowance | Checks | Prior prompt characters | Check-only prompt characters |
+| --- | ---: | ---: | ---: |
+| 96,000 | 109 | 13,241,658 | 11,900,031 |
+| 160,000 (simulated capacity) | 60 | 10,827,272 | 10,038,052 |
+
+The latest replay took 3.35 s total to plan the ordinary layouts and 6.65 s
+to evaluate both layouts and complete prompts. This excludes proposals,
+supplemental requests and live inference. Real provider cache hits, latency
+and verdict quality remain unmeasured. Per-request durations can overlap;
+the diagnostic wall-time calculation subtracts measured overlap once.
+
 ## Action-scoped runtime follow-up (2026-11-28)
 
 Explicit queue processing and question batches now hold the owned process across

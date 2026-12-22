@@ -98,15 +98,36 @@ function pack(materials: ReadinessMaterials, work: ReadinessWork, draft: Analysi
       ...(indexed(work) ? { readResponse: "indexed-questions-v1", keepQuestionIndexes: draft.questions.map((_, i) => i),
         readInstruction: "During read return clarificationRead: summary, keepQuestions (zero-based indexes copied by the application WITHOUT rewriting any metadata), and questions (NEW or REVISED questions only). Keep existing questions by index, never by retyping them. At most three questions total. Revisions must cite only includedEvidenceIDs below; earlier citations in the draft and availableEvidenceIDs are navigation, not loaded evidence. To compare other records, return clarificationEvidence FIRST. No permission to choose precedence or rewrite human decisions.",
         includedEvidenceIDs: records.filter((r) => r.field !== "findings").map((r) => (r.record as { id: string }).id) } : {}) } };
-  let wire: unknown = data;
-  for (const encode of [shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure]) {
-    const next = encode(wire).data;
-    if (JSON.stringify(next).length < JSON.stringify(wire).length) wire = next;
-  }
+  const encodeBatch = (input: unknown) => {
+    let wire = input;
+    for (const encode of [shareRepeatedText, shareRepeatedIdentifiers, shareRecordStructure]) {
+      const next = encode(wire).data;
+      if (JSON.stringify(next).length < JSON.stringify(wire).length) wire = next;
+    }
+    return wire;
+  };
+  let wire = encodeBatch(data);
   const includedIDs = records.filter((r) => r.field !== "findings").map((r) => (r.record as { id: string }).id);
-  const characters = JSON.stringify(wire).length;
+  const omittedIDs = materials.evidenceIDs.filter(id => !selected.has(`evidence:${id}`));
+  let characters = JSON.stringify(wire).length;
+  // No accepted receipt could have used an over-limit packet. Preserve all
+  // previous context keys. Only the app-generated blocked-job inventory can
+  // reference the exact missing-ID enum already sent alongside this packet.
+  if (characters > readinessStageLimit && supplemental.length && work.task.format === 3 && work.lookupPolicy
+    && indexed(work) && omittedIDs.length && detail.findings?.length) {
+    const positions = new Map(omittedIDs.map((id, index) => [id, index]));
+    const findings = detail.findings.map(finding => {
+      if (!("evidenceIDs" in finding) || !finding.evidenceIDs) return finding;
+      const { evidenceIDs, ...rest } = finding;
+      return { ...rest, evidenceLinks: evidenceIDs.map(id => positions.has(id) ? { missing: positions.get(id) } : { id }) };
+    });
+    const compact = encodeBatch({ ...data, findings, clarificationStage: { ...data.clarificationStage,
+      findingLinks: "Each finding.evidenceLinks entry represents one original evidence ID in order. {id} is detailed here. {missing:n} means the exact string at zero-based position n in the clarificationEvidence.recordIDs items.enum in the response schema. Missing links are navigation only. Never cite a position or infer the contents of a missing record." } });
+    const size = JSON.stringify(compact).length;
+    if (size <= readinessStageLimit) { wire = compact; characters = size; }
+  }
   const manifest: ContextPack["manifest"] = { revision: materials.revision, focusEpicID: materials.task.epicID, characters, budget: readinessStageLimit,
-    includedIDs, omittedIDs: materials.evidenceIDs.filter((id) => !includedIDs.includes(id)), partial: true, isolatedTask: true,
+    includedIDs, omittedIDs, partial: true, isolatedTask: true,
     readinessQuestions: materials.task, readinessStage: { policy: work.policy, planKey: work.planKey, step, phase },
     selectionReason: "Exact staged clarification: other mandatory evidence is read/checked in separate saved steps, not omitted, summarized or already reviewed." };
   if (characters > readinessStageLimit) {

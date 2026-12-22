@@ -128,6 +128,25 @@ test("owned discovery leases reuse startup only, isolate profiles/models/concurr
   } finally { await pool.close(); }
 });
 
+test("interactive actions keep two exclusive workers warm for five minutes and retire both on idle", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let starts = 0, closes = 0;
+  const start = (async () => { starts++; return { client: { native: { server: { async info() {} } } }, async close() { closes++; } }; }) as unknown as ConstructorParameters<typeof DiscoveryRuntimes>[0];
+  const pool = new DiscoveryRuntimes(start, 300000, true), signal = new AbortController().signal;
+  for (let i = 0; i < 10; i++) {
+    const end = pool.beginAction(signal);
+    const a = await pool.acquire("openai/fixture", "owned", signal);
+    const b = await pool.acquire("openai/fixture", "owned", signal);
+    assert.notEqual(a.runtime, b.runtime);
+    await a.release(true); await b.release(true); await end();
+    t.mock.timers.tick(299999);
+    assert.equal(closes, 0);
+  }
+  assert.equal(starts, 2);
+  t.mock.timers.tick(1); assert.equal(closes, 2);
+  await pool.close();
+});
+
 test("explicit runtime actions survive planning gaps, retain at most two idle profiles and close on last release", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let starts = 0, closes = 0;
@@ -191,7 +210,7 @@ async function fixture(history: unknown[] = [user, assistant(), idle], holdWait 
     if (`${req.method} ${path}` === failAt && failures > 0 && (failCursor === undefined || url.searchParams.get("cursor") === failCursor)) { failures--; req.socket.destroy(); return; }
     res.setHeader("content-type", "application/json");
     const send = (value: unknown) => res.end(JSON.stringify(value));
-    if (path === "/api/model") { modelLoaded = true; return send({ location: { directory: "fixture" }, data: [{ providerID: "openai", id: "fixture", name: "Fixture", enabled: true, headers: { secret: "never-project" } }] }); }
+    if (path === "/api/model") { modelLoaded = true; return send({ location: { directory: "fixture" }, data: [{ providerID: "openai", id: "fixture", modelID: "fixture", name: "Fixture", enabled: true, limit: { context: 628000, input: 500000, output: 128000 }, headers: { secret: "never-project" } }] }); }
     if (path === "/api/provider") return send({ location: {}, data: modelLoaded ? [{ id: "openai", name: "OpenAI", activation: "auto", settings: { apiKey: "never-project" } }] : [] });
     if (path === "/api/integration") return send({ location: {}, data: [{ id: "openai", connections: [{ type: "credential", method: "oauth", id: "private-account", label: "Private" }], methods: [] }] });
     if (path === "/api/session" && req.method === "POST") return send({ data: { id: "session", permissions: body.permissions } });
@@ -221,6 +240,8 @@ test("V2 catalog initializes models before providers and projects no account/set
     const catalog = (await f.client.provider.list()).data;
     assert.deepEqual(catalog, { connected: ["openai"], all: [{ id: "openai", name: "OpenAI", models: { fixture: { name: "Fixture" } } }] });
     assert.ok(!JSON.stringify(catalog).includes("never-project")); assert.ok(!JSON.stringify(catalog).includes("private-account"));
+    const measured = await f.client.provider.list({ capacityFor: { providerID: "openai", modelID: "fixture" } });
+    assert.deepEqual(measured, { data: catalog, verificationBytes: 341632 });
   } finally { await f.close(); }
 });
 

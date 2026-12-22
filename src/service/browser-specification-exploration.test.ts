@@ -173,6 +173,29 @@ test("new target collection passes consecutive empty reviews to reach ten questi
   } finally { await service.close(); store.close(); }
 }));
 
+test("Quick publishes a partial result after one review and preserves its grant across restart", async () => fixture(async directory => {
+  const { store, project } = await explorationBrowserFixture(directory), counter = { calls: 0 };
+  const root = join(directory, "experiments");
+  const service = new BrowserSpecificationExploration(store, root, collectingAdapter(counter));
+  const reopened = new BrowserSpecificationExploration(store, root, { async explore() { assert.fail("No inference on recovery"); } });
+  try {
+    const requestID = randomUUID();
+    await service.startDesign(project.id, { requestID, revision: project.revision, consent: true,
+      questionTarget: 5, collectionPolicy: "single-review" });
+    while (service.active(project.id)) await new Promise<void>(resolve => setImmediate(resolve));
+    await service.close();
+    const result = await reopened.status(project.id, requestID);
+    assert.ok("collection" in result);
+    assert.equal(result.collection.limits.maxRounds, 1);
+    assert.equal(result.collection.rounds.length, 1);
+    assert.equal(result.publication?.questionIDs.length, 1);
+    const before = store.get(project.id);
+    await reopened.publishSavedDesign(project.id, requestID);
+    assert.deepEqual(store.get(project.id), before);
+    assert.equal(counter.calls, 1);
+  } finally { await service.close(); await reopened.close(); store.close(); }
+}));
+
 test("new target collection stays bounded at fifty entirely empty reviews without writing a revision", async () => fixture(async directory => {
   const { store, project } = await explorationBrowserFixture(directory), counter = { calls: 0 };
   const service = new BrowserSpecificationExploration(store, join(directory, "experiments"), designBrowserAdapter(counter, "empty"));

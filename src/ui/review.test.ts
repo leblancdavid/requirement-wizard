@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { projectLogs } from "./log-records.js";
 import test from "node:test";
 import { projectSchema, reviewFingerprint, type Project, type Submission } from "../core/model.js";
-import { DuplicateRemovalForm, ReviewQueue, ReviewComparison, reviewItems, reviewReadiness, reviewProcessingScope } from "./review.js";
+import { DuplicateRemovalForm, ReviewQueue, ReviewComparison, reviewItems, reviewReadiness, reviewListReadiness, reviewProcessingScope } from "./review.js";
 import { decisionClarifications, decisionContextKey, decisionEvidenceSources } from "../core/decision-availability.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -611,6 +611,32 @@ test("completion notices expose job/revision provenance and withdrawn suggestion
   assert.deepEqual(p, before);
 });
 
+test("idle review lists index all clarification link types once and match individual checks", () => {
+  const p = fixture();
+  p.refinements = [];
+  p.requirements = Array.from({ length: 5000 }, (_, i) => ({ ...p.requirements[1]!, id: `r${i}`, sourceIDs: [`s${i}`] }));
+  p.sources = p.requirements.map((_, i) => ({ ...p.sources[0]!, id: `s${i}`, questionID: `q${i}` }));
+  const question = { text: "Which behavior?", whyItMatters: "Choice", options: [], epicID: "inbox" };
+  p.questions = [
+    { ...question, id: "q0", status: "pending" },
+    { ...question, id: "linked", status: "delegated", evidenceIDs: ["r1", "s2"] },
+    { ...question, id: "direct", status: "deferred", sourceID: "s3" },
+    { ...question, id: "q4", status: "answered", evidenceIDs: ["r5"] },
+    { ...question, id: "q6", status: "retired" },
+  ];
+  const pending = reviewItems(p, [], "pending");
+  let reads = 0;
+  p.requirements = new Proxy(p.requirements, { get(target, key, receiver) {
+    if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+    return Reflect.get(target, key, receiver);
+  } });
+  const labels = reviewListReadiness(p, pending, [], [], {});
+  assert.equal(labels.size, 5000);
+  assert.equal(reads, 5000);
+  assert.equal([...labels.values()].filter(label => label === "decision").length, 4);
+  for (const item of pending.slice(0, 8)) assert.equal(labels.get(item.id), reviewReadiness(p, item, []));
+});
+
 test("review readiness distinguishes linked decisions, pending processing and stale proposals without treating all Design questions as blockers", () => {
   const p = fixture(); p.refinements = [];
   p.questions.push({ id: "unrelated", text: "An unrelated choice?", whyItMatters: "Another behavior", options: [], epicID: "inbox", status: "pending" });
@@ -628,6 +654,7 @@ test("review readiness distinguishes linked decisions, pending processing and st
   assert.equal(reviewReadiness(p, item, [], [job], true), "changed");
   const waiting: Submission = { id: "answer", projectID: p.id, status: "queued", auto: false, research: false, applied: false, submittedAt: "2026-10-21", input: { type: "answer", questionID: "linked", questionText: p.questions[1]!.text, sourceID: null, answer: { kind: "answer", text: "Concrete behavior" } } };
   assert.equal(reviewReadiness(p, item, [waiting]), "updating");
+  assert.equal(reviewListReadiness(p, [item], [waiting], [], {}).get(item.id), "updating");
   waiting.conflict = true;
   assert.equal(reviewReadiness(p, item, [waiting]), "decision", "An unapplied conflicted answer must not hold the processing gate");
   p.questions[1]!.status = "answered";

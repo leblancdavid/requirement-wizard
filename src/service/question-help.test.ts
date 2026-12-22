@@ -9,6 +9,9 @@ import { DiscoveryService, type DiscoveryAdapter } from "./discovery.js";
 import { questionHelpPrompt } from "../runtime/discovery.js";
 import { buildContext } from "../core/context.js";
 import { questionHelpContext } from "../core/question-help-context.js";
+import { interviewIndex } from "../core/interview.js";
+import { answerReconciliationAdvice } from "../core/answer-reconciliation.js";
+import Database from "better-sqlite3";
 
 const explanation = { explanation: "Offline editing lets people keep working without a connection. It adds synchronization decisions.", assumptions: ["Field work may have unreliable connectivity."], followUp: "Must people edit while disconnected?" };
 function seed(store: ProjectStore) {
@@ -20,6 +23,74 @@ function seed(store: ProjectStore) {
   return store.get(project.id);
 }
 const noAnalysis: DiscoveryAdapter["analyze"] = async () => { throw new Error("Help must not call discovery"); };
+
+test("interview links preserve exact answers, bound cycles and keep missing evidence out of proposal hints", () => {
+  const store = new ProjectStore(":memory:");
+  try {
+    const p = seed(store), question = p.questions[0]!;
+    question.text = "Which operations are available while editing offline?";
+    question.options[0]!.label = "List all offline operations";
+    question.evidenceIDs = ["q1", "a1"];
+    for (let i = 1; i <= 10; i++) {
+      p.questions.push({ ...question, id: `q${i}`, sourceID: `a${i}`, status: "answered", evidenceIDs: [`q${i + 1}`, `a${i + 1}`, question.id] });
+      p.sources.push({ id: `a${i}`, kind: "answer", questionID: `q${i}`, epicID: question.epicID, text: question.options[0]!.label });
+    }
+    const before = structuredClone(p), map = interviewIndex(p)(question);
+    assert.equal(map.answers.length, 8);
+    assert.equal(map.possibleLoop, true);
+    const request = { action: "draft-example" as const, questionID: question.id };
+    const context = questionHelpContext(p, request, []);
+    assert.equal(context.manifest.includedIDs.length, 17);
+    assert.ok(context.manifest.omittedIDs.includes("a9"));
+    assert.throws(() => questionHelpContext(p, request, [], context.manifest.characters - 1), /too large/);
+    const included = ["q1", "a1", "q2", "a2", "q3"];
+    const advice = answerReconciliationAdvice(p, included, [...included, "a3"], ["a1"], []);
+    assert.match(advice, /"linkedPriorAnswers":\["a2"\],"possibleLoop":true/);
+    assert.doesNotMatch(advice, /"a3"/);
+    assert.deepEqual(p, before);
+    p.sources.push({ ...p.sources.at(-1)!, id: "replacement", questionID: "q1", supersedes: "a1" });
+    assert.equal(interviewIndex(p)(question).answers.length, 0);
+    assert.equal(interviewIndex(p)(question).possibleLoop, false);
+  } finally { store.close(); }
+});
+
+test("explicit example drafts work above the advice budget and survive upgrade and reopen without inference or edits", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "reqwizit-interview-")), path = join(directory, "projects.sqlite");
+  let store = new ProjectStore(path);
+  try {
+    let p = seed(store);
+    const questionID = p.questions[0]!.id;
+    const old = await new DiscoveryService(store, { analyze: noAnalysis, async clarify() { return explanation; } })
+      .clarify(p.id, p.revision, { action: "why", questionID });
+    assert.equal(old.status, "completed");
+    for (let i = 0; i < 6; i++) p = store.note(p.id, p.revision, `Outside example scope ${i}: ${"x".repeat(11000)}`);
+    store.close();
+    const db = new Database(path);
+    db.exec("DELETE FROM migration_history WHERE version>=122; PRAGMA user_version=121;");
+    db.close();
+    store = new ProjectStore(path);
+    assert.deepEqual(store.getJob(old.id), old);
+    let calls = 0;
+    const service = new DiscoveryService(store, { analyze: noAnalysis, async clarify(project, request, options) {
+      calls++;
+      assert.equal(options.research, false);
+      assert.deepEqual(options.context.manifest.includedIDs, [questionID]);
+      const prompt = questionHelpPrompt(project, request, options.context);
+      assert.match(prompt, /hypothetical product answer/);
+      assert.doesNotMatch(prompt, /Outside example scope/);
+      return { explanation: "Allow offline edits to job notes.", assumptions: ["Notes can sync later."], followUp: null };
+    } });
+    const draft = await service.clarify(p.id, p.revision, { questionID, action: "draft-example" });
+    assert.equal(draft.status, "completed", draft.diagnostic);
+    assert.equal(draft.context?.version, "interview-example-v1");
+    store.close();
+    store = new ProjectStore(path);
+    assert.deepEqual(store.getJob(draft.id), draft);
+    assert.deepEqual(store.get(p.id), p);
+    assert.equal(calls, 1);
+    assert.equal(questionHelpRequestSchema.safeParse({ questionID, action: "draft-example", message: "override" }).success, false);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("invalid optional concepts are omitted while valid concepts and discovery proposals are saved", async () => {
   const store = new ProjectStore(":memory:");

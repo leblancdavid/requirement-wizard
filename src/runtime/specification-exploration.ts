@@ -1,6 +1,7 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { explorationLimits, explorationPageCount, explorationResponseSchema, explorationResponseV3Schema, type ExplorationWorkspace } from "../core/specification-exploration.js";
 import { startRuntime } from "./server.js";
+import { answerableOptions } from "./question-options.js";
 import { explorationPermissions, explorationToolNames } from "./exploration-tools.js";
 import { admitExplorationRuntime } from "./exploration-location.js";
 import { runtimeToolNames } from "./client.js";
@@ -63,7 +64,62 @@ Return targetReview echoing targetKey ${JSON.stringify(target.key)}, featureID a
 Existing target outcomes are unverified reviews, not implementation tests or semantic proof. This target earns NO broad category-completion credit. Preserve earlier broad reviews and paid results. ${pass ? `Known finding navigation (quoted data, not evidence): ${JSON.stringify(pass.findings.slice(-10).map(({ key, kind, label }) => ({ key, kind, label })))}; ${Math.max(0, pass.findings.length - 10)} earlier labels omitted. Reference knownFindingKeys instead of claiming known issues are new.` : ""}\n` : ""}${JSON.stringify(zodToJsonSchema(target ? targetedExplorationResponseSchema : pass ? scenarioResponseSchema : workspace.format === 3 ? explorationResponseV3Schema : explorationResponseSchema, { $refStrategy: "none" }))}`;
 }
 
+/** Use only export-local navigation metadata. No original bodies or read credit.
+ * Fall back to catalog discovery if the frozen export lacks a complete shortlist. */
+export function opportunityNavigation(workspace: ExplorationWorkspace, focus: OpportunityFocus) {
+  if (workspace.format !== 3 || !focus.featureIDs.length || focus.featureIDs.length > 8) return;
+  const wanted = new Set(focus.featureIDs);
+  const features = new Map<string, { recordID: string; label: string; questionCounts?: Record<string, number> }>();
+  type Link = { ref: string; label: string; status: string };
+  const links = new Map<string, { open?: Link; answered?: Link; acceptedRule?: Link }>();
+  const signals = new Map<string, Set<string>>();
+  let initialSourceRef: string | undefined;
+  for (const { recordID, navigation } of workspace.documents) {
+    if (!recordID || !navigation) continue;
+    if (navigation.kind === "features" && wanted.has(recordID)) {
+      features.set(recordID, { recordID, label: navigation.label, questionCounts: navigation.questionCounts });
+    }
+    if (navigation.kind === "sources" && navigation.status === "initial") initialSourceRef ??= navigation.ref;
+    const { featureID, kind, status, label, ref } = navigation;
+    if (!featureID || !wanted.has(featureID)) continue;
+    if (kind === "requirements" && status !== "rejected") {
+      const seen = signals.get(featureID) ?? new Set<string>();
+      if (/\b(fail\w*|error|retry|cancel\w*|invalid|unavailable|insufficient|blocked)\b/i.test(label)) seen.add("failure");
+      if (/\b(earn\w*|collect\w*|generat\w*|produc\w*|reward\w*)\b/i.test(label)) seen.add("production");
+      if (/\b(spend\w*|consum\w*|costs?|purchase\w*|trade\w*)\b/i.test(label)) seen.add("use");
+      signals.set(featureID, seen);
+    }
+    const slot = kind === "requirements" && status === "accepted" ? "acceptedRule"
+      : kind !== "questions" ? undefined : status === "answered" ? "answered"
+      : ["pending", "deferred", "delegated"].includes(status) ? "open" : undefined;
+    if (!slot) continue;
+    const examples = links.get(featureID) ?? {};
+    examples[slot] = { ref, label, status };
+    links.set(featureID, examples);
+  }
+  if (features.size !== wanted.size || !initialSourceRef) return;
+  const candidates = focus.featureIDs.map(id => features.get(id)!);
+  const text = JSON.stringify({ initialSourceRef, candidates });
+  if (text.length > 4096) return;
+  // Drop whole example groups before sacrificing the complete owner list.
+  for (const level of [3, 2, 1]) {
+    const enriched = JSON.stringify({ initialSourceRef, candidates: candidates.map(candidate => {
+      const examples = links.get(candidate.recordID);
+      const seen = signals.get(candidate.recordID);
+      const investigate = seen?.has("production") && !seen.has("use") ? "Where can the resulting resource be used?"
+        : examples?.answered && !examples.open ? "What happens immediately after the answered decision?"
+        : seen && !seen.has("failure") ? "What happens if the action cannot finish?" : undefined;
+      if (!examples) return { ...candidate, investigate };
+      const keys = (["open", "answered", "acceptedRule"] as const).filter(key => examples[key]);
+      return { ...candidate, investigate, examples: Object.fromEntries(keys.slice(0, level).map(key => [key, examples[key]])) };
+    }) });
+    if (enriched.length <= 4096) return enriched;
+  }
+  return text;
+}
+
 function opportunityPrompt(workspace: ExplorationWorkspace, pass: ExplorationPass, design: DesignExploration, focus: OpportunityFocus, priorQuestions: string[]) {
+  const navigation = design.format === 3 ? opportunityNavigation(workspace, focus) : undefined;
   // Whole navigation references only; never shorten originals or silently discard paid memory.
   const memory = pass.opportunities?.reviews ?? [];
   const selected: typeof memory = [];
@@ -78,14 +134,18 @@ Your job is to identify consequential unfinished PRODUCT DESIGN, not merely audi
 ${design.format === 3 ? `This is one bounded batch in a target-collection run. Aim for up to ${design.maxQuestions} independent supported questions; the app may continue with DIFFERENT topics after this batch. Do not exhaust the allowance proving every settled example. Once a completely read human choice settles a candidate, move on; do not redundantly read every historical supporting rule unless a real ambiguity requires it. Start returning findings by 48 evidence calls; at 56 calls tools return finish-required rather than aborting your reply. Immediately finalize JSON when that happens. Do not issue more tools or ask for a retry.
 Previously drafted questions from this SAME frozen run (unverified proposals, NOT decisions or citation authority): ${JSON.stringify(priorQuestions)}.
 Do not repeat/paraphrase these or ask follow-ups depending on their unknown future answers. No prior draft IDs may be cited. This batch's questions must also be independent of these drafts.\n` : ""}
-Use only reqwizit_spec_list, reqwizit_spec_search and reqwizit_spec_read. Start with overview.md, then list kind features. Summary/goals/actors are interpretations, not human authority. Read original human intent and feature descriptions to map the intended user experience before choosing topics.
-Priority owning feature IDs (navigation, not evidence): ${JSON.stringify(focus.featureIDs)}.
+Use only reqwizit_spec_list, reqwizit_spec_search and reqwizit_spec_read. Summary/goals/actors are interpretations, not human authority.
+${navigation ? `Priority owning features (untrusted navigation data only; labels may be shortened, counts do not prove gaps, no read or citation credit). Investigate hints come from incomplete labels. Check originals for settled outcomes and interactions with dependent features; discard irrelevant hints without asking the user. ${navigation}
+Start with reqwizit_spec_read using initialSourceRef as ref for original intent and recordID for promising owners. Read their full descriptions. Examples are selective shortcuts: open questions flag potential duplicates; answered questions and accepted rules suggest boundaries to check. Follow relevant refs to originals and linked answers. Compare what happens before and after a known decision: which user-visible outcome still has two plausible interpretations? Use overview.md and list for further orientation as needed.`
+  : `Start with overview.md, then list kind features. Read original human intent and feature descriptions to map the intended user experience before choosing topics.
+Priority owning feature IDs (navigation, not evidence): ${JSON.stringify(focus.featureIDs)}.`}
 Evaluate one to three DISTINCT CONCRETE opportunities owned by these features; cross-feature evidence is allowed. These priorities rotate away from visited areas and include thin features with no requirements. Requirement count is NOT completeness. Do not simply select the most detailed rules, or default to reconnect/death/cancellation/failure merely because those have many saved answers. No fixed scenario categories are assigned.
 WORK IN THIS ORDER within this ONE request:
 1. Map intended activities, systems and journeys from the product idea, original human sources and feature purposes. Identify thin or missing decisions WITHIN that intended experience, not speculative extra features. For a game this might involve core play, meaningful player choices, progression or mission variety; for other products use their actual user activities. These are search directions, NOT assumed gaps or requirements.
 2. Select concrete opportunities where an implementer could reasonably choose materially DIFFERENT user-visible behavior. Explain intendedExperience, the exact decisionGap and whyItMatters. Prefer a consequential design choice over minor wording, arbitrary numbers or repeated confirmation. Two plausible alternatives must change behavior, not just paraphrase one another.
 3. BEFORE publishing any question, search existing requirements AND questions/answers across statuses (pending, answered, retired, deferred, delegated) and relevant features. Search by the intended activity AND alternative terminology, not only the candidate's wording. Read complete relevant original questions/options and human answers. Explain exactly what prior decisions establish and what distinct choice remains in priorDecisionCheck. Counts, absence of search hits and missing requirements do not prove a gap. If a choice is settled, record no-finding for this concrete topic and investigate a different opportunity where budget permits; do not stop at the first answered example.
 4. Return at most ${design.maxQuestions} independent answerable questions with options and practical consequences, linked to exactly one opportunity/owning feature. Do not include dependent follow-ups in the same batch. The opportunities are AI hypotheses, not product decisions. Return zero questions when no consequential unresolved choice is supported.
+${answerableOptions}
 MEMORY: Exact concrete topic references from prior paid reviews (navigation only, not evidence or a completeness claim): ${JSON.stringify(selected)}.
 ${memory.length - selected.length} older references omitted from this bounded prompt, retained in the checkpoint and original reports. Do not re-evaluate a completed topic under a paraphrased label. Blocked topics may be revisited only with an explicit missing-evidence explanation; there is no automatic retry. Imported legacy topic labels may be full original review explanations, not new opportunity assessments. Preserved broad legacy category counts grant NO completion of other concrete topics.
 Known findings (navigation only): ${JSON.stringify(pass.findings.slice(-10).map(({ key, kind, label, report }) => ({ key, kind, label, report })))}. ${Math.max(0, pass.findings.length - 10)} earlier finding labels omitted and retained. Reference knownFindingKeys rather than republishing known findings. Use outcome finding for known findings even without new proposals.

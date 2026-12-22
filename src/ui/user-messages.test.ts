@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { definitionStopSummary, issueSummary, statusLabel } from "./user-messages.js";
+import { definitionStopSummary, issueSummary, statusLabel, suggestAnswerDetails } from "./user-messages.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DiagnosticNotice } from "./diagnostic-notice.js";
 import { discoveryPrompt, plainLanguagePolicy, questionHelpPrompt, scanPrompt } from "../runtime/discovery.js";
 import { projectSchema, questionUpdateTargetsErrorMessage } from "../core/model.js";
 import { buildContext } from "../core/context.js";
+
+test("detail hints apply only while an instruction-like label is the entire response", () => {
+  const options = [{ label: "List materials by tool" }, { label: "Allow shared materials" }];
+  assert.ok(suggestAnswerDetails("List materials by tool", options));
+  assert.equal(suggestAnswerDetails("List materials by tool: copper for drills", options), false);
+  assert.equal(suggestAnswerDetails("Allow shared materials", options), false);
+  assert.equal(suggestAnswerDetails("List orders by arrival time", options), false);
+});
 
 test("known connection and validation issues give practical guidance", () => {
   assert.match(issueSummary("Failed to fetch"), /still running/);

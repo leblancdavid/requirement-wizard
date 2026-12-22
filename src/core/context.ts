@@ -3,6 +3,7 @@ import { organizationRecords } from "./epics.js";
 import type { GapReport } from "./gap-types.js";
 
 export type ContextPack = { data: unknown; manifest: NonNullable<Job["context"]>; gapReport?: GapReport;
+  verificationCapacity?: { modelID: string };
   /** Reconstructed from a saved staged policy, never evidence or UI authority. */
   epicExactCheck?: "exact-epic-check-v1" | "explained-epic-check-v2";
   /** Fresh, versioned proposal-only contract; reconstructed from saved work. */

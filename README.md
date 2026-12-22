@@ -61,8 +61,9 @@ exploration for interpreted OpenCode projects. Fresh Design reviews are now
 unfinished choices, then check existing decisions before proposing questions.
 Concrete topic memory replaces broad scenario-category completion; thin features
 can use original human intent even without existing requirements.
-Discover now continues across bounded new-area reviews toward the selected pending
-question target, continuing past empty reviews and stopping at the target, Stop,
+**Discover** defaults to **Quick**: one review for up to five new questions.
+Select a numbered target for successive reviews toward that many pending
+questions, continuing past empty reviews and stopping at the target, Stop,
 50 reviews, 15 minutes, failure or stale input. Valid questions are published together
 to avoid repeated large workspace saves. Answers use the existing processing path.
 Export/verification use at most eight file operations; one owned collection reuses
@@ -980,6 +981,10 @@ editor, five local font stacks, and adjustable text size. Preferences apply acro
 projects and persist locally. Dropdowns coordinate with the selected theme.
 Question cards offer **Help me with this question** for simpler wording, examples,
 tradeoffs, and follow-ups. Clarifications are saved without selecting an answer.
+**Draft an example** uses AI to propose an editable answer based on the saved
+question and selected linked records. Review its assumptions, edit the text,
+and save only if it matches what you want. Related answers and accepted rules
+are available locally without an AI call.
 Underlined concepts in newly generated questions explain meaning and impact on
 hover, keyboard focus, or tap.
 

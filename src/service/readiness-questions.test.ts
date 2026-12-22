@@ -352,6 +352,41 @@ test("raw clarification batch-limit overflow repacks exact repeated originals be
   } finally { f.store.close(); }
 });
 
+test("oversized saved-answer clarification reconstructs every finding link from the dispatched schema and replays paid lookups", () => {
+  const f = fixture();
+  try {
+    const { project } = f;
+    const task = { format: 3 as const, policy: "saved-response-questions-v1" as const, epicID: "reports",
+      dimension: "saved-response" as const, inputKey: "a".repeat(64), checkKey: "b".repeat(64),
+      blockedJobID: crypto.randomUUID(), submissionID: crypto.randomUUID() };
+    const ids = Array.from({ length: 600 }, () => crypto.randomUUID());
+    const sources = ids.map((id, i) => ({ ...project.sources[0]!, id, text: i < 10 ? `${i}: ${randomBytes(4500).toString("hex")}` : "Other exact original" }));
+    const base = readinessMaterials(project, definitionQuestionTask(project, "reports", undefined, [project.sources[0]!.id])).base;
+    const materials = { base: { ...base, readinessQuestions: { ...base.readinessQuestions, task } }, task,
+      materialKey: "c".repeat(64), revision: project.revision, evidenceIDs: ids,
+      records: [{ key: "finding:0", field: "findings", record: { explanation: "Compare originals", evidenceIDs: ids } },
+        ...sources.map(record => ({ key: `evidence:${record.id}`, field: "sources", record }))] };
+    const work = planReadinessStages(materials, "measured"); upgradeReadinessRead(work);
+    const draft = replayReadinessStages(project, materials, work).draft;
+    const before = readinessStageContext(project, materials, work, draft);
+    const requested = before.manifest.omittedIDs.slice(0, 2);
+    const job = f.store.beginJob(project.id, project.revision).job;
+    work.attempts++;
+    acceptReadinessStage(project, materials, work, draft, { clarificationEvidence: { recordIDs: requested, reason: "Exact comparison" } }, job);
+    const context = readinessStageContext(project, materials, work, draft);
+    assert.ok(context.manifest.characters <= 96000);
+    assert.deepEqual(context.manifest.includedIDs, [...before.manifest.includedIDs, ...requested]);
+    const schema = JSON.parse(discoveryPrompt(project, context).split("\nSchema: ")[1]!.split("\nWorking context revision")[0]!);
+    const missing = schema.anyOf.find((v: any) => v.properties.clarificationEvidence).properties.clarificationEvidence.properties.recordIDs.items.enum;
+    const body = context.data as { findings: { evidenceLinks: { missing?: number; id?: string | number }[] }[]; identifierTable: { values: string[] } };
+    assert.deepEqual(body.findings[0]!.evidenceLinks.map(link => link.missing !== undefined ? missing[link.missing]
+      : typeof link.id === "number" ? body.identifierTable.values[link.id] : link.id), ids);
+    work.attempts++;
+    acceptReadinessStage(project, materials, work, draft, { clarificationBlocked: { reason: "Still unresolved" } }, job);
+    assert.equal(replayReadinessStages(project, materials, work).blocked, "Still unresolved");
+  } finally { f.store.close(); }
+});
+
 test("schema-backed clarification inventory exposes every missing exact ID and never offers already detailed bodies", () => {
   const f = largeFixture();
   try {

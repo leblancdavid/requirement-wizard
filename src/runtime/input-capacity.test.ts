@@ -4,6 +4,7 @@ import test from "node:test";
 import type {ContextPack} from "../core/context.js";
 import {ProjectStore} from "../storage/store.js";
 import {assertJointInputAdmission,needsJointInputAdmission,JointInputCapacityError} from "./input-capacity.js";
+import { verificationPromptBytes, verificationFits, needsVerificationAdmission } from "./input-capacity.js";
 import {OpenCodeDiscovery,discoveryPrompt} from "./discovery.js";
 import {ConnectedDiscovery} from "../providers/discovery.js";
 import { captureRuntimeTimings } from "./timings.js";
@@ -11,6 +12,29 @@ import type { RuntimeTimings } from "../core/runtime-timings.js";
 
 const selected={providerID:"openai",modelID:"fixture"};
 const model={providerID:"openai",id:"fixture",modelID:"fixture",enabled:true,limit:{context:628000,input:500000,output:128000}};
+test("saved-answer admission requires exact catalog identity and accounts for UTF-8, schema and reserved output", () => {
+  const { project, context } = fixture("界".repeat(40000));
+  delete context.manifest.answerGroupStage;
+  delete context.answerGroupInputCapacity;
+  delete context.answerGroupPagingAdvice;
+  context.manifest.budget = 160000;
+  context.manifest.submissionStage = { policy: "exact-submission-batches-v1", phase: "check", step: 1, planKey: "a".repeat(64) };
+  const body = JSON.stringify(context.data), prompt = "schema:" + body;
+  assert.ok(needsVerificationAdmission(context));
+  assert.equal(verificationFits(project, context, prompt, 400000), false);
+  context.verificationCapacity = { modelID: "fixture" };
+  assert.ok(verificationFits(project, context, prompt, Buffer.byteLength(prompt)));
+  assert.equal(verificationFits(project, context, prompt, Buffer.byteLength(prompt) - 1), false);
+  assert.equal(verificationFits(project, context, "missing evidence", 400000), false);
+  assert.equal(verificationFits(project, context, prompt, prompt.length), false);
+  assert.equal(verificationPromptBytes(selected, [model]), 341632);
+  for (const data of [[], undefined, [model, model], [{ ...model, enabled: false }], [{ ...model, modelID: "different" }],
+    [{ ...model, limit: { context: 100000, input: 500000, output: 50000 } }]])
+    assert.equal(verificationPromptBytes(selected, data), 0);
+  assert.equal(verificationPromptBytes({ ...selected, connectionID: "direct" }, [model]), 0);
+  context.manifest.submissionStage.phase = "read";
+  assert.equal(verificationFits(project, context, prompt, 400000), false);
+});
 function fixture(text="x".repeat(120000)){
  const store=new ProjectStore(":memory:"),project=store.create("Capacity fixture","Exact original evidence",selected);store.close();
  const data={text},context:ContextPack={data,manifest:{revision:project.revision,focusEpicID:"project",characters:JSON.stringify(data).length,budget:200000,includedIDs:[],omittedIDs:[],epicIDs:["project"],partial:true,
@@ -96,6 +120,39 @@ test("cancellation during fresh capacity lookup cannot create a session or dispa
  }}) as never;
  await assert.rejects(new OpenCodeDiscovery("fixture",bootstrap).analyze(f.project,{context:f.context,signal:controller.signal,research:false,onSession:()=>{},onTelemetry:()=>{},onResearch:()=>{},onProgress:()=>{}}),/Capacity lookup cancelled/);
  assert.deepEqual(calls,["capacity","close"]);
+});
+
+test("ordinary verification reuses a selection for one minute, creates fresh sessions and backs off on failure", async t => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const { project, context } = fixture("ordinary");
+  delete context.manifest.answerGroupStage;
+  delete context.answerGroupInputCapacity;
+  delete context.answerGroupPagingAdvice;
+  context.manifest.budget = 96000;
+  context.manifest.submissionStage = { policy: "exact-submission-batches-v1", phase: "check", step: 1, planKey: "a".repeat(64) };
+  let catalogs = 0, sessions = 0;
+  const runtime = new OpenCodeDiscovery("fixture", async () => ({
+    directory: "fixture", close: async () => {}, client: {
+      provider: { list: async () => {
+        catalogs++;
+        return { data: { connected: ["openai"], all: [{ id: "openai", models: { fixture: {} } }] } };
+      } },
+      native: { server: { info: async () => ({}) } },
+      session: { create: async () => ({ data: { id: `session-${++sessions}` } }),
+        prompt: async () => ({ data: { info: selected, parts: [{ type: "text", text: sessions === 4 ? "malformed" : "{}" }] } }) },
+      event: { subscribe: async () => ({ stream: (async function* () {})() }) },
+    },
+  }) as never, 300000);
+  const run = () => runtime.analyze(project, { context, signal: AbortSignal.timeout(5000), research: false,
+    onSession() {}, onTelemetry() {}, onResearch() {}, onProgress() {} });
+  try {
+    await run(); t.mock.timers.tick(59000); await run();
+    assert.equal(catalogs, 1); assert.equal(sessions, 2);
+    t.mock.timers.tick(1001); await run(); assert.equal(catalogs, 2);
+    await assert.rejects(run(), /not JSON/);
+    assert.equal(runtime.parallelVerification, false);
+    t.mock.timers.tick(300000); assert.equal(runtime.parallelVerification, true);
+  } finally { await runtime.close(); }
 });
 
 test("reused owned servers still admit every large request, create fresh denied sessions and retire malformed replies", async () => {

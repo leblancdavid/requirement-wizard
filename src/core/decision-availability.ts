@@ -41,6 +41,25 @@ export function decisionClarifications(project: Project, requirementIDs: readonl
   return decisionScope(project, requirementIDs).questions.filter((q) => ["pending", "deferred", "delegated"].includes(q.status));
 }
 
+/** Invert the question links in decisionScope once for an idle review list.
+ * Display only: writes still run the complete availability and evidence checks. */
+export function requirementsWithOpenQuestions(project: DecisionEvidenceProject): Set<string> {
+  const open = new Set<string>(), evidence = new Set<string>(), sources = new Set<string>();
+  for (const q of project.questions) {
+    if (!["pending", "deferred", "delegated"].includes(q.status)) continue;
+    open.add(q.id);
+    if (q.sourceID) sources.add(q.sourceID);
+    for (const id of q.evidenceIDs ?? []) evidence.add(id);
+  }
+  const linked = new Set<string>();
+  if (!open.size) return linked;
+  for (const s of project.sources) if (s.questionID && open.has(s.questionID)) sources.add(s.id);
+  for (const r of project.requirements) {
+    if (evidence.has(r.id) || r.sourceIDs.some(id => sources.has(id) || evidence.has(id))) linked.add(r.id);
+  }
+  return linked;
+}
+
 /** Relevant immutable evidence, not a project-wide revision. Independent reviews
  * must not invalidate one another solely because they share a feature. */
 export function legacyDecisionContextKey(project: DecisionEvidenceProject, requirementIDs: readonly string[]): string {
@@ -188,13 +207,13 @@ export function decisionEvidenceSources(project: DecisionEvidenceProject, requir
  * semantic conflict verdict. Call inside the write transaction before applying. */
 export function decisionAvailability(project: Project, requirementIDs: readonly string[], submissions: Submission[], jobs: Job[] = [],
   options: { excludeSubmissionID?: string; contextKey?: string; now?: number; action?: ReviewAction } = {}): DecisionAvailability {
-  const { targets, areas, sources, questions, targetAreas } = decisionScope(project, requirementIDs);
   const empty = { submissionIDs: [], jobIDs: [] };
   // Even a focused discovery job publishes against a whole-project revision.
   // This takes priority over stale/missing targets: dismissing an outdated
   // proposal still changes that revision. Advisory help owns no snapshot.
   const activeJobs = jobs.filter((j) => !j.helpRequest && ["pending", "running"].includes(j.status) && (j.leaseUntil ?? 0) > (options.now ?? Date.now()));
   if (activeJobs.length) return { ...empty, state: "waiting", reason: discoveryBlockReason, jobIDs: activeJobs.map((j) => j.id) };
+  const { targets, areas, sources, questions, targetAreas } = decisionScope(project, requirementIDs);
   if (requirementIDs.some((id) => !targets.some((r) => r.id === id && project.epics.some((e) => e.id === r.epicID && !e.archived)))) {
     return { ...empty, state: "needs-review", reason: "The requirement or its feature is no longer active. Review the current records." };
   }

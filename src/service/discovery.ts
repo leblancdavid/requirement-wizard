@@ -54,6 +54,7 @@ import { stagedRunRequestLimit, stagedRunDurationMs, stagedRunLeaseMs } from "..
 import { definitionJointReviewLimits } from "../core/definition-joint-review.js";
 
 export interface DiscoveryAdapter {
+  readonly parallelVerification?: boolean;
   /** Optional owned-process lifetime, not permission to create sessions/infer. */
   beginAction?(signal: AbortSignal): () => Promise<void>;
   close?(): Promise<void>;
@@ -67,6 +68,7 @@ export interface DiscoveryAdapter {
     onSession: (sessionID: string) => void;
     onProgress: (message: string) => void;
     onTelemetry: (telemetry: Telemetry) => void;
+    onVerificationCapacity?: (fits: (context: ContextPack) => boolean) => void;
     context: ContextPack;
     research: boolean;
     onResearch: (evidence: ResearchEvidence[]) => void;
@@ -513,6 +515,7 @@ export class DiscoveryService {
       this.navigation.workflow?.owner, options.automatic, options.helpPreparation);
     if (reused) return job;
     const inferenceAdapter: DiscoveryAdapter = { ...this.adapter,
+      parallelVerification: this.adapter.parallelVerification,
       ...(this.adapter.recoverAnswerGroup ? { recoverAnswerGroup: this.adapter.recoverAnswerGroup.bind(this.adapter) } : {}),
       analyze: async (snapshot, request) => {
       this.navigation.workflow?.beforeRequest(job.id);
@@ -717,7 +720,7 @@ export class DiscoveryService {
           const { item, view } = this.store.conflictGuideView(project, options.helpRequest!);
           return conflictGuideContext(project, item, view);
         })()
-        : options.helpRequest ? questionHelpContext(project, options.helpRequest, options.helpRequest.action === "define" ? [] : this.store.jobs(projectID))
+        : options.helpRequest ? questionHelpContext(project, options.helpRequest, ["define", "draft-example"].includes(options.helpRequest.action) ? [] : this.store.jobs(projectID))
         : continuationSource ? restoreGapTaskContext(project, continuationSource.context!.gapExploration!, continuationSource.context!.focusEpicID ?? undefined)
         : epicPlan?.task?.context ? epicPlan.task.context
         : generalExploration ? planGapContext(project, this.store.gapHistory(projectID), options.focusEpicID, (revision) => this.store.get(projectID, revision))

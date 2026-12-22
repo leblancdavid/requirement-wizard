@@ -17,8 +17,10 @@ this capability; embedded legacy-adapter harnesses retain their existing route
 unless they register Design discovery/an exploration adapter. The UI follows the
 backend capability rather than guessing from a model's name.
 
-Fresh normal Design clicks send explicit **`collectionPolicy: target-collection-v2`**
-and use **Design metadata format 3 / browser receipt format 3**. One click authorizes
+**Quick** (default) sends `collectionPolicy: single-review` with a one-review
+limit and room for up to five new questions within the 50-pending cap.
+Numbered targets send **`collectionPolicy: target-collection-v2`**.
+Both use **Design metadata format 3 / browser receipt format 3**. A numbered target authorizes
 successive bounded opportunity reviews toward the selected pending-question
 target (1–50), not just one review. Each review retains at most five questions,
 one to three concrete opportunities, 60 tool calls, 750,000 tool-output characters,
@@ -26,6 +28,37 @@ one to three concrete opportunities, 60 tool calls, 750,000 tool-output characte
 reserve the last four calls for `finish-required` notices; they do not abort a paid
 reply merely for reaching 56 evidence calls. No unread record gets citation credit.
 Legacy single-review Design-1/2 tool exhaustion remains unchanged.
+
+Design-3 prompts include a navigation guide of at most 4,096 characters from
+the frozen catalog. It links original intent and up to eight candidate features.
+Where space permits, each includes one example per status group: open
+(pending/deferred/delegated), answered and accepted requirement. These are
+the last matching entries in export order, with no inference of recency,
+priority or completeness. Examples drop first under space pressure; missing
+owner or intent navigation falls back to the overview. Complete original reads,
+cross-feature searches and citation checks remain required. The guide changes
+neither the exported evidence nor the workspace fingerprint.
+
+### Rust Grind Galaxy offline measurements (2026-12-21)
+
+The December 7 target-10 collection ran 902 seconds. Of 23 completed reviews,
+20 returned no questions. The three questions appeared in reviews 6, 11 and 13.
+The adapter (including runtime and tools) accounted for 880 of 892 completed
+review seconds. Quick bounds spending but can miss later questions. Across 13
+collections, 64 of 86 completed reviews were empty. At revision 4496 all 23
+saved assessments were stale, so the guide uses current records. Building it
+100 times for the initial eight candidates took about 30 ms; the guide used
+3,970 characters. No live question yield or latency improvement was measured.
+
+Reconstructing ten saved answer jobs from their historical revisions and
+freezing the same drafts reduced planned verification from 120 to 109 checks,
+and rendered check prompts from 15,964,371 to 13,241,658 characters. The
+largest prompt fell from 138,209 to 132,220 characters. Each plan retained
+every mandatory record and repeated its pins. These counts exclude proposal
+requests and possible supplemental reads. Reusing each rendered context for
+receipt validation and response handling reduced median local replay of one
+13-request job from 72 to about 36 ms over ten repetitions. No model calls
+or writes to the original project were involved.
 
 Fresh opportunity reports carry `featureReadPolicy: audited-owner-v1`: the
 tool audit must prove the owning feature was completely read. The separate
@@ -35,7 +68,7 @@ grounding remain mandatory; unread/partial owners still reject. Unmarked paid
 reports retain their original citation-list contract. This corrects captured
 false read failures without replaying calls or changing stable question IDs.
 
-Collection stops at the target, explicit Stop/shutdown, 50 reviews,
+Numbered collection stops at the target, explicit Stop/shutdown, 50 reviews,
 15 minutes, exhausted memory, malformed/failed
 work or stale input. A failed batch is never retried. A partial/empty *successful*
 review can lead to a different-topic review under this same explicit grant.
@@ -673,3 +706,12 @@ out-of-order/repeated/missing pages, budget/cancellation rejection, format-1
 preservation, format-2 CLI exports and MCP page checkpoints.
 Synthetic adapters are not live semantic qualification. See the latest
 [check results](discovery-performance.md#whole-specification-exploration-experiment-2026-12-03).
+
+## Design search priorities (2026-12-21)
+
+Within the least-visited features, prioritize those without requirements,
+those needing review, and those with dependencies. Format 3 uses the same
+4,096-character navigation budget for tentative leads about resource use,
+post-decision outcomes and failure behavior. The hints use incomplete labels;
+the model must read originals and rule out settled questions. Hints never
+establish missing behavior, human preferences or review credit.
